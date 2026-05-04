@@ -1,0 +1,128 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    color-scheme: dark;
+  }
+  body {
+    background-color: #0c0c0c;
+    color: #f0f0f0;
+  }
+
+  /* 点阵背景 */
+  .dot-grid {
+    background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+}
+
+@layer components {
+  /* ── 按钮 ── */
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5
+           text-white font-medium text-sm px-4 py-2 rounded-button
+           transition-all duration-150
+           disabled:opacity-40 disabled:cursor-not-allowed;
+    background: linear-gradient(135deg, #b44fff 0%, #7b2fff 100%);
+  }
+  .btn-primary:not(:disabled):hover {
+    background: linear-gradient(135deg, #c866ff 0%, #9933e8 100%);
+    box-shadow: 0 0 16px rgba(180,79,255,0.4);
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5
+           bg-bg-elevated hover:bg-bg-overlay text-ink-secondary hover:text-ink-primary
+           font-medium text-sm px-4 py-2 rounded-button border border-line
+           transition-all duration-150
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5
+           text-ink-secondary hover:text-ink-primary hover:bg-bg-elevated
+           px-3 py-1.5 rounded-button transition-all duration-150;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5
+           bg-danger-bg hover:bg-red-500/20 text-danger
+           font-medium text-sm px-4 py-2 rounded-button
+           transition-all duration-150;
+  }
+
+  /* ── 卡片 ── */
+  .card {
+    @apply bg-bg-card rounded-card border border-line;
+  }
+  .card-hover {
+    @apply card hover:border-line-hover hover:shadow-card-hover transition-all duration-200;
+  }
+
+  /* ── 输入框 ── */
+  .input {
+    @apply w-full px-3 py-2 bg-bg-elevated border border-line rounded-lg
+           text-ink-primary placeholder-ink-muted text-sm
+           focus:outline-none focus:ring-1 focus:ring-brand-500 focus:border-line-focus
+           transition-all duration-150;
+  }
+  .textarea {
+    @apply input resize-none leading-relaxed;
+  }
+  select.input {
+    @apply cursor-pointer;
+  }
+
+  /* ── 标签 ── */
+  .label {
+    @apply text-xs font-medium text-ink-muted uppercase tracking-wider mb-1.5 block;
+  }
+
+  /* ── 徽章 ── */
+  .badge {
+    @apply inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium;
+  }
+  .badge-brand {
+    @apply badge bg-brand-50 text-brand-400;
+  }
+  .badge-success {
+    @apply badge bg-success-bg text-success;
+  }
+
+  /* ── 分割线 ── */
+  .divider {
+    @apply border-t border-line my-4;
+  }
+
+  /* ── 胶囊标签 ── */
+  .chip {
+    @apply inline-flex items-center gap-1 px-3 py-1 rounded-pill
+           bg-bg-elevated border border-line text-ink-secondary text-xs
+           hover:border-line-hover hover:text-ink-primary cursor-pointer
+           transition-all duration-150;
+  }
+  .chip-active {
+    @apply chip border-brand-500/50 text-brand-400 bg-brand-50;
+  }
+}
+
+/* ── 滚动条 ── */
+::-webkit-scrollbar        { width: 5px; height: 5px; }
+::-webkit-scrollbar-track  { background: transparent; }
+::-webkit-scrollbar-thumb  { background: rgba(255,255,255,0.12); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); }
+
+/* ── 过渡动画 ── */
+.fade-enter-active, .fade-leave-active   { transition: opacity 0.15s ease; }
+.fade-enter-from,   .fade-leave-to       { opacity: 0; }
+.slide-up-enter-active, .slide-up-leave-active { transition: all 0.2s ease; }
+.slide-up-enter-from, .slide-up-leave-to       { opacity: 0; transform: translateY(8px); }
+.fold-enter-active, .fold-leave-active {
+  transition: max-height 0.2s ease, opacity 0.2s ease;
+  overflow: hidden;
+}
+.fold-enter-from, .fold-leave-to { max-height: 0; opacity: 0; }
+.fold-enter-to, .fold-leave-from { max-height: 500px; opacity: 1; }

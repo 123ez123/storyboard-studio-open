@@ -1,0 +1,117 @@
+import client from './client'
+import type { MaterialSource, Shot, ShotType } from '@/types'
+
+export type VideoGenerateModel = 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio'
+export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1'
+
+export const shotsApi = {
+  list: (projectId: string) =>
+    client.get<Shot[]>(`/projects/${projectId}/shots`).then((r) => r.data),
+
+  get: (projectId: string, shotId: string) =>
+    client.get<Shot>(`/projects/${projectId}/shots/${shotId}`).then((r) => r.data),
+
+  create: (
+    projectId: string,
+    payload: { after_shot_id?: string | null; description?: string; shot_type?: ShotType }
+  ) => client.post<Shot>(`/projects/${projectId}/shots`, payload).then((r) => r.data),
+
+  update: (
+    projectId: string,
+    shotId: string,
+    data: Partial<{
+      description: string
+      shot_type: ShotType
+      prompt: string
+      notes: string
+      current_version: number
+      approved_version: number
+      reference_ids: string[]
+      generation_context: Shot['generation_context']
+    }>
+  ) => client.patch<Shot>(`/projects/${projectId}/shots/${shotId}`, data).then((r) => r.data),
+
+  delete: (projectId: string, shotId: string) =>
+    client.delete(`/projects/${projectId}/shots/${shotId}`),
+
+  generate: (
+    projectId: string,
+    shotId: string,
+    options: {
+      prompt?: string
+      seed?: number
+      steps?: number
+      model?: string
+      width?: number
+      height?: number
+      size?: string
+      imageSize?: string
+      aspectRatio?: '16:9' | '1:1' | '9:16' | '4:3' | '3:4'
+      reference_ids?: string[]
+      reference_images?: string[]
+      materials?: MaterialSource[]
+    }
+  ) =>
+    client
+      .post<{ version: number; shot: Shot }>(`/projects/${projectId}/shots/${shotId}/generate`, options)
+      .then((r) => r.data),
+
+  upload: (projectId: string, shotId: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return client
+      .post<{ version: number; shot: Shot }>(`/projects/${projectId}/shots/${shotId}/upload`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data)
+  },
+
+  saveSketch: (projectId: string, shotId: string, blob: Blob) => {
+    const form = new FormData()
+    form.append('file', blob, 'sketch.png')
+    return client
+      .post<{ version: number; shot: Shot }>(`/projects/${projectId}/shots/${shotId}/sketch`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data)
+  },
+
+  inpaint: (projectId: string, shotId: string, imageBlob: Blob, maskBlob: Blob, prompt: string) => {
+    const form = new FormData()
+    form.append('image', imageBlob, 'image.png')
+    form.append('mask', maskBlob, 'mask.png')
+    form.append('prompt', prompt)
+    return client
+      .post<{ version: number; shot: Shot }>(`/projects/${projectId}/shots/${shotId}/inpaint`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data)
+  },
+
+  generateVideo: (
+    projectId: string,
+    shotId: string,
+    options: {
+      model: VideoGenerateModel
+      mode: VideoGenerateMode
+      prompt?: string
+      start_version?: number
+      end_version?: number
+      start_material?: MaterialSource
+      end_material?: MaterialSource
+      materials?: MaterialSource[]
+      duration?: number
+      aspect_ratio?: VideoAspectRatio
+      seed?: number
+    }
+  ) =>
+    client
+      .post<{ version: number; shot: Shot; video_enabled: boolean }>(`/projects/${projectId}/shots/${shotId}/videos/generate`, options)
+      .then((r) => r.data),
+
+  approve: (projectId: string, shotId: string, version: number) =>
+    client
+      .patch<Shot>(`/projects/${projectId}/shots/${shotId}/approve/${version}`)
+      .then((r) => r.data),
+}

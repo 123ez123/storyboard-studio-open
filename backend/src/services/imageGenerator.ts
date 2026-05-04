@@ -1,0 +1,320 @@
+import { config } from '../config.js'
+
+type PlatoAspectRatio = '16:9' | '1:1' | '9:16' | '4:3' | '3:4'
+type PlatoReferenceField = 'referenceImages' | 'image'
+type PlatoModelKind = 'nano' | 'high' | 'gpt'
+
+export interface GenerateOptions {
+  prompt: string
+  width?: number
+  height?: number
+  size?: string
+  imageSize?: string
+  aspectRatio?: PlatoAspectRatio
+  seed?: number
+  steps?: number
+  cfg_scale?: number
+  model?: string
+  reference_images?: Array<{
+    id: string
+    name: string
+    type: string
+    mime: string
+    data_url: string
+  }>
+}
+
+export interface GenerateResult {
+  buffer: Buffer
+  seed: number
+  model: string
+  width: number
+  height: number
+  steps: number
+}
+
+interface NormalizedPlatoModel {
+  requestedModel: string
+  apiModel: string
+  kind: PlatoModelKind
+  referenceField: PlatoReferenceField
+  supportsQuality: boolean
+}
+
+const GPT_SIZE_DIMENSIONS: Record<string, { width: number; height: number }> = {
+  '1024x1024': { width: 1024, height: 1024 },
+  '1536x1024': { width: 1536, height: 1024 },
+  '1024x1536': { width: 1024, height: 1536 },
+  '1792x1024': { width: 1792, height: 1024 },
+  '1024x1792': { width: 1024, height: 1792 },
+}
+
+const NANO_IMAGE_SIZE_DIMENSIONS: Record<string, Record<PlatoAspectRatio, { width: number; height: number }>> = {
+  '1K': {
+    '16:9': { width: 1536, height: 1024 },
+    '1:1': { width: 1024, height: 1024 },
+    '9:16': { width: 1024, height: 1536 },
+    '4:3': { width: 1408, height: 1024 },
+    '3:4': { width: 1024, height: 1408 },
+  },
+  '2K': {
+    '16:9': { width: 3072, height: 2048 },
+    '1:1': { width: 2048, height: 2048 },
+    '9:16': { width: 2048, height: 3072 },
+    '4:3': { width: 2816, height: 2048 },
+    '3:4': { width: 2048, height: 2816 },
+  },
+  '4K': {
+    '16:9': { width: 6144, height: 4096 },
+    '1:1': { width: 4096, height: 4096 },
+    '9:16': { width: 4096, height: 6144 },
+    '4:3': { width: 5632, height: 4096 },
+    '3:4': { width: 4096, height: 5632 },
+  },
+}
+
+export async function generateImage(
+  options: GenerateOptions,
+  _shotLabel = ''
+): Promise<GenerateResult> {
+  const model = options.model ?? config.image.model
+
+  if (model === 'sd_webui') return generateWithSDWebUI(options)
+  if (model === 'comfyui') return generateWithComfyUI(options)
+
+  if (isPlatoModel(model)) {
+    const requestedModel = model === 'plato_ai' ? config.platoAI.model : model
+    return generateWithPlatoAI(options, normalizePlatoModel(requestedModel))
+  }
+
+  throw new Error('placeholder')
+}
+
+function isPlatoModel(model: string): boolean {
+  return [
+    'plato_ai',
+    'nano-banana',
+    'nano-banana-pro',
+    'h',
+    'gpt-image-2',
+    'gp-image-2',
+    'gp image-2',
+    'GP image-2',
+    'GPT Image 2',
+  ].includes(model)
+}
+
+function normalizePlatoModel(model: string): NormalizedPlatoModel {
+  const normalized = model.trim().toLowerCase()
+
+  if (normalized === 'nano-banana' || normalized === 'nano-banana-pro') {
+    return {
+      requestedModel: model,
+      apiModel: normalized,
+      kind: 'nano',
+      referenceField: 'referenceImages',
+      supportsQuality: false,
+    }
+  }
+
+  if (normalized === 'h') {
+    return {
+      requestedModel: model,
+      apiModel: 'h',
+      kind: 'high',
+      referenceField: 'referenceImages',
+      supportsQuality: false,
+    }
+  }
+
+  if (normalized === 'gp-image-2' || normalized === 'gp image-2' || normalized === 'gpt image 2' || normalized === 'gpt-image-2') {
+    return {
+      requestedModel: model,
+      apiModel: 'gpt-image-2',
+      kind: 'gpt',
+      referenceField: 'image',
+      supportsQuality: true,
+    }
+  }
+
+  throw new Error(`不支持的柏拉图模型: ${model}`)
+}
+
+function inferAspectRatio(width: number, height: number): PlatoAspectRatio {
+  if (width === height) return '1:1'
+  const ratio = width / height
+  const candidates: Array<{ value: PlatoAspectRatio; ratio: number }> = [
+    { value: '16:9', ratio: 16 / 9 },
+    { value: '9:16', ratio: 9 / 16 },
+    { value: '4:3', ratio: 4 / 3 },
+    { value: '3:4', ratio: 3 / 4 },
+  ]
+
+  return candidates.reduce((best, current) => (
+    Math.abs(current.ratio - ratio) < Math.abs(best.ratio - ratio) ? current : best
+  )).value
+}
+
+function resolveNanoDimensions(imageSize: string, aspectRatio: PlatoAspectRatio) {
+  return NANO_IMAGE_SIZE_DIMENSIONS[imageSize]?.[aspectRatio] ?? NANO_IMAGE_SIZE_DIMENSIONS['1K']['16:9']
+}
+
+function resolveGptDimensions(size: string, fallbackWidth: number, fallbackHeight: number) {
+  return GPT_SIZE_DIMENSIONS[size] ?? { width: fallbackWidth, height: fallbackHeight }
+}
+
+async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPlatoModel): Promise<GenerateResult> {
+  const fallbackWidth = options.width ?? 1024
+  const fallbackHeight = options.height ?? 576
+  const references = options.reference_images ?? []
+  const prompt = options.prompt
+
+  let body: Record<string, unknown>
+  let outputWidth = fallbackWidth
+  let outputHeight = fallbackHeight
+
+  if (model.kind === 'nano' || model.kind === 'high') {
+    const imageSize = options.imageSize ?? '1K'
+    const aspectRatio = options.aspectRatio ?? inferAspectRatio(fallbackWidth, fallbackHeight)
+    const dimensions = resolveNanoDimensions(imageSize, aspectRatio)
+    outputWidth = dimensions.width
+    outputHeight = dimensions.height
+    body = {
+      model: model.apiModel,
+      prompt,
+      imageSize,
+      aspectRatio,
+      n: 1,
+    }
+    if (references.length > 0) {
+      body[model.referenceField] = references.map((item) => item.data_url)
+    }
+  } else {
+    const size = options.size ?? (options.width && options.height ? `${options.width}x${options.height}` : '1024x1024')
+    const dimensions = resolveGptDimensions(size, fallbackWidth, fallbackHeight)
+    outputWidth = dimensions.width
+    outputHeight = dimensions.height
+    body = {
+      model: model.apiModel,
+      prompt,
+      size,
+      n: 1,
+    }
+    if (model.supportsQuality) {
+      body.quality = 'hd'
+    }
+    if (references.length > 0) {
+      body[model.referenceField] = references.map((item) => item.data_url)
+    }
+  }
+
+  console.log('[plato.generate]', {
+    model: model.apiModel,
+    requestedModel: model.requestedModel,
+    referenceField: references.length > 0 ? model.referenceField : null,
+    referenceCount: references.length,
+    imageSize: body.imageSize ?? null,
+    aspectRatio: body.aspectRatio ?? null,
+    size: body.size ?? null,
+  })
+
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 180000)
+
+  let res: Response
+  try {
+    res = await fetch(`${config.platoAI.baseUrl}/images/generations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${config.platoAI.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch (fetchErr) {
+    clearTimeout(timeoutId)
+    if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
+      throw new Error('柏拉图AI 请求超时（3分钟），请稍后重试')
+    }
+    throw new Error(`柏拉图AI 网络错误: ${fetchErr instanceof Error ? fetchErr.message : String(fetchErr)}`)
+  }
+  clearTimeout(timeoutId)
+
+  if (!res.ok) {
+    const errText = await res.text()
+    throw new Error(`柏拉图AI 请求失败: ${res.status} ${errText}`)
+  }
+
+  const data = await res.json() as { data: Array<{ url?: string; b64_json?: string }> }
+  const item = data.data?.[0]
+  if (!item) throw new Error('柏拉图AI 未返回图片数据')
+
+  let buffer: Buffer
+  if (item.b64_json) {
+    buffer = Buffer.from(item.b64_json, 'base64')
+  } else if (item.url) {
+    const imgRes = await fetch(item.url)
+    if (!imgRes.ok) throw new Error(`下载生成图片失败: ${imgRes.status}`)
+    buffer = Buffer.from(await imgRes.arrayBuffer())
+  } else {
+    throw new Error('柏拉图AI 返回格式异常')
+  }
+
+  return { buffer, seed: 0, model: 'plato_ai', width: outputWidth, height: outputHeight, steps: 0 }
+}
+
+async function generateWithSDWebUI(options: GenerateOptions): Promise<GenerateResult> {
+  const width = options.width ?? 1024
+  const height = options.height ?? 576
+  const steps = options.steps ?? 20
+  const seed = options.seed ?? Math.floor(Math.random() * 2 ** 32)
+
+  const payload = {
+    prompt: options.prompt,
+    width,
+    height,
+    steps,
+    cfg_scale: options.cfg_scale ?? 7,
+    seed,
+    sampler_name: 'DPM++ 2M Karras',
+    reference_images: options.reference_images?.map((item) => item.data_url) ?? [],
+  }
+
+  const res = await fetch(`${config.image.sdWebUIUrl}/sdapi/v1/txt2img`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+  if (!res.ok) {
+    throw new Error(`SD WebUI 请求失败: ${res.status} ${res.statusText}`)
+  }
+
+  const data = (await res.json()) as { images: string[]; info: string }
+  const buffer = Buffer.from(data.images[0], 'base64')
+
+  let actualSeed = seed
+  try {
+    const info = JSON.parse(data.info) as { seed: number }
+    actualSeed = info.seed
+  } catch {}
+
+  return { buffer, seed: actualSeed, model: 'sd_webui', width, height, steps }
+}
+
+async function generateWithComfyUI(options: GenerateOptions): Promise<GenerateResult> {
+  console.warn('ComfyUI 集成暂未实现')
+  throw new Error('ComfyUI 接口暂未实现')
+}
+
+export async function inpaintImage(
+  _imageBuffer: Buffer,
+  _maskBuffer: Buffer,
+  _options: GenerateOptions
+): Promise<GenerateResult> {
+  if (config.image.model !== 'sd_webui') {
+    throw new Error('局部重绘需要配置 SD WebUI，请在 .env 中设置 IMAGE_MODEL=sd_webui 和 SD_WEBUI_URL')
+  }
+  throw new Error('局部重绘接口开发中，请配置 SD WebUI 后使用')
+}

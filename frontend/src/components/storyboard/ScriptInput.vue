@@ -1,0 +1,77 @@
+<template>
+  <div class="border border-surface-2 rounded-card overflow-hidden">
+    <!-- 折叠头部 -->
+    <button
+      class="w-full flex items-center justify-between px-5 py-3 bg-surface-1 hover:bg-surface-2 transition-colors"
+      @click="expanded = !expanded"
+    >
+      <span class="text-sm font-medium text-ink-secondary">输入剧本 / 自动拆分分镜</span>
+      <svg
+        class="w-4 h-4 text-ink-muted transition-transform duration-200"
+        :class="{ 'rotate-180': expanded }"
+        fill="none" stroke="currentColor" viewBox="0 0 24 24"
+      >
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+      </svg>
+    </button>
+
+    <!-- 内容 -->
+    <div v-if="expanded" class="p-5 bg-surface-0 space-y-4">
+      <div>
+        <label class="label">剧本内容</label>
+        <textarea
+          v-model="scriptText"
+          class="textarea"
+          rows="10"
+          placeholder="将剧本粘贴到此处...&#10;&#10;例：&#10;INT. 实验室 - 夜&#10;机器人 ARIA 独自坐在空旷的工坊里，蓝色的灯光透过雨滴斑斑的玻璃窗洒进来..."
+        />
+      </div>
+
+      <div class="flex items-center justify-between">
+        <p class="text-xs text-ink-muted">
+          AI 将自动识别场景节拍，拆分为独立分镜并生成提示词
+        </p>
+        <button
+          class="btn-primary flex items-center gap-2"
+          :disabled="!scriptText.trim() || loading"
+          @click="handleParse"
+        >
+          <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+          </svg>
+          <span>{{ loading ? '解析中...' : '解析剧本' }}</span>
+        </button>
+      </div>
+
+      <div v-if="error" class="text-sm text-red-500 bg-red-50 px-3 py-2 rounded-lg">
+        {{ error }}
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useProjectStore } from '@/stores/projectStore'
+
+const store = useProjectStore()
+const expanded = ref(false)
+const scriptText = ref('')
+const loading = ref(false)
+const error = ref('')
+
+async function handleParse() {
+  if (!scriptText.value.trim()) return
+  loading.value = true
+  error.value = ''
+  try {
+    await store.parseScript(scriptText.value)
+    expanded.value = false
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '解析失败，请重试'
+  } finally {
+    loading.value = false
+  }
+}
+</script>
