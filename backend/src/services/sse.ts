@@ -7,6 +7,20 @@ interface SseClient {
 
 const clients = new Set<SseClient>()
 
+export interface TaskBroadcastPayload {
+  task_id: string
+  project_id: string
+  shot_id?: string
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate'
+  progress: number
+  attempts: number
+  max_attempts: number
+  error?: string
+  result?: unknown
+  cancel_requested: boolean
+}
+
 export function addSseClient(reply: FastifyReply, projectId: string | null) {
   const client: SseClient = { reply, projectId }
   clients.add(client)
@@ -23,4 +37,8 @@ export function broadcast(event: string, data: Record<string, unknown>) {
       clients.delete(client)
     }
   }
+}
+
+export function broadcastTask(event: string, task: TaskBroadcastPayload) {
+  broadcast(event, task as unknown as Record<string, unknown>)
 }

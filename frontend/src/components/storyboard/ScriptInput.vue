@@ -66,7 +66,7 @@ async function handleParse() {
   loading.value = true
   error.value = ''
   try {
-    await store.parseScript(scriptText.value)
+    await store.analyzeScript(scriptText.value)
     expanded.value = false
   } catch (err) {
     error.value = err instanceof Error ? err.message : '解析失败，请重试'

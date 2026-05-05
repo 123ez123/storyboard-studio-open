@@ -13,7 +13,13 @@ import { aiRoutes } from './routes/ai.js'
 import { referencesRoutes } from './routes/references.js'
 import { eventsRoutes } from './routes/events.js'
 import { videosRoutes } from './routes/videos.js'
+import { tasksRoutes } from './routes/tasks.js'
+import { assetsRoutes } from './routes/assets.js'
 import fs from 'fs'
+import { bootstrapTaskQueue } from './queue/queue.js'
+import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
+import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handlers/imageTasks.js'
+import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -23,6 +29,12 @@ const fastify = Fastify({
     ? { level: 'info', transport: { target: 'pino-pretty', options: { colorize: true } } }
     : true,
 })
+
+registerTaskHandler('image.generate', handleImageGenerateTask)
+registerTaskHandler('image.inpaint', handleImageInpaintTask)
+registerTaskHandler('video.generate', handleVideoGenerateTask)
+await bootstrapTaskQueue()
+startTaskWorker()
 
 await fastify.register(cors, { origin: true })
 await fastify.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } })
@@ -59,9 +71,15 @@ await fastify.register(
     await app.register(referencesRoutes)
     await app.register(eventsRoutes)
     await app.register(videosRoutes)
+    await app.register(tasksRoutes)
+    await app.register(assetsRoutes)
   },
   { prefix: '/api' }
 )
+
+fastify.addHook('onClose', async () => {
+  await stopTaskWorker()
+})
 
 try {
   await fastify.listen({ port: config.port, host: '127.0.0.1' })

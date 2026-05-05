@@ -54,7 +54,7 @@ export const shotsApi = {
     }
   ) =>
     client
-      .post<{ version: number; shot: Shot }>(`/projects/${projectId}/shots/${shotId}/generate`, options)
+      .post<{ taskId: string; status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled' }>(`/projects/${projectId}/shots/${shotId}/generate`, options)
       .then((r) => r.data),
 
   upload: (projectId: string, shotId: string, file: File) => {
@@ -83,7 +83,7 @@ export const shotsApi = {
     form.append('mask', maskBlob, 'mask.png')
     form.append('prompt', prompt)
     return client
-      .post<{ version: number; shot: Shot }>(`/projects/${projectId}/shots/${shotId}/inpaint`, form, {
+      .post<{ taskId: string; status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled' }>(`/projects/${projectId}/shots/${shotId}/inpaint`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
       .then((r) => r.data)
@@ -107,7 +107,7 @@ export const shotsApi = {
     }
   ) =>
     client
-      .post<{ version: number; shot: Shot; video_enabled: boolean }>(`/projects/${projectId}/shots/${shotId}/videos/generate`, options)
+      .post<{ taskId: string; status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'; video_enabled: boolean }>(`/projects/${projectId}/shots/${shotId}/videos/generate`, options)
       .then((r) => r.data),
 
   approve: (projectId: string, shotId: string, version: number) =>

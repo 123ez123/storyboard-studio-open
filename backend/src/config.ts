@@ -11,6 +11,7 @@ function readNumber(value: string | undefined, fallback: number) {
 export const config = {
   port: parseInt(process.env.PORT ?? '3001', 10),
   projectsDir: rawProjectsDir.replace(/\\/g, '/'),
+  assetsDir: (process.env.ASSETS_DIR ?? 'f:/claude/0430/assets').replace(/\\/g, '/'),
 
   llm: {
     baseUrl: process.env.LLM_BASE_URL ?? 'https://api.openai.com/v1',

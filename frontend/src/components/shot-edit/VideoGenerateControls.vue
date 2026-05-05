@@ -200,7 +200,7 @@
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
       </svg>
-      <span>{{ loading ? '生成中...' : '生成视频' }}</span>
+      <span>{{ loading ? '已入队...' : '生成视频' }}</span>
     </button>
 
     <div v-if="error" class="text-xs text-danger bg-danger-bg border border-danger/20 px-3 py-2 rounded-lg">
@@ -411,6 +411,7 @@ async function handleGenerate() {
       duration: duration.value,
       aspect_ratio: aspectRatio.value,
     })
+    prompt.value = ''
   } catch (err) {
     error.value = err instanceof Error ? err.message : '视频生成失败'
   } finally {

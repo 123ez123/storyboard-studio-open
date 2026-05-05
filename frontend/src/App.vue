@@ -8,6 +8,8 @@
       <router-view />
     </div>
 
+    <TaskTray />
+
     <!-- 全局新建项目对话框 -->
     <Transition name="fade">
       <div
@@ -44,6 +46,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
+import TaskTray from '@/components/common/TaskTray.vue'
 import { useProjectStore } from '@/stores/projectStore'
 
 const router = useRouter()

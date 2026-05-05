@@ -9,7 +9,7 @@
       <div v-if="isGenerating"
            class="absolute inset-0 flex flex-col items-center justify-center bg-bg-base/80 z-10 gap-2">
         <div class="w-5 h-5 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"/>
-        <span class="text-xs text-ink-muted">生成中...</span>
+        <span class="text-xs text-ink-muted">{{ taskLabel || '生成中...' }}</span>
       </div>
 
       <video v-if="currentVersion && isVideo(currentVersion)"
@@ -47,15 +47,24 @@
           <span class="font-mono text-xs text-white/70 bg-black/40 px-1.5 py-0.5 rounded">
             {{ String(index+1).padStart(3,'0') }}
           </span>
-          <button
-            class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
-                   text-white/60 hover:text-danger hover:bg-black/60 transition-colors"
-            @click.stop="$emit('delete')"
-          >
-            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-            </svg>
-          </button>
+          <div class="flex items-center gap-1.5">
+            <span
+              v-if="task"
+              class="rounded-full px-2 py-0.5 text-[10px]"
+              :class="task.status === 'failed' ? 'bg-danger/80 text-white' : 'bg-brand-500/80 text-white'"
+            >
+              {{ taskLabel }}
+            </span>
+            <button
+              class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
+                     text-white/60 hover:text-danger hover:bg-black/60 transition-colors"
+              @click.stop="$emit('delete')"
+            >
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <!-- 底部：编辑按钮 -->
@@ -96,6 +105,7 @@
 import { computed, ref } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUIStore } from '@/stores/uiStore'
+import { useTaskBadge } from '@/composables/useTaskBadge'
 import { SHOT_TYPE_LABELS } from '@/types'
 import type { Shot, ShotVersion } from '@/types'
 
@@ -104,8 +114,9 @@ defineEmits<{ delete: [] }>()
 
 const store = useProjectStore()
 const uiStore = useUIStore()
+const { task, label: taskLabel } = useTaskBadge(props.shot.id)
 const promptsVisible = computed(() => uiStore.promptsVisible)
-const isGenerating = computed(() => store.generatingShot === props.shot.id)
+const isGenerating = computed(() => task.value?.status === 'pending' || task.value?.status === 'running' || store.generatingShot === props.shot.id)
 const currentVersion = computed(() => store.getCurrentVersion(props.shot))
 const mediaUrl = computed(() => store.getCurrentMediaUrl(props.shot))
 const posterUrl = computed(() => {

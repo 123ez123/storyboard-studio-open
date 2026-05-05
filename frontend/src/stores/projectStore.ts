@@ -3,21 +3,25 @@ import { ref, computed } from 'vue'
 import { projectsApi } from '@/api/projects'
 import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGenerateModel } from '@/api/shots'
 import { aiApi } from '@/api/ai'
-import type { MaterialSource, Project, Shot, ProjectSummary, ShotType } from '@/types'
+import { useTaskStore } from '@/stores/taskStore'
+import type { MaterialSource, Project, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop } from '@/types'
 
 export const useProjectStore = defineStore('project', () => {
+  const taskStore = useTaskStore()
   const projects = ref<ProjectSummary[]>([])
   const currentProject = ref<Project | null>(null)
   const shots = ref<Shot[]>([])
+
+  // 分镜表格阶段
+  const shotTableDraft = ref<ShotTableRow[] | null>(null)
+  const analyzingScript = ref(false)
+  const committingShotTable = ref(false)
 
   const loadingProject = ref(false)
   const savingShot = ref<string | null>(null)
   const parsingScript = ref(false)
   const generatingShot = ref<string | null>(null)
   const batchGenerating = ref(false)
-  const batchProgress = ref(0)
-  const batchTotal = ref(0)
-  const batchErrors = ref<string[]>([])
 
   const orderedShots = computed(() => {
     if (!currentProject.value) return []
@@ -26,18 +30,44 @@ export const useProjectStore = defineStore('project', () => {
       .filter((s): s is Shot => !!s)
   })
 
+  const activeBatchTasks = computed(() =>
+    taskStore.taskList.filter((task) => task.type === 'image.generate' && task.status !== 'done' && task.status !== 'cancelled')
+  )
+
+  const batchProgress = computed(() => {
+    const tasks = activeBatchTasks.value
+    if (tasks.length === 0) return 0
+    return tasks.filter((task) => task.status === 'done' || task.status === 'failed').length
+  })
+
+  const batchTotal = computed(() => activeBatchTasks.value.length)
+
+  const batchErrors = computed(() =>
+    activeBatchTasks.value.filter((task) => task.status === 'failed' && task.error).map((task) => {
+      const shot = shots.value.find((item) => item.id === task.shotId)
+      const label = shot?.description || task.shotId || task.id
+      return `${label}：${task.error}`
+    })
+  )
+
+  const hasShotTableDraft = computed(() => {
+    return shotTableDraft.value !== null && shotTableDraft.value.length > 0
+  })
+
   async function fetchProjects() {
     projects.value = await projectsApi.list()
   }
 
   async function fetchProject(id: string) {
-    loadingProject.value = true
+    // 仅在首次加载或切换项目时显示全局 loading，刷新已有项目走静默更新避免闪烁
+    const isInitial = !currentProject.value || currentProject.value.id !== id
+    if (isInitial) loadingProject.value = true
     try {
       const project = await projectsApi.get(id)
       currentProject.value = project
       shots.value = project.shots ?? []
     } finally {
-      loadingProject.value = false
+      if (isInitial) loadingProject.value = false
     }
   }
 
@@ -76,6 +106,49 @@ export const useProjectStore = defineStore('project', () => {
     } finally {
       parsingScript.value = false
     }
+  }
+
+  async function analyzeScript(script: string) {
+    if (!currentProject.value) return null
+    analyzingScript.value = true
+    try {
+      const result = await aiApi.analyzeScript(
+        currentProject.value.id,
+        script,
+        currentProject.value.settings.style_preset
+      )
+      await fetchProject(currentProject.value.id)
+      shotTableDraft.value = result.rows
+      return result
+    } finally {
+      analyzingScript.value = false
+    }
+  }
+
+  async function commitShotTable(rows: ShotTableRow[]) {
+    if (!currentProject.value) return null
+    committingShotTable.value = true
+    try {
+      const result = await aiApi.commitShotTable(currentProject.value.id, rows)
+      // 直接用返回值更新本地状态，避免触发 fetchProject 的全局 loading 闪烁
+      if (currentProject.value) {
+        currentProject.value.shot_order = result.shots.map((s) => s.id)
+        currentProject.value.shot_table_draft = {
+          status: 'ready',
+          rows,
+          updated_at: new Date().toISOString(),
+        }
+      }
+      shots.value = result.shots
+      shotTableDraft.value = null
+      return result
+    } finally {
+      committingShotTable.value = false
+    }
+  }
+
+  function setShotTableDraft(rows: ShotTableRow[] | null) {
+    shotTableDraft.value = rows
   }
 
   async function addShot(afterShotId: string | null = null) {
@@ -132,6 +205,51 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  function buildShotGenerateParams(shot: Shot): {
+    referenceIds?: string[]
+    materials?: MaterialSource[]
+  } {
+    const project = currentProject.value
+    if (!project) return {}
+
+    const ids: string[] = []
+    const materials: MaterialSource[] = []
+
+    if (shot.scene_id) {
+      const scene = project.scenes?.find((s) => s.id === shot.scene_id)
+      if (scene?.asset_ids?.length) {
+        ids.push(scene.asset_ids[0])
+        materials.push({ kind: 'asset', asset_id: scene.asset_ids[0] })
+      }
+    }
+
+    if (shot.character_bindings?.length) {
+      for (const binding of shot.character_bindings) {
+        const char = project.characters?.find((c) => c.id === binding.character_id)
+        const variant = char?.variants?.find((v) => v.id === binding.variant_id) ?? char?.variants?.[0]
+        if (variant?.asset_ids?.length) {
+          ids.push(variant.asset_ids[0])
+          materials.push({ kind: 'asset', asset_id: variant.asset_ids[0] })
+        }
+      }
+    }
+
+    if (shot.prop_ids?.length) {
+      for (const propId of shot.prop_ids) {
+        const prop = project.props?.find((p) => p.id === propId)
+        if (prop?.asset_ids?.length) {
+          ids.push(prop.asset_ids[0])
+          materials.push({ kind: 'asset', asset_id: prop.asset_ids[0] })
+        }
+      }
+    }
+
+    return {
+      referenceIds: ids.length > 0 ? ids : undefined,
+      materials: materials.length > 0 ? materials : undefined,
+    }
+  }
+
   function removeShotLocally(shotId: string) {
     shots.value = shots.value.filter((s) => s.id !== shotId)
     if (currentProject.value) {
@@ -145,26 +263,38 @@ export const useProjectStore = defineStore('project', () => {
     if (pending.length === 0) return []
 
     batchGenerating.value = true
-    batchProgress.value = 0
-    batchTotal.value = pending.length
-    batchErrors.value = []
     try {
-      for (const shot of pending) {
-        generatingShot.value = shot.id
+      const errors: string[] = []
+      const taskIds: string[] = []
+      const maxConcurrent = 2
+      let cursor = 0
+
+      async function runNext() {
+        const shot = pending[cursor]
+        cursor += 1
+        if (!shot) return
+
         try {
-          const { shot: updated } = await shotsApi.generate(currentProject.value.id, shot.id, {})
-          const idx = shots.value.findIndex((s) => s.id === shot.id)
-          if (idx >= 0) shots.value[idx] = updated
+          const { referenceIds, materials } = buildShotGenerateParams(shot)
+          const task = await generateShotImage(shot.id, {
+            reference_ids: referenceIds,
+            materials,
+          })
+          if (task?.taskId) taskIds.push(task.taskId)
         } catch (error) {
           const label = shot.description || shot.id
           const message = error instanceof Error ? error.message : '生成失败'
-          batchErrors.value.push(`${label}：${message}`)
-        } finally {
-          batchProgress.value++
-          generatingShot.value = null
+          errors.push(`${label}：${message}`)
         }
+
+        await runNext()
       }
-      return [...batchErrors.value]
+
+      await Promise.all(
+        Array.from({ length: Math.min(maxConcurrent, pending.length) }, () => runNext())
+      )
+
+      return errors.length > 0 ? errors : taskIds
     } finally {
       batchGenerating.value = false
       generatingShot.value = null
@@ -188,10 +318,21 @@ export const useProjectStore = defineStore('project', () => {
     if (!currentProject.value) return
     generatingShot.value = shotId
     try {
-      const { shot } = await shotsApi.generate(currentProject.value.id, shotId, options)
-      const idx = shots.value.findIndex((s) => s.id === shotId)
-      if (idx >= 0) shots.value[idx] = shot
-      return shot
+      const task = await shotsApi.generate(currentProject.value.id, shotId, options)
+      taskStore.upsertTask({
+        id: task.taskId,
+        type: 'image.generate',
+        projectId: currentProject.value.id,
+        shotId,
+        payload: null,
+        status: task.status,
+        attempts: 0,
+        maxAttempts: 3,
+        progress: 0,
+        createdAt: Date.now(),
+        cancelRequested: false,
+      })
+      return task
     } finally {
       generatingShot.value = null
     }
@@ -213,10 +354,21 @@ export const useProjectStore = defineStore('project', () => {
     if (!currentProject.value) return
     generatingShot.value = shotId
     try {
-      const { shot } = await shotsApi.generateVideo(currentProject.value.id, shotId, options)
-      const idx = shots.value.findIndex((s) => s.id === shotId)
-      if (idx >= 0) shots.value[idx] = shot
-      return shot
+      const task = await shotsApi.generateVideo(currentProject.value.id, shotId, options)
+      taskStore.upsertTask({
+        id: task.taskId,
+        type: 'video.generate',
+        projectId: currentProject.value.id,
+        shotId,
+        payload: null,
+        status: task.status,
+        attempts: 0,
+        maxAttempts: 3,
+        progress: 0,
+        createdAt: Date.now(),
+        cancelRequested: false,
+      })
+      return task
     } finally {
       generatingShot.value = null
     }
@@ -242,16 +394,27 @@ export const useProjectStore = defineStore('project', () => {
     if (!currentProject.value) return
     generatingShot.value = shotId
     try {
-      const { shot } = await shotsApi.inpaint(
+      const task = await shotsApi.inpaint(
         currentProject.value.id,
         shotId,
         imageBlob,
         maskBlob,
         prompt
       )
-      const idx = shots.value.findIndex((s) => s.id === shotId)
-      if (idx >= 0) shots.value[idx] = shot
-      return shot
+      taskStore.upsertTask({
+        id: task.taskId,
+        type: 'image.inpaint',
+        projectId: currentProject.value.id,
+        shotId,
+        payload: null,
+        status: task.status,
+        attempts: 0,
+        maxAttempts: 3,
+        progress: 0,
+        createdAt: Date.now(),
+        cancelRequested: false,
+      })
+      return task
     } finally {
       generatingShot.value = null
     }
@@ -308,6 +471,10 @@ export const useProjectStore = defineStore('project', () => {
     currentProject,
     shots,
     orderedShots,
+    shotTableDraft,
+    hasShotTableDraft,
+    analyzingScript,
+    committingShotTable,
     loadingProject,
     savingShot,
     parsingScript,
@@ -321,6 +488,9 @@ export const useProjectStore = defineStore('project', () => {
     createProject,
     deleteProject,
     parseScript,
+    analyzeScript,
+    commitShotTable,
+    setShotTableDraft,
     addShot,
     deleteShot,
     updateShot,

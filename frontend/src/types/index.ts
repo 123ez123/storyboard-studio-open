@@ -1,3 +1,35 @@
+export interface TaskRecord {
+  id: string
+  type: 'image.generate' | 'image.inpaint' | 'video.generate'
+  projectId: string
+  shotId?: string
+  payload: unknown
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+  attempts: number
+  maxAttempts: number
+  progress: number
+  error?: string
+  result?: unknown
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  cancelRequested: boolean
+}
+
+export interface TaskEventPayload {
+  task_id: string
+  project_id: string
+  shot_id?: string
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate'
+  progress: number
+  attempts: number
+  max_attempts: number
+  error?: string
+  result?: unknown
+  cancel_requested: boolean
+}
+
 export type AssetType = 'character' | 'scene' | 'prop'
 
 export interface RefAsset {
@@ -6,6 +38,63 @@ export interface RefAsset {
   name: string
   type: AssetType
   uploaded_at: string
+  entity_id?: string
+  variant_code?: string
+  source_path?: string
+}
+
+export interface CharacterVariant {
+  id: string
+  code: string
+  name: string
+  description?: string
+  asset_ids: string[]
+}
+
+export interface Character {
+  id: string
+  name: string
+  description: string
+  variants: CharacterVariant[]
+  default_variant_id?: string
+}
+
+export interface Scene {
+  id: string
+  name: string
+  description: string
+  asset_ids: string[]
+}
+
+export interface Prop {
+  id: string
+  name: string
+  description?: string
+  asset_ids: string[]
+}
+
+export interface CharacterBinding {
+  character_id: string
+  variant_id?: string
+}
+
+export interface ShotTableRow {
+  id: string
+  index: number
+  description: string
+  shot_type: ShotType
+  scene_id?: string
+  character_bindings: CharacterBinding[]
+  prop_ids: string[]
+  prompt: string
+  reference_asset_ids: string[]
+  confirmed: boolean
+}
+
+export interface ShotTableDraft {
+  status: 'draft' | 'ready'
+  rows: ShotTableRow[]
+  updated_at: string
 }
 
 export interface ShotVersion {
@@ -77,6 +166,9 @@ export interface Shot {
   notes: string
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
+  scene_id?: string
+  character_bindings?: CharacterBinding[]
+  prop_ids?: string[]
   created_at: string
   updated_at: string
 }
@@ -97,6 +189,10 @@ export interface Project {
   shot_order: string[]
   settings: ProjectSettings
   shots?: Shot[]
+  characters?: Character[]
+  scenes?: Scene[]
+  props?: Prop[]
+  shot_table_draft?: ShotTableDraft
   created_at: string
   updated_at: string
 }

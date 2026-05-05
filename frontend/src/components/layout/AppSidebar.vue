@@ -37,6 +37,20 @@
       </svg>
     </router-link>
 
+    <!-- 资产库（在项目页面显示） -->
+    <button
+      v-if="currentProjectId"
+      class="sidebar-btn"
+      title="资产库"
+      @click="toggleAssetPanel"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="18" rx="2" stroke-width="1.8"/>
+        <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/>
+        <path stroke-linecap="round" stroke-width="1.8" d="M21 15l-5-5L5 21"/>
+      </svg>
+    </button>
+
     <!-- 弹性空间 -->
     <div class="flex-1" />
 
@@ -63,6 +77,10 @@ defineEmits<{ newProject: [] }>()
 const route = useRoute()
 const store = useProjectStore()
 const currentProjectId = computed(() => store.currentProject?.id)
+
+function toggleAssetPanel() {
+  window.dispatchEvent(new CustomEvent('toggle-asset-panel'))
+}
 </script>
 
 <style scoped>

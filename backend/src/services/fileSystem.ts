@@ -1,7 +1,7 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { config } from '../config.js'
-import type { Project, Shot, ProjectSummary, ProjectSettings, ShotGenerationContext } from '../types/index.js'
+import type { Project, Shot, ProjectSummary, ProjectSettings, ShotGenerationContext, Character, Scene, Prop, CharacterBinding, ShotTableDraft } from '../types/index.js'
 
 const PROJECTS_DIR = config.projectsDir
 
@@ -42,6 +42,46 @@ function normalizeGenerationContext(value: Shot['generation_context'] | undefine
       end: value?.video?.end,
       materials: value?.video?.materials ?? [],
     },
+  }
+}
+
+function normalizeProject(raw: unknown): Project {
+  const p = raw as Partial<Project>
+  return {
+    id: p.id ?? '',
+    title: p.title ?? '',
+    description: p.description ?? '',
+    script: p.script ?? '',
+    shot_order: p.shot_order ?? [],
+    settings: p.settings ?? { ...defaultSettings },
+    characters: p.characters ?? [],
+    scenes: p.scenes ?? [],
+    props: p.props ?? [],
+    shot_table_draft: p.shot_table_draft,
+    created_at: p.created_at ?? new Date().toISOString(),
+    updated_at: p.updated_at ?? new Date().toISOString(),
+  }
+}
+
+function normalizeShot(raw: unknown): Shot {
+  const s = raw as Partial<Shot>
+  return {
+    id: s.id ?? '',
+    project_id: s.project_id ?? '',
+    description: s.description ?? '',
+    shot_type: s.shot_type ?? 'wide',
+    prompt: s.prompt ?? '',
+    current_version: s.current_version ?? 0,
+    approved_version: s.approved_version ?? 0,
+    versions: s.versions ?? [],
+    notes: s.notes ?? '',
+    reference_ids: s.reference_ids ?? [],
+    generation_context: normalizeGenerationContext(s.generation_context),
+    scene_id: s.scene_id,
+    character_bindings: s.character_bindings ?? [],
+    prop_ids: s.prop_ids ?? [],
+    created_at: s.created_at ?? new Date().toISOString(),
+    updated_at: s.updated_at ?? new Date().toISOString(),
   }
 }
 
@@ -93,7 +133,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 
 export async function readProject(projectId: string): Promise<Project> {
   const raw = await fs.readFile(projectJsonPath(projectId), 'utf-8')
-  return JSON.parse(raw) as Project
+  return normalizeProject(JSON.parse(raw))
 }
 
 export async function writeProject(project: Project): Promise<void> {
@@ -111,6 +151,9 @@ export async function createProject(title: string, description = ''): Promise<Pr
     script: '',
     shot_order: [],
     settings: { ...defaultSettings },
+    characters: [],
+    scenes: [],
+    props: [],
     created_at: now,
     updated_at: now,
   }
@@ -124,21 +167,12 @@ export async function deleteProject(projectId: string): Promise<void> {
 
 export async function readShot(projectId: string, shotId: string): Promise<Shot> {
   const raw = await fs.readFile(shotJsonPath(projectId, shotId), 'utf-8')
-  const shot = JSON.parse(raw) as Shot
-  return {
-    ...shot,
-    reference_ids: shot.reference_ids ?? [],
-    generation_context: normalizeGenerationContext(shot.generation_context),
-  }
+  return normalizeShot(JSON.parse(raw))
 }
 
 export async function writeShot(projectId: string, shot: Shot): Promise<void> {
   await ensureDir(shotDir(projectId, shot.id))
-  const normalized: Shot = {
-    ...shot,
-    reference_ids: shot.reference_ids ?? [],
-    generation_context: normalizeGenerationContext(shot.generation_context),
-  }
+  const normalized: Shot = normalizeShot(shot)
   await fs.writeFile(shotJsonPath(projectId, shot.id), JSON.stringify(normalized, null, 2), 'utf-8')
 }
 
@@ -159,6 +193,33 @@ export async function createShot(
   afterShotId: string | null | undefined,
   overrides: Partial<Shot> = {}
 ): Promise<Shot> {
+  const shot = await writeNewShot(projectId, overrides)
+
+  const project = await readProject(projectId)
+  if (afterShotId) {
+    const idx = project.shot_order.indexOf(afterShotId)
+    if (idx >= 0) {
+      project.shot_order.splice(idx + 1, 0, shot.id)
+    } else {
+      project.shot_order.push(shot.id)
+    }
+  } else {
+    project.shot_order.push(shot.id)
+  }
+  project.updated_at = new Date().toISOString()
+  await writeProject(project)
+
+  return shot
+}
+
+// ----------------------------------------------------------------
+// 仅创建 shot 文件夹与 shot.json，不读写 project.json
+// 用于批量 commit 场景，由调用方在最后一次性写入 project.shot_order
+// ----------------------------------------------------------------
+export async function writeNewShot(
+  projectId: string,
+  overrides: Partial<Shot> = {}
+): Promise<Shot> {
   const id = generateShotId()
   const now = new Date().toISOString()
   const shot: Shot = {
@@ -173,28 +234,21 @@ export async function createShot(
     notes: '',
     reference_ids: overrides.reference_ids ?? [],
     generation_context: normalizeGenerationContext(overrides.generation_context ?? createDefaultGenerationContext()),
+    scene_id: overrides.scene_id,
+    character_bindings: overrides.character_bindings ?? [],
+    prop_ids: overrides.prop_ids ?? [],
     created_at: now,
     updated_at: now,
   }
 
   await ensureDir(shotDir(projectId, id))
   await writeShot(projectId, shot)
-
-  const project = await readProject(projectId)
-  if (afterShotId) {
-    const idx = project.shot_order.indexOf(afterShotId)
-    if (idx >= 0) {
-      project.shot_order.splice(idx + 1, 0, id)
-    } else {
-      project.shot_order.push(id)
-    }
-  } else {
-    project.shot_order.push(id)
-  }
-  project.updated_at = now
-  await writeProject(project)
-
   return shot
+}
+
+// 仅删除 shot 文件夹，不修改 project.json
+export async function removeShotDir(projectId: string, shotId: string): Promise<void> {
+  await fs.rm(shotDir(projectId, shotId), { recursive: true, force: true })
 }
 
 export async function deleteShot(projectId: string, shotId: string): Promise<void> {

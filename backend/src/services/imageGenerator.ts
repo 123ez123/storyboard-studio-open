@@ -4,6 +4,11 @@ type PlatoAspectRatio = '16:9' | '1:1' | '9:16' | '4:3' | '3:4'
 type PlatoReferenceField = 'referenceImages' | 'image'
 type PlatoModelKind = 'nano' | 'high' | 'gpt'
 
+const PLATO_REQUEST_TIMEOUT_MS = 180000
+const PLATO_MAX_RETRIES = 2
+const PLATO_IMAGE_DOWNLOAD_MAX_RETRIES = 2
+const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504])
+
 export interface GenerateOptions {
   prompt: string
   width?: number
@@ -41,6 +46,28 @@ interface NormalizedPlatoModel {
   supportsQuality: boolean
 }
 
+interface PlatoErrorMeta {
+  source: 'plato'
+  retryable: boolean
+  httpStatus?: number
+  attempt?: number
+}
+
+class PlatoRequestError extends Error {
+  source = 'plato' as const
+  retryable: boolean
+  httpStatus?: number
+  attempt?: number
+
+  constructor(message: string, meta: PlatoErrorMeta, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'PlatoRequestError'
+    this.retryable = meta.retryable
+    this.httpStatus = meta.httpStatus
+    this.attempt = meta.attempt
+  }
+}
+
 const GPT_SIZE_DIMENSIONS: Record<string, { width: number; height: number }> = {
   '1024x1024': { width: 1024, height: 1024 },
   '1536x1024': { width: 1536, height: 1024 },
@@ -75,7 +102,7 @@ const NANO_IMAGE_SIZE_DIMENSIONS: Record<string, Record<PlatoAspectRatio, { widt
 
 export async function generateImage(
   options: GenerateOptions,
-  _shotLabel = ''
+  shotLabel = ''
 ): Promise<GenerateResult> {
   const model = options.model ?? config.image.model
 
@@ -84,7 +111,7 @@ export async function generateImage(
 
   if (isPlatoModel(model)) {
     const requestedModel = model === 'plato_ai' ? config.platoAI.model : model
-    return generateWithPlatoAI(options, normalizePlatoModel(requestedModel))
+    return generateWithPlatoAI(options, normalizePlatoModel(requestedModel), shotLabel)
   }
 
   throw new Error('placeholder')
@@ -95,6 +122,11 @@ function isPlatoModel(model: string): boolean {
     'plato_ai',
     'nano-banana',
     'nano-banana-pro',
+    'nano-banana-pro-2k',
+    'nano-banana-pro-4k',
+    'nano-banana-2',
+    'nano-banana-2-2k',
+    'nano-banana-2-4k',
     'h',
     'gpt-image-2',
     'gp-image-2',
@@ -107,7 +139,15 @@ function isPlatoModel(model: string): boolean {
 function normalizePlatoModel(model: string): NormalizedPlatoModel {
   const normalized = model.trim().toLowerCase()
 
-  if (normalized === 'nano-banana' || normalized === 'nano-banana-pro') {
+  if (
+    normalized === 'nano-banana' ||
+    normalized === 'nano-banana-pro' ||
+    normalized === 'nano-banana-pro-2k' ||
+    normalized === 'nano-banana-pro-4k' ||
+    normalized === 'nano-banana-2' ||
+    normalized === 'nano-banana-2-2k' ||
+    normalized === 'nano-banana-2-4k'
+  ) {
     return {
       requestedModel: model,
       apiModel: normalized,
@@ -140,6 +180,12 @@ function normalizePlatoModel(model: string): NormalizedPlatoModel {
   throw new Error(`不支持的柏拉图模型: ${model}`)
 }
 
+function inferDefaultImageSize(model: NormalizedPlatoModel): string {
+  if (model.apiModel.endsWith('-4k')) return '4K'
+  if (model.apiModel.endsWith('-2k')) return '2K'
+  return '1K'
+}
+
 function inferAspectRatio(width: number, height: number): PlatoAspectRatio {
   if (width === height) return '1:1'
   const ratio = width / height
@@ -163,7 +209,268 @@ function resolveGptDimensions(size: string, fallbackWidth: number, fallbackHeigh
   return GPT_SIZE_DIMENSIONS[size] ?? { width: fallbackWidth, height: fallbackHeight }
 }
 
-async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPlatoModel): Promise<GenerateResult> {
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function normalizeErrorDetails(error: unknown) {
+  if (!(error instanceof Error)) {
+    return { name: 'UnknownError', message: String(error), code: undefined, cause: undefined }
+  }
+
+  const cause = error.cause instanceof Error
+    ? `${error.cause.name}: ${error.cause.message}`
+    : error.cause
+      ? String(error.cause)
+      : undefined
+
+  return {
+    name: error.name,
+    message: error.message,
+    code: typeof (error as Error & { code?: unknown }).code === 'string'
+      ? (error as Error & { code?: string }).code
+      : undefined,
+    cause,
+  }
+}
+
+function parseRetryAfterMs(value: string | null) {
+  if (!value) return null
+  const seconds = Number(value)
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds * 1000
+  }
+  const retryAt = Date.parse(value)
+  if (Number.isNaN(retryAt)) return null
+  return Math.max(0, retryAt - Date.now())
+}
+
+function computeRetryDelayMs(attempt: number, retryAfterMs?: number) {
+  if (typeof retryAfterMs === 'number') {
+    return Math.min(retryAfterMs, 30000)
+  }
+  const base = 1000 * 2 ** (attempt - 1)
+  const jitter = Math.floor(Math.random() * 300)
+  return Math.min(base + jitter, 10000)
+}
+
+function isRetryableFetchError(error: unknown) {
+  if (!(error instanceof Error)) return false
+  if (error.name === 'AbortError') return false
+  const details = normalizeErrorDetails(error)
+  return [
+    'fetch failed',
+    'ECONNRESET',
+    'ETIMEDOUT',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_SOCKET',
+  ].some((part) => details.message.includes(part) || details.code === part || details.cause?.includes(part))
+}
+
+function logPlatoEvent(event: string, payload: Record<string, unknown>) {
+  console.log(`[plato.${event}]`, payload)
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number) {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+async function requestPlatoJson(body: Record<string, unknown>, meta: {
+  model: NormalizedPlatoModel
+  shotLabel: string
+  referenceCount: number
+}) {
+  let lastError: Error | null = null
+
+  for (let attempt = 1; attempt <= PLATO_MAX_RETRIES + 1; attempt += 1) {
+    const startedAt = Date.now()
+    try {
+      const res = await fetchWithTimeout(`${config.platoAI.baseUrl}/images/generations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${config.platoAI.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      }, PLATO_REQUEST_TIMEOUT_MS)
+
+      const durationMs = Date.now() - startedAt
+      if (!res.ok) {
+        const errText = await res.text()
+        const retryable = RETRYABLE_HTTP_STATUS.has(res.status)
+        logPlatoEvent('request_error', {
+          attempt,
+          durationMs,
+          status: res.status,
+          retryable,
+          model: meta.model.apiModel,
+          shotLabel: meta.shotLabel,
+          referenceCount: meta.referenceCount,
+        })
+
+        const error = new PlatoRequestError(
+          `柏拉图AI 请求失败: ${res.status} ${errText}`,
+          { source: 'plato', retryable, httpStatus: res.status, attempt }
+        )
+
+        if (!retryable || attempt > PLATO_MAX_RETRIES) {
+          throw error
+        }
+
+        await sleep(computeRetryDelayMs(attempt, parseRetryAfterMs(res.headers.get('retry-after')) ?? undefined))
+        lastError = error
+        continue
+      }
+
+      logPlatoEvent('request_ok', {
+        attempt,
+        durationMs,
+        status: res.status,
+        model: meta.model.apiModel,
+        shotLabel: meta.shotLabel,
+        referenceCount: meta.referenceCount,
+      })
+
+      return await res.json() as { data: Array<{ url?: string; b64_json?: string }> }
+    } catch (error) {
+      const durationMs = Date.now() - startedAt
+      if (error instanceof PlatoRequestError) {
+        lastError = error
+        throw error
+      }
+
+      if (error instanceof Error && error.name === 'AbortError') {
+        const timeoutError = new PlatoRequestError(
+          '柏拉图AI 请求超时（3分钟），请稍后重试',
+          { source: 'plato', retryable: true, attempt },
+          { cause: error }
+        )
+        logPlatoEvent('request_timeout', {
+          attempt,
+          durationMs,
+          model: meta.model.apiModel,
+          shotLabel: meta.shotLabel,
+          referenceCount: meta.referenceCount,
+        })
+        if (attempt > PLATO_MAX_RETRIES) throw timeoutError
+        await sleep(computeRetryDelayMs(attempt))
+        lastError = timeoutError
+        continue
+      }
+
+      const retryable = isRetryableFetchError(error)
+      const details = normalizeErrorDetails(error)
+      logPlatoEvent('request_fetch_error', {
+        attempt,
+        durationMs,
+        retryable,
+        model: meta.model.apiModel,
+        shotLabel: meta.shotLabel,
+        referenceCount: meta.referenceCount,
+        ...details,
+      })
+
+      const wrapped = new PlatoRequestError(
+        `柏拉图AI 网络错误: ${details.message}`,
+        { source: 'plato', retryable, attempt },
+        error instanceof Error ? { cause: error } : undefined
+      )
+
+      if (!retryable || attempt > PLATO_MAX_RETRIES) {
+        throw wrapped
+      }
+
+      await sleep(computeRetryDelayMs(attempt))
+      lastError = wrapped
+    }
+  }
+
+  throw lastError ?? new PlatoRequestError('柏拉图AI 请求失败', { source: 'plato', retryable: true })
+}
+
+async function downloadGeneratedImage(url: string, meta: {
+  model: NormalizedPlatoModel
+  shotLabel: string
+}) {
+  let lastError: Error | null = null
+
+  for (let attempt = 1; attempt <= PLATO_IMAGE_DOWNLOAD_MAX_RETRIES + 1; attempt += 1) {
+    const startedAt = Date.now()
+    try {
+      const res = await fetchWithTimeout(url, {}, 60000)
+      const durationMs = Date.now() - startedAt
+      if (!res.ok) {
+        const retryable = RETRYABLE_HTTP_STATUS.has(res.status)
+        logPlatoEvent('download_error', {
+          attempt,
+          durationMs,
+          status: res.status,
+          retryable,
+          model: meta.model.apiModel,
+          shotLabel: meta.shotLabel,
+        })
+        const error = new PlatoRequestError(
+          `下载生成图片失败: ${res.status}`,
+          { source: 'plato', retryable, httpStatus: res.status, attempt }
+        )
+        if (!retryable || attempt > PLATO_IMAGE_DOWNLOAD_MAX_RETRIES) {
+          throw error
+        }
+        await sleep(computeRetryDelayMs(attempt, parseRetryAfterMs(res.headers.get('retry-after')) ?? undefined))
+        lastError = error
+        continue
+      }
+
+      logPlatoEvent('download_ok', {
+        attempt,
+        durationMs,
+        status: res.status,
+        model: meta.model.apiModel,
+        shotLabel: meta.shotLabel,
+      })
+      return Buffer.from(await res.arrayBuffer())
+    } catch (error) {
+      if (error instanceof PlatoRequestError) {
+        lastError = error
+        throw error
+      }
+      const retryable = isRetryableFetchError(error)
+      const details = normalizeErrorDetails(error)
+      logPlatoEvent('download_fetch_error', {
+        attempt,
+        retryable,
+        model: meta.model.apiModel,
+        shotLabel: meta.shotLabel,
+        ...details,
+      })
+      const wrapped = new PlatoRequestError(
+        `下载生成图片失败: ${details.message}`,
+        { source: 'plato', retryable, attempt },
+        error instanceof Error ? { cause: error } : undefined
+      )
+      if (!retryable || attempt > PLATO_IMAGE_DOWNLOAD_MAX_RETRIES) {
+        throw wrapped
+      }
+      await sleep(computeRetryDelayMs(attempt))
+      lastError = wrapped
+    }
+  }
+
+  throw lastError ?? new PlatoRequestError('下载生成图片失败', { source: 'plato', retryable: true })
+}
+
+async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPlatoModel, shotLabel: string): Promise<GenerateResult> {
   const fallbackWidth = options.width ?? 1024
   const fallbackHeight = options.height ?? 576
   const references = options.reference_images ?? []
@@ -174,7 +481,7 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
   let outputHeight = fallbackHeight
 
   if (model.kind === 'nano' || model.kind === 'high') {
-    const imageSize = options.imageSize ?? '1K'
+    const imageSize = options.imageSize ?? inferDefaultImageSize(model)
     const aspectRatio = options.aspectRatio ?? inferAspectRatio(fallbackWidth, fallbackHeight)
     const dimensions = resolveNanoDimensions(imageSize, aspectRatio)
     outputWidth = dimensions.width
@@ -208,9 +515,10 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
     }
   }
 
-  console.log('[plato.generate]', {
+  logPlatoEvent('generate', {
     model: model.apiModel,
     requestedModel: model.requestedModel,
+    shotLabel,
     referenceField: references.length > 0 ? model.referenceField : null,
     referenceCount: references.length,
     imageSize: body.imageSize ?? null,
@@ -218,35 +526,11 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
     size: body.size ?? null,
   })
 
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 180000)
-
-  let res: Response
-  try {
-    res = await fetch(`${config.platoAI.baseUrl}/images/generations`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${config.platoAI.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    })
-  } catch (fetchErr) {
-    clearTimeout(timeoutId)
-    if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
-      throw new Error('柏拉图AI 请求超时（3分钟），请稍后重试')
-    }
-    throw new Error(`柏拉图AI 网络错误: ${fetchErr instanceof Error ? fetchErr.message : String(fetchErr)}`)
-  }
-  clearTimeout(timeoutId)
-
-  if (!res.ok) {
-    const errText = await res.text()
-    throw new Error(`柏拉图AI 请求失败: ${res.status} ${errText}`)
-  }
-
-  const data = await res.json() as { data: Array<{ url?: string; b64_json?: string }> }
+  const data = await requestPlatoJson(body, {
+    model,
+    shotLabel,
+    referenceCount: references.length,
+  })
   const item = data.data?.[0]
   if (!item) throw new Error('柏拉图AI 未返回图片数据')
 
@@ -254,9 +538,7 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
   if (item.b64_json) {
     buffer = Buffer.from(item.b64_json, 'base64')
   } else if (item.url) {
-    const imgRes = await fetch(item.url)
-    if (!imgRes.ok) throw new Error(`下载生成图片失败: ${imgRes.status}`)
-    buffer = Buffer.from(await imgRes.arrayBuffer())
+    buffer = await downloadGeneratedImage(item.url, { model, shotLabel })
   } else {
     throw new Error('柏拉图AI 返回格式异常')
   }

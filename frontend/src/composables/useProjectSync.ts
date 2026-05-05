@@ -1,12 +1,22 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useTaskStore } from '@/stores/taskStore'
+import type { TaskEventPayload } from '@/types'
 
 export function useProjectSync(projectId: string) {
   const store = useProjectStore()
+  const taskStore = useTaskStore()
   let es: EventSource | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
+  function handleTaskEvent(e: MessageEvent) {
+    const payload = JSON.parse(e.data) as TaskEventPayload
+    taskStore.applyTaskEvent(payload)
+  }
+
   function connect() {
+    taskStore.setProject(projectId)
+    taskStore.syncProjectTasks(projectId)
     es = new EventSource(`/api/events?project=${projectId}`)
 
     es.addEventListener('shot:created', () => {
@@ -27,9 +37,15 @@ export function useProjectSync(projectId: string) {
       store.fetchProject(projectId)
     })
 
+    es.addEventListener('task:queued', handleTaskEvent)
+    es.addEventListener('task:running', handleTaskEvent)
+    es.addEventListener('task:progress', handleTaskEvent)
+    es.addEventListener('task:done', handleTaskEvent)
+    es.addEventListener('task:failed', handleTaskEvent)
+    es.addEventListener('task:cancelled', handleTaskEvent)
+
     es.onerror = () => {
       es?.close()
-      // 断线后 3 秒重连
       reconnectTimer = setTimeout(connect, 3000)
     }
   }
@@ -39,5 +55,6 @@ export function useProjectSync(projectId: string) {
   onUnmounted(() => {
     if (reconnectTimer) clearTimeout(reconnectTimer)
     es?.close()
+    taskStore.setProject(null)
   })
 }

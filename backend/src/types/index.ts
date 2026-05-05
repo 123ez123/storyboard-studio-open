@@ -6,6 +6,63 @@ export interface RefAsset {
   name: string
   type: AssetType
   uploaded_at: string
+  entity_id?: string
+  variant_code?: string
+  source_path?: string
+}
+
+export interface CharacterVariant {
+  id: string
+  code: string
+  name: string
+  description?: string
+  asset_ids: string[]
+}
+
+export interface Character {
+  id: string
+  name: string
+  description: string
+  variants: CharacterVariant[]
+  default_variant_id?: string
+}
+
+export interface Scene {
+  id: string
+  name: string
+  description: string
+  asset_ids: string[]
+}
+
+export interface Prop {
+  id: string
+  name: string
+  description?: string
+  asset_ids: string[]
+}
+
+export interface CharacterBinding {
+  character_id: string
+  variant_id?: string
+}
+
+export interface ShotTableRow {
+  id: string
+  index: number
+  description: string
+  shot_type: ShotType
+  scene_id?: string
+  character_bindings: CharacterBinding[]
+  prop_ids: string[]
+  prompt: string
+  reference_asset_ids: string[]
+  confirmed: boolean
+}
+
+export interface ShotTableDraft {
+  status: 'draft' | 'ready'
+  rows: ShotTableRow[]
+  updated_at: string
 }
 
 export interface ShotVersion {
@@ -65,6 +122,9 @@ export interface Shot {
   notes: string
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
+  scene_id?: string
+  character_bindings?: CharacterBinding[]
+  prop_ids?: string[]
   created_at: string
   updated_at: string
 }
@@ -96,6 +156,10 @@ export interface Project {
   script: string
   shot_order: string[]
   settings: ProjectSettings
+  characters?: Character[]
+  scenes?: Scene[]
+  props?: Prop[]
+  shot_table_draft?: ShotTableDraft
   created_at: string
   updated_at: string
 }
@@ -147,6 +211,17 @@ export interface ParseScriptBody {
   project_id: string
   script: string
   style_preset?: string
+}
+
+export interface AnalyzeScriptBody {
+  project_id: string
+  script: string
+  style_preset?: string
+}
+
+export interface CommitShotTableBody {
+  project_id: string
+  rows: ShotTableRow[]
 }
 
 export interface GenerateImageBody {
