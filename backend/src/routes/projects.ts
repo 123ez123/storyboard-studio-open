@@ -18,12 +18,19 @@ export async function projectsRoutes(fastify: FastifyInstance) {
     return reply.code(201).send(project)
   })
 
-  // 获取项目详情
+  // 获取项目详情（注入全局实体）
   fastify.get<{ Params: { id: string } }>('/projects/:id', async (request, reply) => {
     try {
       const project = await fs.readProject(request.params.id)
       const shots = await fs.readAllShots(request.params.id)
-      return { ...project, shots }
+      const globalEntities = await fs.readGlobalEntities()
+      return {
+        ...project,
+        characters: globalEntities.characters,
+        scenes: globalEntities.scenes,
+        props: globalEntities.props,
+        shots,
+      }
     } catch {
       return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
     }

@@ -82,12 +82,14 @@ export interface ShotTableRow {
   id: string
   index: number
   description: string
+  dialogue: string
   shot_type: ShotType
   scene_id?: string
   character_bindings: CharacterBinding[]
   prop_ids: string[]
   prompt: string
   reference_asset_ids: string[]
+  level: string
   confirmed: boolean
 }
 
@@ -142,6 +144,8 @@ export type ShotType =
 export type MaterialSource =
   | { kind: 'asset'; asset_id: string }
   | { kind: 'shot-version'; version: number }
+
+export type ReferenceMode = 'full' | 'light' | 'none'
 
 export interface ShotGenerationContext {
   image: {
@@ -202,6 +206,7 @@ export interface ProjectSummary {
   title: string
   description: string
   shot_count: number
+  thumbnail?: string
   updated_at: string
   created_at: string
 }

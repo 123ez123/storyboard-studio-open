@@ -295,7 +295,7 @@ function getAsset(material: MaterialSource) {
 function getMaterialPreview(material: MaterialSource) {
   if (material.kind === 'asset') {
     const asset = getAsset(material)
-    return asset ? `/images/${props.shot.project_id}/references/${asset.filename}` : null
+    return asset ? `/images/refs/${asset.filename}` : null
   }
   return store.getVersionAssetUrl(props.shot, material.version)
 }

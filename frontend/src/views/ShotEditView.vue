@@ -48,8 +48,10 @@
 
       <div v-else-if="shot" class="space-y-5">
         <div class="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)_360px] gap-5 items-start">
-          <div class="card p-4 lg:sticky lg:top-5">
-            <AssetLibrary :projectId="id" @assign="handleAssignMaterial" />
+          <div class="card p-4 lg:sticky lg:top-5 space-y-3">
+            <AssetLibrary @assign="handleAssignMaterial" />
+            <TaskTray />
+            <LogPanel />
           </div>
 
           <div class="space-y-4 min-w-0">
@@ -141,6 +143,8 @@ import VideoGenerateControls from '@/components/shot-edit/VideoGenerateControls.
 import UploadZone from '@/components/shot-edit/UploadZone.vue'
 import VersionHistory from '@/components/shot-edit/VersionHistory.vue'
 import AssetLibrary from '@/components/shot-edit/AssetLibrary.vue'
+import TaskTray from '@/components/common/TaskTray.vue'
+import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { shotsApi } from '@/api/shots'
 import { refsApi } from '@/api/references'
@@ -260,14 +264,11 @@ async function updateVideoMaterials(materials: MaterialSource[]) {
 }
 
 async function loadAssets() {
-  projectAssets.value = await refsApi.list(props.id)
+  projectAssets.value = await refsApi.list()
 }
 
-function onRefUpdated(event: Event) {
-  const projectId = (event as CustomEvent).detail
-  if (projectId === props.id) {
-    void loadAssets()
-  }
+function onRefUpdated() {
+  void loadAssets()
 }
 
 async function loadShot() {

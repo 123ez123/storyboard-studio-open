@@ -44,6 +44,9 @@
         </button>
       </div>
 
+      <div v-if="boundInfo" class="text-sm text-success bg-success-bg px-3 py-2 rounded-lg">
+        {{ boundInfo }}
+      </div>
       <div v-if="error" class="text-sm text-red-500 bg-red-50 px-3 py-2 rounded-lg">
         {{ error }}
       </div>
@@ -60,14 +63,20 @@ const expanded = ref(false)
 const scriptText = ref('')
 const loading = ref(false)
 const error = ref('')
+const boundInfo = ref('')
 
 async function handleParse() {
   if (!scriptText.value.trim()) return
   loading.value = true
   error.value = ''
+  boundInfo.value = ''
   try {
-    await store.analyzeScript(scriptText.value)
+    const result = await store.analyzeScript(scriptText.value)
     expanded.value = false
+    if (result && result.boundCount > 0) {
+      boundInfo.value = `已自动匹配 ${result.boundCount} 个资产到对应实体`
+      setTimeout(() => { boundInfo.value = '' }, 6000)
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '解析失败，请重试'
   } finally {

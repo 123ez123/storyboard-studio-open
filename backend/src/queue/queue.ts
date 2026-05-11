@@ -118,6 +118,20 @@ export async function markTaskCancelRequested(taskId: string) {
   if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled') {
     return task
   }
+  // pending 任务直接标记为 cancelled，无需等待 worker 调度
+  if (task.status === 'pending') {
+    const cancelled = await updateTask(taskId, {
+      status: 'cancelled',
+      cancelRequested: true,
+      error: '任务已取消',
+      finishedAt: Date.now(),
+    })
+    if (cancelled) {
+      broadcastTask('task:cancelled', toTaskBroadcastPayload(cancelled))
+    }
+    return cancelled
+  }
+  // running 任务设置 cancelRequested 标志，由 worker 的 syncCancelledTasks 处理
   return updateTask(taskId, { cancelRequested: true })
 }
 
@@ -139,10 +153,56 @@ export async function dismissTask(taskId: string) {
   await ensureLoaded()
   const index = tasksCache.findIndex((task) => task.id === taskId)
   if (index < 0) return false
+  const task = tasksCache[index]
+  if (task.status === 'running') {
+    return false
+  }
   tasksCache.splice(index, 1)
   await persist()
   emitRemoved(taskId)
   return true
+}
+
+export async function dismissAllTasks(filter?: { projectId?: string }) {
+  await ensureLoaded()
+  const removed: string[] = []
+  const cancelledRunning: TaskRecord[] = []
+
+  tasksCache = tasksCache.map((task) => {
+    const matches = !filter?.projectId || task.projectId === filter.projectId
+    if (!matches) return task
+
+    if (task.status === 'running') {
+      const cancelled: TaskRecord = {
+        ...task,
+        status: 'cancelled',
+        cancelRequested: true,
+        error: '任务已取消',
+        finishedAt: Date.now(),
+      }
+      cancelledRunning.push(cancelled)
+      return cancelled
+    }
+
+    removed.push(task.id)
+    return null
+  }).filter((task): task is TaskRecord => !!task)
+
+  await persist()
+
+  for (const task of cancelledRunning) {
+    emitChanged(task)
+    broadcastTask('task:cancelled', toTaskBroadcastPayload(task))
+  }
+
+  for (const id of removed) {
+    emitRemoved(id)
+  }
+
+  return {
+    dismissed: removed.length,
+    cancelledRunning: cancelledRunning.length,
+  }
 }
 
 export async function nextRunnableTask() {

@@ -50,12 +50,14 @@ export interface ShotTableRow {
   id: string
   index: number
   description: string
+  dialogue: string
   shot_type: ShotType
   scene_id?: string
   character_bindings: CharacterBinding[]
   prop_ids: string[]
   prompt: string
   reference_asset_ids: string[]
+  level: string
   confirmed: boolean
 }
 
@@ -169,6 +171,7 @@ export interface ProjectSummary {
   title: string
   description: string
   shot_count: number
+  thumbnail?: string
   updated_at: string
   created_at: string
 }
@@ -224,6 +227,16 @@ export interface CommitShotTableBody {
   rows: ShotTableRow[]
 }
 
+export interface GenerateReferenceImage {
+  id: string
+  name: string
+  type: string
+  mime: string
+  filename: string
+  buffer: Buffer
+  data_url?: string
+}
+
 export interface GenerateImageBody {
   prompt?: string
   seed?: number
@@ -238,6 +251,13 @@ export interface GenerateImageBody {
   reference_ids?: string[]
   reference_images?: string[]
   materials?: MaterialSource[]
+  reference_mode?: 'full' | 'light' | 'none'
+}
+
+export interface GlobalEntities {
+  characters: Character[]
+  scenes: Scene[]
+  props: Prop[]
 }
 
 export interface ApiError {

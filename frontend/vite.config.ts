@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'path'
 
+const backendTarget = process.env.VITE_BACKEND_URL ?? 'http://localhost:3002'
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -14,11 +16,17 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: backendTarget,
         changeOrigin: true,
+        ws: true,
+      },
+      '/events': {
+        target: backendTarget,
+        changeOrigin: true,
+        ws: true,
       },
       '/images': {
-        target: 'http://localhost:8080',
+        target: backendTarget,
         changeOrigin: true,
       },
     },

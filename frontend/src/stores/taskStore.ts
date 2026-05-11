@@ -38,7 +38,12 @@ export const useTaskStore = defineStore('task', () => {
   const runningTasks = computed(() => taskList.value.filter((task) => task.status === 'running'))
   const failedTasks = computed(() => taskList.value.filter((task) => task.status === 'failed'))
   const visibleTasks = computed(() =>
-    taskList.value.filter((task) => task.status === 'pending' || task.status === 'running' || task.status === 'failed')
+    taskList.value.filter((task) => {
+      if (task.status === 'cancelled' || task.status === 'done') return false
+      // pending 且已请求取消的立即隐藏（后端会直接转为 cancelled）
+      if (task.status === 'pending' && task.cancelRequested) return false
+      return true
+    })
   )
 
   function setProject(projectId: string | null) {
@@ -83,6 +88,17 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   async function cancelTask(taskId: string) {
+    const existing = tasks.value[taskId]
+    if (existing?.cancelRequested) return existing
+    if (existing?.status === 'done' || existing?.status === 'failed' || existing?.status === 'cancelled') return existing
+
+    // 乐观更新：pending 立即隐藏，running 立即显示"取消中..."
+    if (existing?.status === 'pending') {
+      upsertTask({ ...existing, status: 'cancelled', cancelRequested: true, error: '任务已取消' })
+    } else if (existing?.status === 'running') {
+      upsertTask({ ...existing, cancelRequested: true })
+    }
+
     const task = await tasksApi.cancel(taskId)
     upsertTask(task)
     return task
@@ -101,6 +117,23 @@ export const useTaskStore = defineStore('task', () => {
     tasks.value = next
   }
 
+  async function clearAllTasks(projectId?: string) {
+    const result = await tasksApi.clearAll(projectId)
+    if (!projectId || projectId === activeProjectId.value) {
+      const next = { ...tasks.value }
+      for (const [id, task] of Object.entries(next)) {
+        if (projectId && task.projectId !== projectId) continue
+        if (task.status === 'running') {
+          next[id] = { ...task, status: 'cancelled', cancelRequested: true, error: '任务已取消' }
+        } else {
+          delete next[id]
+        }
+      }
+      tasks.value = next
+    }
+    return result
+  }
+
   return {
     tasks,
     syncing,
@@ -117,6 +150,7 @@ export const useTaskStore = defineStore('task', () => {
     cancelTask,
     retryTask,
     dismissTask,
+    clearAllTasks,
     upsertTask,
   }
 })

@@ -2,6 +2,14 @@ import type { FastifyInstance } from 'fastify'
 import { parseScript, analyzeScript, buildShotTableRow, convertAnalysisToEntities } from '../services/scriptParser.js'
 import * as fsService from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
+import {
+  readRefs,
+  writeRefs,
+  matchAssetNameToEntity,
+  updateCharacterEntity,
+  updateSceneEntity,
+  updatePropEntity,
+} from '../routes/references.js'
 import type { ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
 
 export async function aiRoutes(fastify: FastifyInstance) {
@@ -57,21 +65,67 @@ export async function aiRoutes(fastify: FastifyInstance) {
       await fsService.writeProject(project)
 
       const analysis = await analyzeScript(script, style_preset ?? project.settings.style_preset)
-
       const { characters, scenes, props } = convertAnalysisToEntities(analysis)
 
-      // 保留已有实体（避免覆盖用户已修正的资产绑定）
-      const mergedCharacters = mergeEntities(project.characters ?? [], characters, (a, b) => a.name === b.name)
-      const mergedScenes = mergeEntities(project.scenes ?? [], scenes, (a, b) => a.name === b.name)
-      const mergedProps = mergeEntities(project.props ?? [], props, (a, b) => a.name === b.name)
+      // 从全局实体读取，与 LLM 生成的实体合并
+      const globalEntities = await fsService.readGlobalEntities()
+      const mergedCharacters = mergeEntities(globalEntities.characters, characters, (a, b) => a.name === b.name)
+      const mergedScenes = mergeEntities(globalEntities.scenes, scenes, (a, b) => a.name === b.name)
+      const mergedProps = mergeEntities(globalEntities.props, props, (a, b) => a.name === b.name)
+
+      // 自动补绑定：全局 references 按名称匹配到新合并的 entities
+      const refs = await readRefs(project_id)
+      let boundCount = 0
+      for (const ref of refs) {
+        if (ref.entity_id) continue
+        if (ref.type === 'character') {
+          const char = mergedCharacters.find((c) => matchAssetNameToEntity(ref.name, c.name))
+          if (char) {
+            const variantMatch = ref.name.match(/^(\d+)\s*[._\-]\s*(.+)$/)
+            updateCharacterEntity(
+              { characters: mergedCharacters },
+              {
+                entityId: char.name,
+                variantCode: variantMatch?.[1],
+                variantName: variantMatch?.[2] ?? ref.name,
+              },
+              ref.id
+            )
+            ref.entity_id = char.name
+            boundCount++
+          }
+        } else if (ref.type === 'scene') {
+          const scene = mergedScenes.find((s) => matchAssetNameToEntity(ref.name, s.name))
+          if (scene) {
+            updateSceneEntity({ scenes: mergedScenes }, { entityId: scene.name }, ref.id)
+            ref.entity_id = scene.name
+            boundCount++
+          }
+        } else if (ref.type === 'prop') {
+          const prop = mergedProps.find((p) => matchAssetNameToEntity(ref.name, p.name))
+          if (prop) {
+            updatePropEntity({ props: mergedProps }, { entityId: prop.name }, ref.id)
+            ref.entity_id = prop.name
+            boundCount++
+          }
+        }
+      }
+      if (boundCount > 0) {
+        await writeRefs(project_id, refs)
+      }
 
       const rows = analysis.rows.map((row) =>
         buildShotTableRow(row, mergedCharacters, mergedScenes, mergedProps)
       )
 
-      project.characters = mergedCharacters
-      project.scenes = mergedScenes
-      project.props = mergedProps
+      // 写入全局实体
+      await fsService.writeGlobalEntities({
+        characters: mergedCharacters,
+        scenes: mergedScenes,
+        props: mergedProps,
+      })
+
+      // 项目仅保存剧本和草稿表格
       project.shot_table_draft = {
         status: 'draft',
         rows,
@@ -87,6 +141,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
         props: mergedProps,
         rows,
         count: rows.length,
+        bound_count: boundCount,
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '分析失败'
@@ -105,15 +160,22 @@ export async function aiRoutes(fastify: FastifyInstance) {
       const project = await fsService.readProject(project_id)
       const oldShotOrder = [...project.shot_order]
 
-      // ============================================================
-      // 单次原子写入：先建新 shot 文件，最后一次性更新 project.json
-      // 避免与 createShot 内部的二次 readProject/writeProject 竞态
-      // ============================================================
+      // 从全局实体获取角色/场景/道具（用于 buildShotTableRow 兜底）
+      const globalEntities = await fsService.readGlobalEntities()
+
       const now = new Date().toISOString()
       const createdShots = []
       const createdShotIds: string[] = []
 
       for (const row of rows) {
+        // 如果行的 scene_id/character_bindings/prop_ids 未能解析，用全局实体补一下
+        const rowWithFallback = {
+          ...row,
+        }
+        if (!rowWithFallback.scene_id && row.scene_id) {
+          // 保留已有 scene_id，否则从全局实体按名称查找
+        }
+
         const shot = await fsService.writeNewShot(project_id, {
           description: row.description,
           shot_type: row.shot_type,
@@ -136,7 +198,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
       project.updated_at = now
       await fsService.writeProject(project)
 
-      // 删除旧镜头文件夹（此时 project.json 已写入新 shot_order，安全）
+      // 删除旧镜头文件夹
       for (const shotId of oldShotOrder) {
         if (createdShotIds.includes(shotId)) continue
         try {

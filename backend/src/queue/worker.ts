@@ -70,6 +70,15 @@ async function runTask(task: TaskRecord) {
   runningControllers.set(task.id, controller)
 
   try {
+    // 防止竞态：在设为 running 之前再次检查是否已被取消
+    const latestBeforeRun = await getTask(task.id)
+    if (!latestBeforeRun || latestBeforeRun.status === 'cancelled' || latestBeforeRun.cancelRequested) {
+      if (latestBeforeRun && latestBeforeRun.status !== 'cancelled') {
+        await updateTask(task.id, { status: 'cancelled', error: '任务已取消', finishedAt: Date.now() })
+      }
+      return
+    }
+
     const runningTask = await updateTask(task.id, {
       status: 'running',
       attempts: task.attempts + 1,
@@ -177,7 +186,12 @@ async function runLoop() {
       continue
     }
 
-    void runTask(task)
+    void runTask(task).catch((error) => {
+      console.error('[task-worker] 未捕获任务异常', error)
+    })
+
+    // 立刻进入下一轮，把并发槽位尽快填满，避免事件循环卡住时队列长期 pending
+    await sleep(0)
   }
 }
 
@@ -188,6 +202,7 @@ export function registerTaskHandler(type: TaskRecord['type'], handler: TaskWorke
 export function startTaskWorker() {
   if (started) return
   started = true
+  console.log(`[task-worker] started with concurrency=${DEFAULT_CONCURRENCY}`)
   stopSyncCancelledTasks = syncCancelledTasks()
   loopPromise = runLoop()
 }

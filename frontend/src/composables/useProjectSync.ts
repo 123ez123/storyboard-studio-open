@@ -3,6 +3,12 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useTaskStore } from '@/stores/taskStore'
 import type { TaskEventPayload } from '@/types'
 
+function buildEventsUrl(projectId: string) {
+  const url = new URL('/events', window.location.origin)
+  url.searchParams.set('project', projectId)
+  return url.toString()
+}
+
 export function useProjectSync(projectId: string) {
   const store = useProjectStore()
   const taskStore = useTaskStore()
@@ -17,7 +23,7 @@ export function useProjectSync(projectId: string) {
   function connect() {
     taskStore.setProject(projectId)
     taskStore.syncProjectTasks(projectId)
-    es = new EventSource(`/api/events?project=${projectId}`)
+    es = new EventSource(buildEventsUrl(projectId))
 
     es.addEventListener('shot:created', () => {
       store.fetchProject(projectId)

@@ -7,5 +7,8 @@
     "install:all": "cd backend && npm install && cd ../frontend && npm install",
     "build": "cd frontend && npm run build",
     "start": "cd backend && npm start"
+  },
+  "dependencies": {
+    "sharp": "^0.34.5"
   }
 }

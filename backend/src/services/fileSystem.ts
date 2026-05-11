@@ -1,9 +1,12 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { config } from '../config.js'
-import type { Project, Shot, ProjectSummary, ProjectSettings, ShotGenerationContext, Character, Scene, Prop, CharacterBinding, ShotTableDraft } from '../types/index.js'
+import type { Project, Shot, ProjectSummary, ProjectSettings, ShotGenerationContext, Character, Scene, Prop, CharacterBinding, ShotTableDraft, RefAsset, GlobalEntities } from '../types/index.js'
 
 const PROJECTS_DIR = config.projectsDir
+const ASSETS_DIR = config.assetsDir.replace(/\//g, path.sep)
+const GLOBAL_DATA_DIR = path.join(ASSETS_DIR, '_global')
+const GLOBAL_REFS_DIR = path.join(GLOBAL_DATA_DIR, 'references')
 
 async function ensureDir(dirPath: string) {
   await fs.mkdir(dirPath, { recursive: true })
@@ -116,11 +119,24 @@ export async function listProjects(): Promise<ProjectSummary[]> {
     if (!entry.isDirectory()) continue
     try {
       const proj = await readProject(entry.name)
+      let thumbnail: string | undefined
+      const firstShotId = proj.shot_order[0]
+      if (firstShotId) {
+        try {
+          const shot = await readShot(entry.name, firstShotId)
+          if (shot.current_version > 0) {
+            thumbnail = `/images/${proj.id}/${firstShotId}/v${shot.current_version}.png`
+          }
+        } catch {
+          // ignore missing shot
+        }
+      }
       summaries.push({
         id: proj.id,
         title: proj.title,
         description: proj.description,
         shot_count: proj.shot_order.length,
+        thumbnail,
         updated_at: proj.updated_at,
         created_at: proj.created_at,
       })
@@ -151,9 +167,6 @@ export async function createProject(title: string, description = ''): Promise<Pr
     script: '',
     shot_order: [],
     settings: { ...defaultSettings },
-    characters: [],
-    scenes: [],
-    props: [],
     created_at: now,
     updated_at: now,
   }
@@ -377,4 +390,48 @@ export function getMediaPath(projectId: string, shotId: string, filename: string
 
 export function getImagePath(projectId: string, shotId: string, filename: string): string {
   return getMediaPath(projectId, shotId, filename)
+}
+
+// ============================================================
+// 全局资产池
+// ============================================================
+
+export function globalEntitiesPath(): string {
+  return path.join(GLOBAL_DATA_DIR, 'entities.json')
+}
+
+export function globalRefsDir(): string {
+  return GLOBAL_REFS_DIR
+}
+
+export function globalRefsJson(): string {
+  return path.join(GLOBAL_REFS_DIR, 'index.json')
+}
+
+export async function readGlobalEntities(): Promise<GlobalEntities> {
+  try {
+    const raw = await fs.readFile(globalEntitiesPath(), 'utf-8')
+    return JSON.parse(raw) as GlobalEntities
+  } catch {
+    return { characters: [], scenes: [], props: [] }
+  }
+}
+
+export async function writeGlobalEntities(data: GlobalEntities): Promise<void> {
+  await fs.mkdir(path.dirname(globalEntitiesPath()), { recursive: true })
+  await fs.writeFile(globalEntitiesPath(), JSON.stringify(data, null, 2), 'utf-8')
+}
+
+export async function readGlobalRefs(): Promise<RefAsset[]> {
+  try {
+    const raw = await fs.readFile(globalRefsJson(), 'utf-8')
+    return JSON.parse(raw) as RefAsset[]
+  } catch {
+    return []
+  }
+}
+
+export async function writeGlobalRefs(refs: RefAsset[]): Promise<void> {
+  await fs.mkdir(globalRefsDir(), { recursive: true })
+  await fs.writeFile(globalRefsJson(), JSON.stringify(refs, null, 2), 'utf-8')
 }

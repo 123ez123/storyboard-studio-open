@@ -1,5 +1,5 @@
 import client from './client'
-import type { MaterialSource, Shot, ShotType } from '@/types'
+import type { MaterialSource, ReferenceMode, Shot, ShotType } from '@/types'
 
 export type VideoGenerateModel = 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio'
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
@@ -51,6 +51,7 @@ export const shotsApi = {
       reference_ids?: string[]
       reference_images?: string[]
       materials?: MaterialSource[]
+      reference_mode?: ReferenceMode
     }
   ) =>
     client

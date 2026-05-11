@@ -24,18 +24,32 @@
     </router-link>
 
     <!-- 当前项目故事板（有项目时显示） -->
-    <router-link
+    <button
       v-if="currentProjectId"
-      :to="`/project/${currentProjectId}`"
       class="sidebar-btn"
-      :class="{ 'sidebar-btn-active': route.path.includes('/project/') && !route.path.includes('/shot/') }"
+      :class="{ 'sidebar-btn-active': isInProject && store.storyboardViewMode === 'cards' }"
       title="故事板"
+      @click="switchToCards"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <rect x="3" y="3" width="18" height="18" rx="2" stroke-width="1.8"/>
         <path stroke-linecap="round" stroke-width="1.8" d="M3 9h18M9 21V9"/>
       </svg>
-    </router-link>
+    </button>
+
+    <!-- 分镜表格（有项目且有表格数据时显示） -->
+    <button
+      v-if="currentProjectId"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': isInProject && store.storyboardViewMode === 'table' }"
+      title="分镜表格"
+      @click="switchToTable"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+          d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+      </svg>
+    </button>
 
     <!-- 资产库（在项目页面显示） -->
     <button
@@ -77,7 +91,14 @@ defineEmits<{ newProject: [] }>()
 const route = useRoute()
 const store = useProjectStore()
 const currentProjectId = computed(() => store.currentProject?.id)
+const isInProject = computed(() => route.path.includes('/project/') && !route.path.includes('/shot/'))
 
+function switchToCards() {
+  store.storyboardViewMode = 'cards'
+}
+function switchToTable() {
+  store.storyboardViewMode = 'table'
+}
 function toggleAssetPanel() {
   window.dispatchEvent(new CustomEvent('toggle-asset-panel'))
 }

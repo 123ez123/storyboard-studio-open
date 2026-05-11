@@ -48,6 +48,17 @@
             {{ String(index+1).padStart(3,'0') }}
           </span>
           <div class="flex items-center gap-1.5">
+            <button
+              v-if="canPreviewImage"
+              class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
+                     text-white/70 hover:text-white hover:bg-black/60 transition-colors"
+              title="放大查看"
+              @click.stop="$emit('preview')"
+            >
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 3h6m0 0v6m0-6l-7 7M9 21H3m0 0v-6m0 6l7-7"/>
+              </svg>
+            </button>
             <span
               v-if="task"
               class="rounded-full px-2 py-0.5 text-[10px]"
@@ -68,7 +79,7 @@
         </div>
 
         <!-- 底部：编辑按钮 -->
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <router-link
             :to="`/project/${shot.project_id}/shot/${shot.id}`"
             class="px-3 py-1 bg-white/90 hover:bg-white text-bg-base text-xs font-medium
@@ -77,7 +88,7 @@
             编辑图片
           </router-link>
           <span v-if="shot.approved_version > 0"
-                class="text-xs text-success bg-success-bg px-2 py-0.5 rounded-pill">
+                class="text-xs text-success bg-success-bg px-2 py-0.5 rounded-pill whitespace-nowrap">
             ✓ 已确认
           </span>
         </div>
@@ -110,7 +121,7 @@ import { SHOT_TYPE_LABELS } from '@/types'
 import type { Shot, ShotVersion } from '@/types'
 
 const props = defineProps<{ shot: Shot; index: number }>()
-defineEmits<{ delete: [] }>()
+defineEmits<{ delete: []; preview: [] }>()
 
 const store = useProjectStore()
 const uiStore = useUIStore()
@@ -124,6 +135,7 @@ const posterUrl = computed(() => {
   return current ? store.getVersionPosterUrl(props.shot, current.version) : null
 })
 const imageUrl = computed(() => store.getCurrentImageUrl(props.shot))
+const canPreviewImage = computed(() => !!imageUrl.value && !imgError.value && !!currentVersion.value && !isVideo(currentVersion.value))
 const imgError = ref(false)
 const videoEl = ref<HTMLVideoElement | null>(null)
 

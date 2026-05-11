@@ -39,27 +39,49 @@
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          <router-link
+          <div
             v-for="project in store.projects"
             :key="project.id"
-            :to="`/project/${project.id}`"
-            class="card-hover p-0 overflow-hidden block group"
+            class="card-hover p-0 overflow-hidden block group relative"
           >
             <!-- 封面 -->
-            <div class="w-full bg-bg-base border-b border-line overflow-hidden relative"
-                 style="aspect-ratio:16/9;">
-              <div class="w-full h-full dot-grid flex items-center justify-center">
+            <div
+              class="w-full bg-bg-base border-b border-line overflow-hidden relative cursor-pointer"
+              style="aspect-ratio:16/9;"
+              @click="router.push(`/project/${project.id}`)"
+            >
+              <img
+                v-if="project.thumbnail"
+                :src="project.thumbnail"
+                class="w-full h-full object-cover"
+                alt="项目封面"
+              />
+              <div v-else class="w-full h-full dot-grid flex items-center justify-center">
                 <svg class="w-8 h-8 text-ink-disabled" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <rect x="3" y="3" width="18" height="18" rx="2" stroke-width="1.5"/>
                   <path stroke-linecap="round" stroke-width="1.5" d="M3 9h18M9 21V9"/>
                 </svg>
               </div>
-              <!-- 悬停删除 -->
+            </div>
+
+            <!-- 悬停操作 -->
+            <div class="absolute top-2 right-2 flex items-center gap-1.5
+                        opacity-0 group-hover:opacity-100 transition-all duration-150"
+            >
               <button
-                class="absolute top-2 right-2 w-6 h-6 rounded-full bg-bg-overlay/80 backdrop-blur
-                       flex items-center justify-center text-ink-muted hover:text-danger
-                       opacity-0 group-hover:opacity-100 transition-all duration-150"
-                @click.prevent="deletingId = project.id"
+                class="w-6 h-6 rounded-full bg-bg-overlay/80 backdrop-blur
+                       flex items-center justify-center text-ink-muted hover:text-brand-400"
+                @click="startRename(project, $event)"
+              >
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/>
+                </svg>
+              </button>
+              <button
+                class="w-6 h-6 rounded-full bg-bg-overlay/80 backdrop-blur
+                       flex items-center justify-center text-ink-muted hover:text-danger"
+                @click="deletingId = project.id"
               >
                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -69,7 +91,22 @@
             </div>
 
             <div class="p-3">
-              <p class="text-ink-primary text-sm font-medium truncate group-hover:text-brand-400 transition-colors">
+              <div v-if="editingId === project.id" class="flex items-center gap-1">
+                <input
+                  :id="'rename-input-' + project.id"
+                  v-model="editingTitle"
+                  type="text"
+                  class="input text-sm py-1 px-2 flex-1"
+                  @blur="saveRename(project)"
+                  @keyup.enter="saveRename(project)"
+                />
+              </div>
+              <p
+                v-else
+                class="text-ink-primary text-sm font-medium truncate group-hover:text-brand-400 transition-colors cursor-pointer select-none"
+                @click="router.push(`/project/${project.id}`)"
+                @dblclick.prevent="startRename(project, $event)"
+              >
                 {{ project.title }}
               </p>
               <div class="flex items-center gap-2 mt-1.5">
@@ -77,7 +114,7 @@
                 <span class="text-ink-disabled text-xs">{{ formatDate(project.updated_at) }}</span>
               </div>
             </div>
-          </router-link>
+          </div>
         </div>
       </div>
     </main>
@@ -129,10 +166,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { projectsApi } from '@/api/projects'
 
 const store = useProjectStore()
 const router = useRouter()
@@ -143,6 +181,8 @@ const newDesc = ref('')
 const creating = ref(false)
 const createError = ref('')
 const deletingId = ref<string | null>(null)
+const editingId = ref<string | null>(null)
+const editingTitle = ref('')
 
 onMounted(async () => {
   loading.value = true
@@ -165,6 +205,31 @@ async function doDelete() {
   if (!deletingId.value) return
   await store.deleteProject(deletingId.value)
   deletingId.value = null
+}
+
+function startRename(project: typeof store.projects[0], event?: Event) {
+  event?.stopPropagation()
+  editingId.value = project.id
+  editingTitle.value = project.title
+  nextTick(() => {
+    const el = document.getElementById('rename-input-' + project.id) as HTMLInputElement | null
+    el?.focus()
+    el?.select()
+  })
+}
+
+async function saveRename(project: typeof store.projects[0]) {
+  if (!editingId.value) return
+  const trimmed = editingTitle.value.trim()
+  if (trimmed && trimmed !== project.title) {
+    try {
+      await projectsApi.update(project.id, { title: trimmed })
+      project.title = trimmed
+    } catch {
+      // silently fail, user can retry
+    }
+  }
+  editingId.value = null
 }
 
 function formatDate(iso: string) {

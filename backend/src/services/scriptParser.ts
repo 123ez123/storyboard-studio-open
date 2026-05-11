@@ -21,6 +21,7 @@ interface ScriptAnalysis {
   rows: Array<{
     index: number
     description: string
+    dialogue: string
     shot_type: ShotType
     scene_name: string
     character_names: string[]
@@ -78,6 +79,7 @@ const ANALYSIS_PROMPT = `你是专业的动画分镜导演。请先分析剧本�
     {
       "index": 1,
       "description": "简短中文描述（20字以内）",
+      "dialogue": "该镜头的台词或对白，无台词则为空字符串",
       "shot_type": "wide|medium|close|extreme-close|over-shoulder|pov|aerial|tracking|establishing|dutch-angle",
       "scene_name": "场景名",
       "character_names": ["人物名1", "人物名2"],
@@ -165,6 +167,7 @@ function getFallbackAnalysis(script: string): ScriptAnalysis {
         {
           index: 1,
           description: '待填写场景描述',
+          dialogue: '',
           shot_type: 'wide',
           scene_name: '未知场景',
           character_names: [],
@@ -183,6 +186,7 @@ function getFallbackAnalysis(script: string): ScriptAnalysis {
     rows: paragraphs.map((p, i) => ({
       index: i + 1,
       description: p.slice(0, 20),
+      dialogue: '',
       shot_type: 'wide' as ShotType,
       scene_name: sceneName,
       character_names: [],
@@ -233,16 +237,25 @@ export function buildShotTableRow(
     if (prop?.asset_ids?.length) referenceAssetIds.push(prop.asset_ids[0])
   })
 
+  const charCount = analysisRow.character_names.length
+  let level = ''
+  if (charCount >= 5) level = 'S'
+  else if (charCount === 4) level = 'A'
+  else if (charCount === 3) level = 'B'
+  else if (charCount === 0) level = 'C'
+
   return {
     id: `row_${Date.now()}_${analysisRow.index}`,
     index: analysisRow.index,
     description: analysisRow.description,
+    dialogue: analysisRow.dialogue ?? '',
     shot_type: analysisRow.shot_type,
     scene_id: scene?.id,
     character_bindings: characterBindings,
     prop_ids: propIds,
     prompt: analysisRow.prompt,
     reference_asset_ids: referenceAssetIds,
+    level,
     confirmed: false,
   }
 }

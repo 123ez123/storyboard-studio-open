@@ -19,6 +19,7 @@ export const aiApi = {
         props: Prop[]
         rows: ShotTableRow[]
         count: number
+        bound_count?: number
       }>('/ai/analyze-script', {
         project_id: projectId,
         script,

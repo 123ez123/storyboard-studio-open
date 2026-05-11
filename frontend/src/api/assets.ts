@@ -8,6 +8,6 @@ export interface SyncAssetsResult {
 }
 
 export const assetsApi = {
-  sync: (projectId: string) =>
-    client.post<SyncAssetsResult>(`/projects/${projectId}/assets/sync`).then(r => r.data),
+  sync: () =>
+    client.post<SyncAssetsResult>('/assets/sync').then(r => r.data),
 }

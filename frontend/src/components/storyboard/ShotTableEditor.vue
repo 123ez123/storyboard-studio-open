@@ -5,10 +5,11 @@
       <div>
         <h2 class="text-base font-semibold text-ink-primary">分镜表格</h2>
         <p class="text-xs text-ink-muted mt-0.5">
-          确认人物、场景、道具绑定关系后生成正式分镜卡片
+          <template v-if="readonly">已提交确认，以下为只读查阅</template>
+          <template v-else>确认人物、场景、道具绑定关系后生成正式分镜卡片</template>
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div v-if="!readonly" class="flex items-center gap-2">
         <button
           class="btn-secondary text-xs px-3 py-1.5"
           @click="$emit('discard')"
@@ -35,11 +36,13 @@
         <thead>
           <tr class="border-b border-line bg-bg-elevated text-ink-muted text-xs">
             <th class="px-3 py-2 text-left font-medium w-12">序号</th>
-            <th class="px-3 py-2 text-left font-medium w-48">镜头描述</th>
-            <th class="px-3 py-2 text-left font-medium w-32">场景</th>
-            <th class="px-3 py-2 text-left font-medium w-40">人物</th>
-            <th class="px-3 py-2 text-left font-medium w-24">状态</th>
-            <th class="px-3 py-2 text-left font-medium w-32">道具</th>
+            <th class="px-3 py-2 text-left font-medium w-36">镜头描述</th>
+            <th class="px-3 py-2 text-left font-medium w-36">台词</th>
+            <th class="px-3 py-2 text-left font-medium w-28">场景</th>
+            <th class="px-3 py-2 text-left font-medium w-36">人物</th>
+            <th class="px-3 py-2 text-left font-medium w-20">状态</th>
+            <th class="px-3 py-2 text-left font-medium w-28">道具</th>
+            <th class="px-3 py-2 text-left font-medium w-14">分级</th>
             <th class="px-3 py-2 text-left font-medium">提示词</th>
           </tr>
         </thead>
@@ -59,127 +62,143 @@
             <!-- 镜头描述 -->
             <td class="px-3 py-2">
               <input
+                v-if="!readonly"
                 v-model="row.description"
                 class="input text-xs w-full"
                 placeholder="镜头描述"
               />
+              <span v-else class="text-xs text-ink-primary">{{ row.description }}</span>
+            </td>
+
+            <!-- 台词 -->
+            <td class="px-3 py-2">
+              <input
+                v-if="!readonly"
+                v-model="row.dialogue"
+                class="input text-xs w-full"
+                placeholder="台词"
+              />
+              <span v-else class="text-xs text-ink-primary">{{ row.dialogue || '-' }}</span>
             </td>
 
             <!-- 场景 -->
             <td class="px-3 py-2">
-              <select
-                v-model="row.scene_id"
-                class="input text-xs w-full"
-              >
-                <option :value="undefined">-- 选择场景 --</option>
-                <option
-                  v-for="scene in scenes"
-                  :key="scene.id"
-                  :value="scene.id"
-                >
-                  {{ scene.name }}
-                </option>
-              </select>
+              <template v-if="!readonly">
+                <select v-model="row.scene_id" class="input text-xs w-full" @change="recalcReferenceIds(row)">
+                  <option :value="undefined">-- 选择场景 --</option>
+                  <option v-for="scene in scenes" :key="scene.id" :value="scene.id">
+                    {{ scene.name }}
+                  </option>
+                </select>
+              </template>
+              <span v-else class="text-xs text-ink-secondary">{{ getSceneName(row.scene_id) }}</span>
             </td>
 
             <!-- 人物 -->
             <td class="px-3 py-2">
-              <div class="flex flex-wrap gap-1">
-                <select
-                  v-if="row.character_bindings.length === 0 || row.character_bindings[row.character_bindings.length - 1].character_id"
-                  class="input text-xs w-full"
-                  @change="(e) => addCharacterToRow(row, (e.target as HTMLSelectElement).value)"
-                >
-                  <option value="">+ 添加人物</option>
-                  <option
-                    v-for="char in availableCharacters(row)"
-                    :key="char.id"
-                    :value="char.id"
+              <template v-if="!readonly">
+                <div class="flex flex-wrap gap-1">
+                  <select
+                    v-if="row.character_bindings.length === 0 || row.character_bindings[row.character_bindings.length - 1].character_id"
+                    class="input text-xs w-full"
+                    @change="(e) => addCharacterToRow(row, (e.target as HTMLSelectElement).value)"
                   >
-                    {{ char.name }}
-                  </option>
-                </select>
-                <div
-                  v-for="(binding, bi) in row.character_bindings"
-                  :key="bi"
-                  class="flex items-center gap-1 bg-brand-50 border border-brand-500/30 rounded px-1.5 py-0.5 text-xs"
-                >
-                  <span class="text-brand-400">{{ getCharacterName(binding.character_id) }}</span>
-                  <button
-                    class="text-ink-muted hover:text-danger"
-                    @click="removeCharacterFromRow(row, bi)"
+                    <option value="">+ 添加人物</option>
+                    <option v-for="char in availableCharacters(row)" :key="char.id" :value="char.id">
+                      {{ char.name }}
+                    </option>
+                  </select>
+                  <div
+                    v-for="(binding, bi) in row.character_bindings"
+                    :key="bi"
+                    class="flex items-center gap-1 bg-brand-50 border border-brand-500/30 rounded px-1.5 py-0.5 text-xs"
                   >
-                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-                    </svg>
-                  </button>
+                    <span class="text-brand-400">{{ getCharacterName(binding.character_id) }}</span>
+                    <button class="text-ink-muted hover:text-danger" @click="removeCharacterFromRow(row, bi)">
+                      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                      </svg>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </template>
+              <span v-else class="text-xs text-ink-secondary">
+                {{ row.character_bindings.map((b) => getCharacterName(b.character_id)).join('、') || '-' }}
+              </span>
             </td>
 
             <!-- 人物状态 -->
             <td class="px-3 py-2">
-              <div class="space-y-1">
-                <select
-                  v-for="(binding, bi) in row.character_bindings"
-                  :key="bi"
-                  v-model="binding.variant_id"
-                  class="input text-xs w-full"
-                >
-                  <option :value="undefined">默认</option>
-                  <option
-                    v-for="variant in getCharacterVariants(binding.character_id)"
-                    :key="variant.id"
-                    :value="variant.id"
+              <template v-if="!readonly">
+                <div class="space-y-1">
+                  <select
+                    v-for="(binding, bi) in row.character_bindings"
+                    :key="bi"
+                    v-model="binding.variant_id"
+                    class="input text-xs w-full"
+                    @change="recalcReferenceIds(row)"
                   >
-                    {{ variant.name }}
-                  </option>
-                </select>
-              </div>
+                    <option :value="undefined">默认</option>
+                    <option v-for="variant in getCharacterVariants(binding.character_id)" :key="variant.id" :value="variant.id">
+                      {{ variant.name }}
+                    </option>
+                  </select>
+                </div>
+              </template>
+              <span v-else class="text-xs text-ink-muted">
+                {{ row.character_bindings.map((b) => b.variant_id ? getVariantName(b.character_id, b.variant_id) : '默认').join('、') || '-' }}
+              </span>
             </td>
 
             <!-- 道具 -->
             <td class="px-3 py-2">
-              <div class="flex flex-wrap gap-1">
-                <select
-                  class="input text-xs w-full"
-                  @change="(e) => addPropToRow(row, (e.target as HTMLSelectElement).value)"
-                >
-                  <option value="">+ 添加道具</option>
-                  <option
-                    v-for="prop in availableProps(row)"
-                    :key="prop.id"
-                    :value="prop.id"
+              <template v-if="!readonly">
+                <div class="flex flex-wrap gap-1">
+                  <select class="input text-xs w-full" @change="(e) => addPropToRow(row, (e.target as HTMLSelectElement).value)">
+                    <option value="">+ 添加道具</option>
+                    <option v-for="prop in availableProps(row)" :key="prop.id" :value="prop.id">
+                      {{ prop.name }}
+                    </option>
+                  </select>
+                  <div
+                    v-for="(propId, pi) in row.prop_ids"
+                    :key="pi"
+                    class="flex items-center gap-1 bg-bg-elevated border border-line rounded px-1.5 py-0.5 text-xs"
                   >
-                    {{ prop.name }}
-                  </option>
-                </select>
-                <div
-                  v-for="(propId, pi) in row.prop_ids"
-                  :key="pi"
-                  class="flex items-center gap-1 bg-bg-elevated border border-line rounded px-1.5 py-0.5 text-xs"
-                >
-                  <span class="text-ink-secondary">{{ getPropName(propId) }}</span>
-                  <button
-                    class="text-ink-muted hover:text-danger"
-                    @click="removePropFromRow(row, pi)"
-                  >
-                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-                    </svg>
-                  </button>
+                    <span class="text-ink-secondary">{{ getPropName(propId) }}</span>
+                    <button class="text-ink-muted hover:text-danger" @click="removePropFromRow(row, pi)">
+                      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                      </svg>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </template>
+              <span v-else class="text-xs text-ink-secondary">
+                {{ row.prop_ids.map((id) => getPropName(id)).join('、') || '-' }}
+              </span>
+            </td>
+
+            <!-- 分级 -->
+            <td class="px-3 py-2 text-center">
+              <span
+                v-if="row.level"
+                class="inline-flex items-center justify-center w-6 h-6 rounded text-xs font-bold"
+                :class="levelClass(row.level)"
+              >{{ row.level }}</span>
+              <span v-else class="text-xs text-ink-disabled">-</span>
             </td>
 
             <!-- 提示词 -->
             <td class="px-3 py-2">
               <textarea
+                v-if="!readonly"
                 v-model="row.prompt"
                 class="textarea text-xs w-full"
                 rows="2"
                 placeholder="提示词"
               />
+              <span v-else class="text-xs text-ink-muted font-mono">{{ row.prompt }}</span>
             </td>
           </tr>
         </tbody>
@@ -187,7 +206,7 @@
     </div>
 
     <!-- 底部操作栏 -->
-    <div class="flex items-center justify-end gap-2">
+    <div v-if="!readonly" class="flex items-center justify-end gap-2">
       <button
         class="btn-secondary text-xs px-3 py-1.5"
         @click="$emit('discard')"
@@ -218,6 +237,7 @@ const props = defineProps<{
   characters: Character[]
   scenes: Scene[]
   props: Prop[]
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -225,12 +245,17 @@ const emit = defineEmits<{
   discard: []
 }>()
 
-const localRows = ref<ShotTableRow[]>([...props.rows])
+const localRows = ref<ShotTableRow[]>(props.rows.map((r) => ({ ...r, dialogue: r.dialogue ?? '', level: r.level ?? '' })))
 const committing = ref(false)
 
 watch(() => props.rows, (newRows) => {
-  localRows.value = [...newRows]
+  localRows.value = newRows.map((r) => ({ ...r, dialogue: r.dialogue ?? '', level: r.level ?? '' }))
 }, { deep: true })
+
+function getSceneName(sceneId?: string): string {
+  if (!sceneId) return '-'
+  return props.scenes.find((s) => s.id === sceneId)?.name || '未知'
+}
 
 function getCharacterName(characterId: string): string {
   return props.characters.find((c) => c.id === characterId)?.name || '未知'
@@ -240,8 +265,23 @@ function getCharacterVariants(characterId: string) {
   return props.characters.find((c) => c.id === characterId)?.variants ?? []
 }
 
+function getVariantName(characterId: string, variantId: string): string {
+  const variants = getCharacterVariants(characterId)
+  return variants.find((v) => v.id === variantId)?.name || '未知'
+}
+
 function getPropName(propId: string): string {
   return props.props.find((p) => p.id === propId)?.name || '未知'
+}
+
+function levelClass(level: string) {
+  switch (level) {
+    case 'S': return 'bg-red-500 text-white'
+    case 'A': return 'bg-orange-500 text-white'
+    case 'B': return 'bg-yellow-500 text-white'
+    case 'C': return 'bg-gray-400 text-white'
+    default: return ''
+  }
 }
 
 function availableCharacters(row: ShotTableRow): Character[] {
@@ -252,6 +292,24 @@ function availableCharacters(row: ShotTableRow): Character[] {
 function availableProps(row: ShotTableRow): Prop[] {
   const boundIds = new Set(row.prop_ids)
   return props.props.filter((p) => !boundIds.has(p.id))
+}
+
+function recalcReferenceIds(row: ShotTableRow) {
+  const ids: string[] = []
+  if (row.scene_id) {
+    const scene = props.scenes.find((s) => s.id === row.scene_id)
+    if (scene?.asset_ids?.length) ids.push(scene.asset_ids[0])
+  }
+  for (const binding of row.character_bindings) {
+    const char = props.characters.find((c) => c.id === binding.character_id)
+    const variant = char?.variants.find((v) => v.id === binding.variant_id) ?? char?.variants?.[0]
+    if (variant?.asset_ids?.length) ids.push(variant.asset_ids[0])
+  }
+  for (const propId of row.prop_ids) {
+    const prop = props.props.find((p) => p.id === propId)
+    if (prop?.asset_ids?.length) ids.push(prop.asset_ids[0])
+  }
+  row.reference_asset_ids = ids
 }
 
 function addCharacterToRow(row: ShotTableRow, characterId: string) {
@@ -265,21 +323,25 @@ function addCharacterToRow(row: ShotTableRow, characterId: string) {
     character_id: characterId,
     variant_id: defaultVariant?.id,
   })
+  recalcReferenceIds(row)
 }
 
 function removeCharacterFromRow(row: ShotTableRow, index: number) {
   row.character_bindings.splice(index, 1)
+  recalcReferenceIds(row)
 }
 
 function addPropToRow(row: ShotTableRow, propId: string) {
   if (!propId) return
   if (!row.prop_ids.includes(propId)) {
     row.prop_ids.push(propId)
+    recalcReferenceIds(row)
   }
 }
 
 function removePropFromRow(row: ShotTableRow, index: number) {
   row.prop_ids.splice(index, 1)
+  recalcReferenceIds(row)
 }
 
 async function handleCommit() {

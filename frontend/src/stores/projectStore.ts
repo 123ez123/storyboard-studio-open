@@ -3,8 +3,9 @@ import { ref, computed } from 'vue'
 import { projectsApi } from '@/api/projects'
 import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGenerateModel } from '@/api/shots'
 import { aiApi } from '@/api/ai'
+import { entitiesApi } from '@/api/entities'
 import { useTaskStore } from '@/stores/taskStore'
-import type { MaterialSource, Project, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop } from '@/types'
+import type { MaterialSource, Project, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop, ReferenceMode } from '@/types'
 
 export const useProjectStore = defineStore('project', () => {
   const taskStore = useTaskStore()
@@ -14,8 +15,24 @@ export const useProjectStore = defineStore('project', () => {
 
   // 分镜表格阶段
   const shotTableDraft = ref<ShotTableRow[] | null>(null)
+  const tableCommitted = ref(false)
+  const storyboardViewMode = ref<'cards' | 'table'>('cards')
   const analyzingScript = ref(false)
   const committingShotTable = ref(false)
+
+  const globalCharacters = ref<Character[]>([])
+  const globalScenes = ref<Scene[]>([])
+  const globalProps = ref<Prop[]>([])
+
+  const effectiveCharacters = computed(() =>
+    currentProject.value?.characters?.length ? currentProject.value.characters : globalCharacters.value
+  )
+  const effectiveScenes = computed(() =>
+    currentProject.value?.scenes?.length ? currentProject.value.scenes : globalScenes.value
+  )
+  const effectiveProps = computed(() =>
+    currentProject.value?.props?.length ? currentProject.value.props : globalProps.value
+  )
 
   const loadingProject = ref(false)
   const savingShot = ref<string | null>(null)
@@ -58,14 +75,29 @@ export const useProjectStore = defineStore('project', () => {
     projects.value = await projectsApi.list()
   }
 
+  async function fetchGlobalEntities() {
+    const data = await entitiesApi.list()
+    globalCharacters.value = data.characters
+    globalScenes.value = data.scenes
+    globalProps.value = data.props
+  }
+
   async function fetchProject(id: string) {
     // 仅在首次加载或切换项目时显示全局 loading，刷新已有项目走静默更新避免闪烁
     const isInitial = !currentProject.value || currentProject.value.id !== id
     if (isInitial) loadingProject.value = true
     try {
-      const project = await projectsApi.get(id)
+      const [project] = await Promise.all([
+        projectsApi.get(id),
+        isInitial ? fetchGlobalEntities() : Promise.resolve(),
+      ])
       currentProject.value = project
       shots.value = project.shots ?? []
+      // 恢复已提交的分镜表格（只读查阅）
+      if (project.shot_table_draft?.status === 'ready' && project.shot_table_draft.rows?.length > 0) {
+        shotTableDraft.value = project.shot_table_draft.rows
+        tableCommitted.value = true
+      }
     } finally {
       if (isInitial) loadingProject.value = false
     }
@@ -119,7 +151,8 @@ export const useProjectStore = defineStore('project', () => {
       )
       await fetchProject(currentProject.value.id)
       shotTableDraft.value = result.rows
-      return result
+      tableCommitted.value = false
+      return { rows: result.rows, boundCount: result.bound_count ?? 0 }
     } finally {
       analyzingScript.value = false
     }
@@ -140,7 +173,8 @@ export const useProjectStore = defineStore('project', () => {
         }
       }
       shots.value = result.shots
-      shotTableDraft.value = null
+      // 不清空 shotTableDraft，保留表格数据供侧边栏折叠查阅
+      tableCommitted.value = true
       return result
     } finally {
       committingShotTable.value = false
@@ -149,6 +183,7 @@ export const useProjectStore = defineStore('project', () => {
 
   function setShotTableDraft(rows: ShotTableRow[] | null) {
     shotTableDraft.value = rows
+    if (!rows) tableCommitted.value = false
   }
 
   async function addShot(afterShotId: string | null = null) {
@@ -187,20 +222,28 @@ export const useProjectStore = defineStore('project', () => {
     savingShot.value = shotId
     try {
       const updated = await shotsApi.update(currentProject.value.id, shotId, data)
-      const idx = shots.value.findIndex((s) => s.id === shotId)
-      if (idx >= 0) shots.value[idx] = updated
+      replaceShotLocally(updated)
       return updated
     } finally {
       savingShot.value = null
     }
   }
 
+  function replaceShotLocally(updated: Shot) {
+    const idx = shots.value.findIndex((s) => s.id === updated.id)
+    if (idx >= 0) {
+      const next = [...shots.value]
+      next[idx] = updated
+      shots.value = next
+    } else {
+      shots.value = [...shots.value, updated]
+    }
+  }
+
   async function refreshShot(projectId: string, shotId: string) {
     try {
       const updated = await shotsApi.get(projectId, shotId)
-      const idx = shots.value.findIndex((s) => s.id === shotId)
-      if (idx >= 0) shots.value[idx] = updated
-      else shots.value.push(updated)
+      replaceShotLocally(updated)
     } catch {
     }
   }
@@ -208,45 +251,56 @@ export const useProjectStore = defineStore('project', () => {
   function buildShotGenerateParams(shot: Shot): {
     referenceIds?: string[]
     materials?: MaterialSource[]
+    referenceMode?: ReferenceMode
   } {
-    const project = currentProject.value
-    if (!project) return {}
+    const chars = effectiveCharacters.value
+    const scenes = effectiveScenes.value
+    const props = effectiveProps.value
 
     const ids: string[] = []
     const materials: MaterialSource[] = []
 
     if (shot.scene_id) {
-      const scene = project.scenes?.find((s) => s.id === shot.scene_id)
+      const scene = scenes.find((s) => s.id === shot.scene_id)
       if (scene?.asset_ids?.length) {
-        ids.push(scene.asset_ids[0])
-        materials.push({ kind: 'asset', asset_id: scene.asset_ids[0] })
+        for (const assetId of scene.asset_ids) {
+          ids.push(assetId)
+          materials.push({ kind: 'asset', asset_id: assetId })
+        }
       }
     }
 
     if (shot.character_bindings?.length) {
       for (const binding of shot.character_bindings) {
-        const char = project.characters?.find((c) => c.id === binding.character_id)
+        const char = chars.find((c) => c.id === binding.character_id)
         const variant = char?.variants?.find((v) => v.id === binding.variant_id) ?? char?.variants?.[0]
         if (variant?.asset_ids?.length) {
-          ids.push(variant.asset_ids[0])
-          materials.push({ kind: 'asset', asset_id: variant.asset_ids[0] })
+          for (const assetId of variant.asset_ids) {
+            ids.push(assetId)
+            materials.push({ kind: 'asset', asset_id: assetId })
+          }
         }
       }
     }
 
     if (shot.prop_ids?.length) {
       for (const propId of shot.prop_ids) {
-        const prop = project.props?.find((p) => p.id === propId)
+        const prop = props.find((p) => p.id === propId)
         if (prop?.asset_ids?.length) {
-          ids.push(prop.asset_ids[0])
-          materials.push({ kind: 'asset', asset_id: prop.asset_ids[0] })
+          for (const assetId of prop.asset_ids) {
+            ids.push(assetId)
+            materials.push({ kind: 'asset', asset_id: assetId })
+          }
         }
       }
     }
 
+    const referenceMode: ReferenceMode = materials.length > 3 ? 'light' : 'full'
+
     return {
       referenceIds: ids.length > 0 ? ids : undefined,
       materials: materials.length > 0 ? materials : undefined,
+      referenceMode,
     }
   }
 
@@ -257,10 +311,36 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  function checkShotBindings(shot: Shot) {
+    const details: string[] = []
+    if (shot.scene_id) details.push('场景')
+    if (shot.character_bindings?.length) details.push(`人物×${shot.character_bindings.length}`)
+    if (shot.prop_ids?.length) details.push(`道具×${shot.prop_ids.length}`)
+    return { hasBindings: details.length > 0, details }
+  }
+
+  function precheckBatchGenerate() {
+    if (!currentProject.value) return { total: 0, bound: [] as Shot[], unbound: [] as Shot[] }
+    const pending = orderedShots.value.filter((s) => s.current_version === 0)
+    const bound: Shot[] = []
+    const unbound: Shot[] = []
+    for (const shot of pending) {
+      if (checkShotBindings(shot).hasBindings) {
+        bound.push(shot)
+      } else {
+        unbound.push(shot)
+      }
+    }
+    return { total: pending.length, bound, unbound }
+  }
+
   async function batchGenerateImages() {
     if (!currentProject.value || batchGenerating.value) return []
     const pending = orderedShots.value.filter((s) => s.current_version === 0)
     if (pending.length === 0) return []
+
+    // 清理旧任务队列，避免新任务被旧任务堵塞
+    await taskStore.clearAllTasks(currentProject.value.id)
 
     batchGenerating.value = true
     try {
@@ -275,10 +355,11 @@ export const useProjectStore = defineStore('project', () => {
         if (!shot) return
 
         try {
-          const { referenceIds, materials } = buildShotGenerateParams(shot)
+          const { referenceIds, materials, referenceMode } = buildShotGenerateParams(shot)
           const task = await generateShotImage(shot.id, {
             reference_ids: referenceIds,
             materials,
+            reference_mode: referenceMode,
           })
           if (task?.taskId) taskIds.push(task.taskId)
         } catch (error) {
@@ -314,6 +395,7 @@ export const useProjectStore = defineStore('project', () => {
     reference_ids?: string[]
     reference_images?: string[]
     materials?: MaterialSource[]
+    reference_mode?: ReferenceMode
   } = {}) {
     if (!currentProject.value) return
     generatingShot.value = shotId
@@ -377,16 +459,14 @@ export const useProjectStore = defineStore('project', () => {
   async function uploadShotImage(shotId: string, file: File) {
     if (!currentProject.value) return
     const { shot } = await shotsApi.upload(currentProject.value.id, shotId, file)
-    const idx = shots.value.findIndex((s) => s.id === shotId)
-    if (idx >= 0) shots.value[idx] = shot
+    replaceShotLocally(shot)
     return shot
   }
 
   async function saveShotSketch(shotId: string, blob: Blob) {
     if (!currentProject.value) return
     const { shot } = await shotsApi.saveSketch(currentProject.value.id, shotId, blob)
-    const idx = shots.value.findIndex((s) => s.id === shotId)
-    if (idx >= 0) shots.value[idx] = shot
+    replaceShotLocally(shot)
     return shot
   }
 
@@ -423,8 +503,7 @@ export const useProjectStore = defineStore('project', () => {
   async function approveVersion(shotId: string, version: number) {
     if (!currentProject.value) return
     const shot = await shotsApi.approve(currentProject.value.id, shotId, version)
-    const idx = shots.value.findIndex((s) => s.id === shotId)
-    if (idx >= 0) shots.value[idx] = shot
+    replaceShotLocally(shot)
     return shot
   }
 
@@ -457,13 +536,13 @@ export const useProjectStore = defineStore('project', () => {
 
   function getCurrentMediaUrl(shot: Shot) {
     const current = getCurrentVersion(shot)
-    return current ? `/images/${shot.project_id}/${shot.id}/${current.filename}` : null
+    return current ? `/images/${shot.project_id}/${shot.id}/${current.filename}?t=${encodeURIComponent(shot.updated_at)}` : null
   }
 
   function getCurrentImageUrl(shot: Shot) {
     const current = getCurrentVersion(shot)
     if (!current || (current.media_type ?? 'image') !== 'image') return null
-    return `/images/${shot.project_id}/${shot.id}/${current.filename}`
+    return `/images/${shot.project_id}/${shot.id}/${current.filename}?t=${encodeURIComponent(shot.updated_at)}`
   }
 
   return {
@@ -471,7 +550,15 @@ export const useProjectStore = defineStore('project', () => {
     currentProject,
     shots,
     orderedShots,
+    globalCharacters,
+    globalScenes,
+    globalProps,
+    effectiveCharacters,
+    effectiveScenes,
+    effectiveProps,
     shotTableDraft,
+    tableCommitted,
+    storyboardViewMode,
     hasShotTableDraft,
     analyzingScript,
     committingShotTable,
@@ -484,6 +571,7 @@ export const useProjectStore = defineStore('project', () => {
     batchTotal,
     batchErrors,
     fetchProjects,
+    fetchGlobalEntities,
     fetchProject,
     createProject,
     deleteProject,
@@ -510,5 +598,8 @@ export const useProjectStore = defineStore('project', () => {
     getCurrentImageUrl,
     refreshShot,
     removeShotLocally,
+    buildShotGenerateParams,
+    checkShotBindings,
+    precheckBatchGenerate,
   }
 })

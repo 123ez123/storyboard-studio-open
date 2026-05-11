@@ -121,11 +121,9 @@ async function loadShotVersionImage(projectId: string, shotId: string, version: 
   }
 }
 
-async function loadReferenceAssetImage(projectId: string, assetId: string): Promise<VideoProviderImageInput> {
-  const refsDir = path.join(config.projectsDir.replace(/\//g, path.sep), projectId, 'references')
-  const refsIndex = path.join(refsDir, 'index.json')
-  const raw = await fs.readFile(refsIndex, 'utf-8')
-  const refs = JSON.parse(raw) as Array<{ id: string; filename: string }>
+async function loadReferenceAssetImage(_projectId: string, assetId: string): Promise<VideoProviderImageInput> {
+  const refsDir = fsService.globalRefsDir()
+  const refs = await fsService.readGlobalRefs()
   const target = refs.find((item) => item.id === assetId)
   if (!target) {
     throw new Error('未找到项目资产')

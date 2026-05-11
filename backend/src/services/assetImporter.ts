@@ -3,18 +3,16 @@ import path from 'path'
 import { config } from '../config.js'
 import * as fsService from './fileSystem.js'
 import {
-  readRefs,
-  writeRefs,
-  refsDir,
   updateCharacterEntity,
   updateSceneEntity,
   updatePropEntity,
+  matchAssetNameToEntity,
 } from '../routes/references.js'
 import type { AssetType, RefAsset } from '../types/index.js'
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
 
-interface SyncResult {
+export interface SyncResult {
   imported: number
   matchedEntities: string[]
   unmatchedFiles: string[]
@@ -22,16 +20,6 @@ interface SyncResult {
 
 function isImageFile(filePath: string): boolean {
   return IMAGE_EXTS.has(path.extname(filePath).toLowerCase())
-}
-
-function normalizeName(value: string): string {
-  return value.toLowerCase().replace(/[_\s\-]+/g, '')
-}
-
-function matchFileToEntity(fileStem: string, entityName: string): boolean {
-  const a = normalizeName(fileStem)
-  const b = normalizeName(entityName)
-  return a === b || a.startsWith(b) || b.startsWith(a)
 }
 
 async function scanDirectory(dirPath: string): Promise<string[]> {
@@ -53,11 +41,11 @@ async function scanDirectory(dirPath: string): Promise<string[]> {
   return files
 }
 
-export async function syncAssetsForProject(projectId: string): Promise<SyncResult> {
-  const project = await fsService.readProject(projectId)
+export async function syncGlobalAssets(): Promise<SyncResult> {
+  const globalEntities = await fsService.readGlobalEntities()
   const assetsBaseDir = config.assetsDir.replace(/\//g, path.sep)
 
-  const refs = await readRefs(projectId)
+  const refs = await fsService.readGlobalRefs()
   const importedAssets: RefAsset[] = []
   const matchedEntities = new Set<string>()
   const unmatchedFiles: string[] = []
@@ -72,30 +60,28 @@ export async function syncAssetsForProject(projectId: string): Promise<SyncResul
     const categoryDir = path.join(assetsBaseDir, dirName)
     const files = await scanDirectory(categoryDir)
 
-    // 收集当前项目已存在的实体名称
+    // 收集全局已有实体名称
     const existingNames = new Set<string>()
     if (type === 'character') {
-      project.characters?.forEach((c) => existingNames.add(c.name))
+      globalEntities.characters.forEach((c) => existingNames.add(c.name))
     } else if (type === 'scene') {
-      project.scenes?.forEach((s) => existingNames.add(s.name))
+      globalEntities.scenes.forEach((s) => existingNames.add(s.name))
     } else if (type === 'prop') {
-      project.props?.forEach((p) => existingNames.add(p.name))
+      globalEntities.props.forEach((p) => existingNames.add(p.name))
     }
 
     for (const filePath of files) {
-      const fileName = path.basename(filePath)
       const fileStem = path.parse(filePath).name
       const relativeToCategory = path.relative(categoryDir, filePath)
       const pathParts = relativeToCategory.split(path.sep)
 
       // 去重：已通过相同 source_path 导入则跳过
-      const alreadyImported = refs.some((r) => r.source_path === filePath)
-      if (alreadyImported) continue
+      if (refs.some((r) => r.source_path === filePath)) continue
 
       // 匹配实体名称
       let matchedEntity: string | undefined
       for (const name of existingNames) {
-        if (matchFileToEntity(fileStem, name)) {
+        if (matchAssetNameToEntity(fileStem, name)) {
           matchedEntity = name
           break
         }
@@ -105,7 +91,7 @@ export async function syncAssetsForProject(projectId: string): Promise<SyncResul
       if (!matchedEntity && pathParts.length > 1) {
         const parentDirName = pathParts[0]
         for (const name of existingNames) {
-          if (matchFileToEntity(parentDirName, name)) {
+          if (matchAssetNameToEntity(parentDirName, name)) {
             matchedEntity = name
             break
           }
@@ -126,15 +112,15 @@ export async function syncAssetsForProject(projectId: string): Promise<SyncResul
 
       matchedEntities.add(matchedEntity)
 
-      // 复制到项目 references/
+      // 复制到全局 references/
       const ext = path.extname(filePath) || '.png'
       const id = `ref_${Date.now()}${Math.floor(Math.random() * 900 + 100)}`
       const filename = `${id}${ext}`
-      const targetDir = refsDir(projectId)
+      const targetDir = fsService.globalRefsDir()
       await fs.mkdir(targetDir, { recursive: true })
       await fs.copyFile(filePath, path.join(targetDir, filename))
 
-      // 解析角色变体（编号_名称）
+      // 解析角色变体
       let variantCode: string | undefined
       let variantName: string | undefined
       if (type === 'character') {
@@ -158,25 +144,24 @@ export async function syncAssetsForProject(projectId: string): Promise<SyncResul
       refs.push(meta)
       importedAssets.push(meta)
 
-      // 更新项目实体
+      // 更新全局实体
       if (type === 'character') {
         updateCharacterEntity(
-          project,
+          globalEntities,
           { entityId: matchedEntity, variantCode, variantName: variantName || variantCode || fileStem },
           id
         )
       } else if (type === 'scene') {
-        updateSceneEntity(project, { entityId: matchedEntity }, id)
+        updateSceneEntity(globalEntities, { entityId: matchedEntity }, id)
       } else if (type === 'prop') {
-        updatePropEntity(project, { entityId: matchedEntity }, id)
+        updatePropEntity(globalEntities, { entityId: matchedEntity }, id)
       }
     }
   }
 
   if (importedAssets.length > 0) {
-    await writeRefs(projectId, refs)
-    project.updated_at = new Date().toISOString()
-    await fsService.writeProject(project)
+    await fsService.writeGlobalRefs(refs)
+    await fsService.writeGlobalEntities(globalEntities)
   }
 
   return {

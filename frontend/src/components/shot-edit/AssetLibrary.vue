@@ -22,18 +22,29 @@
       </button>
     </div>
 
+    <div v-if="refs.length === 0" class="rounded-xl border border-dashed border-brand-500/40 bg-brand-50/60 p-4 text-center space-y-2">
+      <p class="text-sm text-brand-400 font-medium">全局资产库为空</p>
+      <p class="text-xs text-ink-muted">
+        将角色/场景/道具的参考图放入
+        <code class="bg-bg-base px-1 rounded text-brand-400">assets/characters/</code>、
+        <code class="bg-bg-base px-1 rounded text-brand-400">scenes/</code>、
+        <code class="bg-bg-base px-1 rounded text-brand-400">props/</code>
+        目录，然后点击右上角"同步资产"即可导入。
+      </p>
+    </div>
+
     <div v-if="filteredRefs.length > 0" class="grid grid-cols-3 gap-2 max-h-[28rem] overflow-y-auto">
-      <button
+      <div
         v-for="ref in filteredRefs"
         :key="ref.id"
-        class="group relative rounded-lg overflow-hidden bg-bg-base border border-line hover:border-line-hover transition-all text-left"
+        class="group relative rounded-lg overflow-hidden bg-bg-base border border-line hover:border-line-hover transition-all text-left cursor-pointer"
         style="aspect-ratio:1/1;"
         draggable="true"
         @click="emit('assign', { kind: 'asset', asset_id: ref.id })"
         @dragstart="handleDragStart($event, ref)"
       >
         <img
-          :src="`/images/${projectId}/references/${ref.filename}`"
+          :src="`/images/refs/${ref.filename}`"
           :alt="ref.name"
           class="w-full h-full object-cover"
         />
@@ -55,7 +66,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
           </svg>
         </button>
-      </button>
+      </div>
     </div>
     <div v-else class="rounded-xl border border-dashed border-line p-4 text-sm text-ink-muted text-center">
       当前分类还没有素材
@@ -121,7 +132,6 @@ const tabs: Array<{ value: AssetType; label: string }> = [
   { value: 'prop', label: '道具' },
 ]
 
-const props = defineProps<{ projectId: string }>()
 const emit = defineEmits<{ assign: [material: MaterialSource] }>()
 
 const refs = ref<RefAsset[]>([])
@@ -133,11 +143,8 @@ const uploadType = ref<AssetType>('character')
 
 const filteredRefs = computed(() => refs.value.filter((item) => item.type === activeType.value))
 
-function onRefUpdated(e: Event) {
-  const projectId = (e as CustomEvent).detail
-  if (projectId === props.projectId) {
-    void loadRefs()
-  }
+function onRefUpdated() {
+  void loadRefs()
 }
 
 function buildDragPayload(refAsset: RefAsset) {
@@ -155,7 +162,7 @@ function handleDragStart(event: DragEvent, refAsset: RefAsset) {
 }
 
 async function loadRefs() {
-  refs.value = await refsApi.list(props.projectId)
+  refs.value = await refsApi.list()
 }
 
 onMounted(() => {
@@ -170,12 +177,12 @@ async function uploadFiles(files: FileList | File[]) {
     const imported: RefAsset[] = []
     for (const file of Array.from(files)) {
       if (!file.type.startsWith('image/')) continue
-      imported.push(await refsApi.upload(props.projectId, file, uploadType.value))
+      imported.push(await refsApi.upload(file, uploadType.value))
     }
     if (imported.length > 0) {
       refs.value.push(...imported)
       activeType.value = uploadType.value
-      window.dispatchEvent(new CustomEvent('ref-updated', { detail: props.projectId }))
+      window.dispatchEvent(new CustomEvent('ref-updated'))
     }
   } finally {
     uploading.value = false
@@ -194,9 +201,9 @@ function handleFileSelect(event: Event) {
 }
 
 async function deleteRef(id: string) {
-  await refsApi.delete(props.projectId, id)
+  await refsApi.delete(id)
   refs.value = refs.value.filter((item) => item.id !== id)
-  window.dispatchEvent(new CustomEvent('ref-updated', { detail: props.projectId }))
+  window.dispatchEvent(new CustomEvent('ref-updated'))
 }
 
 function onPaste(event: ClipboardEvent) {

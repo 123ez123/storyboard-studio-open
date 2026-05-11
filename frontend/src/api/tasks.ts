@@ -24,4 +24,7 @@ export const tasksApi = {
 
   dismiss: (taskId: string) =>
     client.post<{ ok: true }>(`/tasks/${taskId}/dismiss`).then((r) => r.data),
+
+  clearAll: (projectId?: string) =>
+    client.delete<{ ok: true; dismissed: number }>('/tasks', { params: { projectId } }).then((r) => r.data),
 }

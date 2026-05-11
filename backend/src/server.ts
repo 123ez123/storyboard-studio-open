@@ -15,11 +15,44 @@ import { eventsRoutes } from './routes/events.js'
 import { videosRoutes } from './routes/videos.js'
 import { tasksRoutes } from './routes/tasks.js'
 import { assetsRoutes } from './routes/assets.js'
+import { entitiesRoutes } from './routes/entities.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
 import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handlers/imageTasks.js'
 import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
+import { migrateToGlobalPool } from './services/migrationService.js'
+import { broadcastLog, addLogClient } from './services/logStream.js'
+import type { LogEntry } from './services/logStream.js'
+
+// 捕获应用级 console 日志并广播到 SSE
+const _log = console.log.bind(console)
+const _warn = console.warn.bind(console)
+const _error = console.error.bind(console)
+const nowStr = () => new Date().toLocaleTimeString('zh-CN', { hour12: false })
+const stringifyLogArg = (value: unknown) => {
+  if (typeof value === 'string') return value
+  if (value instanceof Error) {
+    return JSON.stringify({ name: value.name, message: value.message, stack: value.stack })
+  }
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+console.log = (...args: unknown[]) => {
+  _log(...args)
+  broadcastLog({ time: nowStr(), level: 'info', message: args.map(stringifyLogArg).join(' ') })
+}
+console.warn = (...args: unknown[]) => {
+  _warn(...args)
+  broadcastLog({ time: nowStr(), level: 'warn', message: args.map(stringifyLogArg).join(' ') })
+}
+console.error = (...args: unknown[]) => {
+  _error(...args)
+  broadcastLog({ time: nowStr(), level: 'error', message: args.map(stringifyLogArg).join(' ') })
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -30,11 +63,44 @@ const fastify = Fastify({
     : true,
 })
 
+// 拦截 Fastify 请求/响应日志，推送到 SSE 日志流
+fastify.addHook('onRequest', (request, _reply, done) => {
+  broadcastLog({
+    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    level: 'info',
+    message: `${request.method} ${request.url}`,
+  })
+  done()
+})
+
+fastify.addHook('onResponse', (request, reply, done) => {
+  const elapsed = Math.round(reply.elapsedTime)
+  broadcastLog({
+    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    level: reply.statusCode >= 400 ? 'error' : 'info',
+    message: `${reply.statusCode} ${request.method} ${request.url}`,
+    detail: `${elapsed}ms`,
+  })
+  done()
+})
+
+fastify.addHook('onError', (_request, _reply, error, done) => {
+  broadcastLog({
+    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    level: 'error',
+    message: error.message,
+  })
+  done()
+})
+
 registerTaskHandler('image.generate', handleImageGenerateTask)
 registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
 await bootstrapTaskQueue()
 startTaskWorker()
+
+// 迁移资产到全局池（首次启动时执行）
+await migrateToGlobalPool()
 
 await fastify.register(cors, { origin: true })
 await fastify.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } })
@@ -45,6 +111,15 @@ fs.mkdirSync(projectsDir, { recursive: true })
 await fastify.register(staticPlugin, {
   root: projectsDir,
   prefix: '/images/',
+})
+
+// 静态服务：全局参考图
+const globalRefsDir = path.join(config.assetsDir.replace(/\//g, path.sep), '_global', 'references')
+fs.mkdirSync(globalRefsDir, { recursive: true })
+await fastify.register(staticPlugin, {
+  root: globalRefsDir,
+  prefix: '/images/refs/',
+  decorateReply: false,
 })
 
 // 静态服务：前端构建产物（生产模式）
@@ -73,6 +148,33 @@ await fastify.register(
     await app.register(videosRoutes)
     await app.register(tasksRoutes)
     await app.register(assetsRoutes)
+    await app.register(entitiesRoutes)
+
+    // SSE 日志流
+    app.get('/logs/stream', (request, reply) => {
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+      })
+      reply.raw.write('event: connected\n\n')
+
+      const unsubscribe = addLogClient((line: string) => {
+        try {
+          reply.raw.write(`data: ${JSON.stringify(line)}\n\n`)
+        } catch {}
+      })
+
+      request.raw.on('close', unsubscribe)
+
+      // 心跳
+      const heartbeat = setInterval(() => {
+        try { reply.raw.write(':ping\n\n') } catch { clearInterval(heartbeat) }
+      }, 15000)
+
+      request.raw.on('close', () => clearInterval(heartbeat))
+    })
   },
   { prefix: '/api' }
 )

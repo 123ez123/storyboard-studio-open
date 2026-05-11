@@ -246,8 +246,8 @@ async function handleMarkSave() {
     const blob = await res.blob()
     const file = new File([blob], '修稿标记.png', { type: 'image/png' })
     const { refsApi } = await import('@/api/references')
-    await refsApi.upload(props.shot.project_id, file, 'prop', '修稿标记')
-    window.dispatchEvent(new CustomEvent('ref-updated', { detail: props.shot.project_id }))
+    await refsApi.upload(file, 'prop', '修稿标记')
+    window.dispatchEvent(new CustomEvent('ref-updated'))
   } catch (e) {
     error.value = e instanceof Error ? e.message : '修稿标记保存失败'
   } finally {

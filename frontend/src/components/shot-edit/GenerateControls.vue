@@ -188,7 +188,7 @@ function getAsset(material: MaterialSource) {
 function getMaterialPreview(material: MaterialSource) {
   if (material.kind === 'asset') {
     const asset = getAsset(material)
-    return asset ? `/images/${props.shot.project_id}/references/${asset.filename}` : null
+    return asset ? `/images/refs/${asset.filename}` : null
   }
   return store.getVersionAssetUrl(props.shot, material.version)
 }
@@ -250,6 +250,7 @@ async function handleGenerate() {
   loading.value = true
   error.value = ''
   try {
+    const { referenceIds } = store.buildShotGenerateParams(props.shot)
     await store.generateShotImage(props.shot.id, {
       model: model.value,
       width: selectedRes.value.width,
@@ -257,6 +258,7 @@ async function handleGenerate() {
       size: selectedRes.value.size,
       imageSize: selectedRes.value.imageSize,
       aspectRatio: selectedRes.value.aspectRatio,
+      reference_ids: referenceIds,
       materials: materials.value,
     })
   } catch (err) {

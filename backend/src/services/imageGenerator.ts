@@ -7,7 +7,18 @@ type PlatoModelKind = 'nano' | 'high' | 'gpt'
 const PLATO_REQUEST_TIMEOUT_MS = 180000
 const PLATO_MAX_RETRIES = 2
 const PLATO_IMAGE_DOWNLOAD_MAX_RETRIES = 2
+const PLATO_REFERENCE_IMAGE_LIMIT = 3
 const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504])
+
+export interface GenerateReferenceImage {
+  id: string
+  name: string
+  type: string
+  mime: string
+  filename: string
+  buffer: Buffer
+  data_url?: string
+}
 
 export interface GenerateOptions {
   prompt: string
@@ -20,13 +31,9 @@ export interface GenerateOptions {
   steps?: number
   cfg_scale?: number
   model?: string
-  reference_images?: Array<{
-    id: string
-    name: string
-    type: string
-    mime: string
-    data_url: string
-  }>
+  reference_mode?: 'full' | 'light' | 'none'
+  reference_images?: GenerateReferenceImage[]
+  signal?: AbortSignal
 }
 
 export interface GenerateResult {
@@ -106,7 +113,7 @@ export async function generateImage(
 ): Promise<GenerateResult> {
   const model = options.model ?? config.image.model
 
-  if (model === 'sd_webui') return generateWithSDWebUI(options)
+  if (model === 'sd_webui') return generateWithSDWebUI(options, options.signal)
   if (model === 'comfyui') return generateWithComfyUI(options)
 
   if (isPlatoModel(model)) {
@@ -272,9 +279,21 @@ function logPlatoEvent(event: string, payload: Record<string, unknown>) {
   console.log(`[plato.${event}]`, payload)
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number) {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number, externalSignal?: AbortSignal) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+
+  function onExternalAbort() {
+    controller.abort()
+  }
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
 
   try {
     return await fetch(url, {
@@ -283,6 +302,9 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
     })
   } finally {
     clearTimeout(timeoutId)
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort)
+    }
   }
 }
 
@@ -290,10 +312,15 @@ async function requestPlatoJson(body: Record<string, unknown>, meta: {
   model: NormalizedPlatoModel
   shotLabel: string
   referenceCount: number
+  signal?: AbortSignal
 }) {
   let lastError: Error | null = null
 
   for (let attempt = 1; attempt <= PLATO_MAX_RETRIES + 1; attempt += 1) {
+    if (meta.signal?.aborted) {
+      throw new PlatoRequestError('任务已取消', { source: 'plato', retryable: false })
+    }
+
     const startedAt = Date.now()
     try {
       const res = await fetchWithTimeout(`${config.platoAI.baseUrl}/images/generations`, {
@@ -303,7 +330,7 @@ async function requestPlatoJson(body: Record<string, unknown>, meta: {
           'Authorization': `Bearer ${config.platoAI.apiKey}`,
         },
         body: JSON.stringify(body),
-      }, PLATO_REQUEST_TIMEOUT_MS)
+      }, PLATO_REQUEST_TIMEOUT_MS, meta.signal)
 
       const durationMs = Date.now() - startedAt
       if (!res.ok) {
@@ -399,16 +426,142 @@ async function requestPlatoJson(body: Record<string, unknown>, meta: {
   throw lastError ?? new PlatoRequestError('柏拉图AI 请求失败', { source: 'plato', retryable: true })
 }
 
+async function requestPlatoMultipart(formData: FormData, meta: {
+  model: NormalizedPlatoModel
+  shotLabel: string
+  referenceCount: number
+  signal?: AbortSignal
+}) {
+  let lastError: Error | null = null
+
+  for (let attempt = 1; attempt <= PLATO_MAX_RETRIES + 1; attempt += 1) {
+    if (meta.signal?.aborted) {
+      throw new PlatoRequestError('任务已取消', { source: 'plato', retryable: false })
+    }
+
+    const startedAt = Date.now()
+    try {
+      const res = await fetchWithTimeout(`${config.platoAI.baseUrl}/images/edits`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${config.platoAI.apiKey}`,
+        },
+        body: formData,
+      }, PLATO_REQUEST_TIMEOUT_MS, meta.signal)
+
+      const durationMs = Date.now() - startedAt
+      if (!res.ok) {
+        const errText = await res.text()
+        const retryable = RETRYABLE_HTTP_STATUS.has(res.status)
+        logPlatoEvent('request_error', {
+          attempt,
+          durationMs,
+          status: res.status,
+          retryable,
+          model: meta.model.apiModel,
+          shotLabel: meta.shotLabel,
+          referenceCount: meta.referenceCount,
+          endpoint: '/images/edits',
+        })
+
+        const error = new PlatoRequestError(
+          `柏拉图AI 请求失败: ${res.status} ${errText}`,
+          { source: 'plato', retryable, httpStatus: res.status, attempt }
+        )
+
+        if (!retryable || attempt > PLATO_MAX_RETRIES) {
+          throw error
+        }
+
+        await sleep(computeRetryDelayMs(attempt, parseRetryAfterMs(res.headers.get('retry-after')) ?? undefined))
+        lastError = error
+        continue
+      }
+
+      logPlatoEvent('request_ok', {
+        attempt,
+        durationMs,
+        status: res.status,
+        model: meta.model.apiModel,
+        shotLabel: meta.shotLabel,
+        referenceCount: meta.referenceCount,
+        endpoint: '/images/edits',
+      })
+
+      return await res.json() as { data: Array<{ url?: string; b64_json?: string }> }
+    } catch (error) {
+      const durationMs = Date.now() - startedAt
+      if (error instanceof PlatoRequestError) {
+        lastError = error
+        throw error
+      }
+
+      if (error instanceof Error && error.name === 'AbortError') {
+        const timeoutError = new PlatoRequestError(
+          '柏拉图AI 请求超时（3分钟），请稍后重试',
+          { source: 'plato', retryable: true, attempt },
+          { cause: error }
+        )
+        logPlatoEvent('request_timeout', {
+          attempt,
+          durationMs,
+          model: meta.model.apiModel,
+          shotLabel: meta.shotLabel,
+          referenceCount: meta.referenceCount,
+          endpoint: '/images/edits',
+        })
+        if (attempt > PLATO_MAX_RETRIES) throw timeoutError
+        await sleep(computeRetryDelayMs(attempt))
+        lastError = timeoutError
+        continue
+      }
+
+      const retryable = isRetryableFetchError(error)
+      const details = normalizeErrorDetails(error)
+      logPlatoEvent('request_fetch_error', {
+        attempt,
+        durationMs,
+        retryable,
+        model: meta.model.apiModel,
+        shotLabel: meta.shotLabel,
+        referenceCount: meta.referenceCount,
+        endpoint: '/images/edits',
+        ...details,
+      })
+
+      const wrapped = new PlatoRequestError(
+        `柏拉图AI 网络错误: ${details.message}`,
+        { source: 'plato', retryable, attempt },
+        error instanceof Error ? { cause: error } : undefined
+      )
+
+      if (!retryable || attempt > PLATO_MAX_RETRIES) {
+        throw wrapped
+      }
+
+      await sleep(computeRetryDelayMs(attempt))
+      lastError = wrapped
+    }
+  }
+
+  throw lastError ?? new PlatoRequestError('柏拉图AI 请求失败', { source: 'plato', retryable: true })
+}
+
 async function downloadGeneratedImage(url: string, meta: {
   model: NormalizedPlatoModel
   shotLabel: string
+  signal?: AbortSignal
 }) {
   let lastError: Error | null = null
 
   for (let attempt = 1; attempt <= PLATO_IMAGE_DOWNLOAD_MAX_RETRIES + 1; attempt += 1) {
+    if (meta.signal?.aborted) {
+      throw new PlatoRequestError('任务已取消', { source: 'plato', retryable: false })
+    }
+
     const startedAt = Date.now()
     try {
-      const res = await fetchWithTimeout(url, {}, 60000)
+      const res = await fetchWithTimeout(url, {}, 60000, meta.signal)
       const durationMs = Date.now() - startedAt
       if (!res.ok) {
         const retryable = RETRYABLE_HTTP_STATUS.has(res.status)
@@ -470,23 +623,105 @@ async function downloadGeneratedImage(url: string, meta: {
   throw lastError ?? new PlatoRequestError('下载生成图片失败', { source: 'plato', retryable: true })
 }
 
+function selectReferenceImages(
+  references: NonNullable<GenerateOptions['reference_images']>,
+  mode: GenerateOptions['reference_mode']
+) {
+  if (mode === 'none') return []
+  if (mode !== 'light') return references
+
+  const picked: typeof references = []
+  const characterRefs = references.filter((item) => item.type === 'character').slice(0, 1)
+  const sceneRefs = references.filter((item) => item.type === 'scene').slice(0, 1)
+  const propRefs = references.filter((item) => item.type === 'prop').slice(0, 1)
+  const markRefs = references.filter((item) => item.type === 'mark').slice(0, 1)
+
+  picked.push(...characterRefs, ...sceneRefs, ...propRefs, ...markRefs)
+
+  if (picked.length >= PLATO_REFERENCE_IMAGE_LIMIT) {
+    return picked.slice(0, PLATO_REFERENCE_IMAGE_LIMIT)
+  }
+
+  for (const item of references) {
+    if (picked.some((existing) => existing.id === item.id)) continue
+    picked.push(item)
+    if (picked.length >= PLATO_REFERENCE_IMAGE_LIMIT) break
+  }
+
+  return picked
+}
+
+function buildDataUrlReference(item: GenerateReferenceImage) {
+  if (item.data_url) return item.data_url
+  return `data:${item.mime};base64,${item.buffer.toString('base64')}`
+}
+
+function assertPlatoReferences(model: NormalizedPlatoModel, references: GenerateReferenceImage[]) {
+  if ((model.kind === 'nano' || model.kind === 'high') && references.length === 0) {
+    throw new PlatoRequestError('缺少可用于参考的图片，无法调用当前柏拉图模型', {
+      source: 'plato',
+      retryable: false,
+    })
+  }
+}
+
 async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPlatoModel, shotLabel: string): Promise<GenerateResult> {
   const fallbackWidth = options.width ?? 1024
   const fallbackHeight = options.height ?? 576
-  const references = options.reference_images ?? []
+  const references = selectReferenceImages(options.reference_images ?? [], options.reference_mode)
+  assertPlatoReferences(model, references)
   const prompt = options.prompt
 
-  let body: Record<string, unknown>
   let outputWidth = fallbackWidth
   let outputHeight = fallbackHeight
+  let data: { data: Array<{ url?: string; b64_json?: string }> }
 
-  if (model.kind === 'nano' || model.kind === 'high') {
+  if (model.kind === 'nano') {
     const imageSize = options.imageSize ?? inferDefaultImageSize(model)
     const aspectRatio = options.aspectRatio ?? inferAspectRatio(fallbackWidth, fallbackHeight)
     const dimensions = resolveNanoDimensions(imageSize, aspectRatio)
     outputWidth = dimensions.width
     outputHeight = dimensions.height
-    body = {
+
+    const formData = new FormData()
+    formData.append('model', model.apiModel)
+    formData.append('prompt', prompt)
+    formData.append('response_format', 'url')
+    formData.append('aspect_ratio', aspectRatio)
+    formData.append('image_size', imageSize)
+
+    for (const item of references) {
+      const blob = new Blob([new Uint8Array(item.buffer)], { type: item.mime })
+      formData.append('image', blob, item.filename)
+    }
+
+    logPlatoEvent('generate', {
+      model: model.apiModel,
+      requestedModel: model.requestedModel,
+      shotLabel,
+      endpoint: '/images/edits',
+      requestType: 'multipart/form-data',
+      referenceField: 'image',
+      referenceCount: references.length,
+      references: references.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
+      imageSize,
+      aspectRatio,
+      size: null,
+    })
+
+    data = await requestPlatoMultipart(formData, {
+      model,
+      shotLabel,
+      referenceCount: references.length,
+      signal: options.signal,
+    })
+  } else if (model.kind === 'high') {
+    const imageSize = options.imageSize ?? inferDefaultImageSize(model)
+    const aspectRatio = options.aspectRatio ?? inferAspectRatio(fallbackWidth, fallbackHeight)
+    const dimensions = resolveNanoDimensions(imageSize, aspectRatio)
+    outputWidth = dimensions.width
+    outputHeight = dimensions.height
+    const body: Record<string, unknown> = {
       model: model.apiModel,
       prompt,
       imageSize,
@@ -494,14 +729,35 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
       n: 1,
     }
     if (references.length > 0) {
-      body[model.referenceField] = references.map((item) => item.data_url)
+      body[model.referenceField] = references.map((item) => buildDataUrlReference(item))
     }
+
+    logPlatoEvent('generate', {
+      model: model.apiModel,
+      requestedModel: model.requestedModel,
+      shotLabel,
+      endpoint: '/images/generations',
+      requestType: 'application/json',
+      referenceField: references.length > 0 ? model.referenceField : null,
+      referenceCount: references.length,
+      references: references.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
+      imageSize: body.imageSize ?? null,
+      aspectRatio: body.aspectRatio ?? null,
+      size: body.size ?? null,
+    })
+
+    data = await requestPlatoJson(body, {
+      model,
+      shotLabel,
+      referenceCount: references.length,
+      signal: options.signal,
+    })
   } else {
     const size = options.size ?? (options.width && options.height ? `${options.width}x${options.height}` : '1024x1024')
     const dimensions = resolveGptDimensions(size, fallbackWidth, fallbackHeight)
     outputWidth = dimensions.width
     outputHeight = dimensions.height
-    body = {
+    const body: Record<string, unknown> = {
       model: model.apiModel,
       prompt,
       size,
@@ -511,26 +767,31 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
       body.quality = 'hd'
     }
     if (references.length > 0) {
-      body[model.referenceField] = references.map((item) => item.data_url)
+      body[model.referenceField] = references.map((item) => buildDataUrlReference(item))
     }
+
+    logPlatoEvent('generate', {
+      model: model.apiModel,
+      requestedModel: model.requestedModel,
+      shotLabel,
+      endpoint: '/images/generations',
+      requestType: 'application/json',
+      referenceField: references.length > 0 ? model.referenceField : null,
+      referenceCount: references.length,
+      references: references.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
+      imageSize: body.imageSize ?? null,
+      aspectRatio: body.aspectRatio ?? null,
+      size: body.size ?? null,
+    })
+
+    data = await requestPlatoJson(body, {
+      model,
+      shotLabel,
+      referenceCount: references.length,
+      signal: options.signal,
+    })
   }
 
-  logPlatoEvent('generate', {
-    model: model.apiModel,
-    requestedModel: model.requestedModel,
-    shotLabel,
-    referenceField: references.length > 0 ? model.referenceField : null,
-    referenceCount: references.length,
-    imageSize: body.imageSize ?? null,
-    aspectRatio: body.aspectRatio ?? null,
-    size: body.size ?? null,
-  })
-
-  const data = await requestPlatoJson(body, {
-    model,
-    shotLabel,
-    referenceCount: references.length,
-  })
   const item = data.data?.[0]
   if (!item) throw new Error('柏拉图AI 未返回图片数据')
 
@@ -538,7 +799,7 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
   if (item.b64_json) {
     buffer = Buffer.from(item.b64_json, 'base64')
   } else if (item.url) {
-    buffer = await downloadGeneratedImage(item.url, { model, shotLabel })
+    buffer = await downloadGeneratedImage(item.url, { model, shotLabel, signal: options.signal })
   } else {
     throw new Error('柏拉图AI 返回格式异常')
   }
@@ -546,7 +807,7 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
   return { buffer, seed: 0, model: 'plato_ai', width: outputWidth, height: outputHeight, steps: 0 }
 }
 
-async function generateWithSDWebUI(options: GenerateOptions): Promise<GenerateResult> {
+async function generateWithSDWebUI(options: GenerateOptions, signal?: AbortSignal): Promise<GenerateResult> {
   const width = options.width ?? 1024
   const height = options.height ?? 576
   const steps = options.steps ?? 20
@@ -560,13 +821,14 @@ async function generateWithSDWebUI(options: GenerateOptions): Promise<GenerateRe
     cfg_scale: options.cfg_scale ?? 7,
     seed,
     sampler_name: 'DPM++ 2M Karras',
-    reference_images: options.reference_images?.map((item) => item.data_url) ?? [],
+    reference_images: options.reference_images?.map((item) => buildDataUrlReference(item)) ?? [],
   }
 
   const res = await fetch(`${config.image.sdWebUIUrl}/sdapi/v1/txt2img`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
   })
 
   if (!res.ok) {
