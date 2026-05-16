@@ -168,7 +168,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
       const createdShots = []
       const createdShotIds: string[] = []
 
-      for (const row of rows) {
+      for (const [index, row] of rows.entries()) {
         // 如果行的 scene_id/character_bindings/prop_ids 未能解析，用全局实体补一下
         const rowWithFallback = {
           ...row,
@@ -178,6 +178,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
         }
 
         const shot = await fsService.writeNewShot(project_id, {
+          shot_code: String((index + 1) * 10).padStart(4, '0'),
           description: row.description,
           shot_type: row.shot_type,
           prompt: row.prompt,

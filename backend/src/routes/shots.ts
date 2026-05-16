@@ -25,6 +25,12 @@ export async function shotsRoutes(fastify: FastifyInstance) {
         return reply.code(201).send(shot)
       } catch (err) {
         const msg = err instanceof Error ? err.message : '创建失败'
+        if (msg === 'NO_SHOT_CODE_GAP') {
+          return reply.code(409).send({ error: 'NO_SHOT_CODE_GAP', message: '当前两个镜头编号之间没有可用编号，请自定义镜头号' })
+        }
+        if (msg === 'SHOT_CODE_EXISTS') {
+          return reply.code(409).send({ error: 'SHOT_CODE_EXISTS', message: '这个镜头号已存在，请换一个' })
+        }
         return reply.code(500).send({ error: 'CREATE_FAILED', message: msg })
       }
     }

@@ -60,7 +60,7 @@
         <!-- 顶部：镜号 + 删除 -->
         <div class="flex items-center justify-between">
           <span class="font-mono text-xs text-white/70 bg-black/40 px-1.5 py-0.5 rounded">
-            {{ String(index+1).padStart(3,'0') }}
+            {{ shotLabel }}
           </span>
           <div class="flex items-center gap-1.5">
             <button
@@ -166,6 +166,7 @@ const imageUrl = computed(() => store.getCurrentImageUrl(props.shot))
 const canPreviewImage = computed(() => !!imageUrl.value && !imgError.value && !!currentVersion.value && !isVideo(currentVersion.value))
 const imgError = ref(false)
 const videoEl = ref<HTMLVideoElement | null>(null)
+const shotLabel = computed(() => props.shot.shot_code || String(props.index + 1).padStart(3, '0'))
 const isApproved = computed(() => props.shot.approved_version > 0 && props.shot.approved_version === props.shot.current_version)
 const isFailed = computed(() => task.value?.status === 'failed')
 const canDirectorApprove = computed(() => props.shot.current_version > 0 && !isApproved.value && !isGenerating.value && !isFailed.value)

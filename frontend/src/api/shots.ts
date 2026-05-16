@@ -14,7 +14,7 @@ export const shotsApi = {
 
   create: (
     projectId: string,
-    payload: { after_shot_id?: string | null; description?: string; shot_type?: ShotType }
+    payload: { after_shot_id?: string | null; shot_code?: string; description?: string; shot_type?: ShotType }
   ) => client.post<Shot>(`/projects/${projectId}/shots`, payload).then((r) => r.data),
 
   update: (
@@ -23,6 +23,7 @@ export const shotsApi = {
     data: Partial<{
       description: string
       shot_type: ShotType
+      shot_code: string
       prompt: string
       notes: string
       current_version: number

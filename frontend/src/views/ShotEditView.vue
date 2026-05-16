@@ -223,7 +223,7 @@ const nextShotId = computed(() => {
 
 const headerTitle = computed(() => {
   if (!shot.value) return '编辑分镜'
-  const num = shotIndex.value >= 0 ? String(shotIndex.value + 1).padStart(3, '0') : '?'
+  const num = shot.value.shot_code || (shotIndex.value >= 0 ? String(shotIndex.value + 1).padStart(3, '0') : '?')
   return `镜头 ${num}${shot.value.description ? '：' + shot.value.description : ''}`
 })
 

@@ -161,6 +161,7 @@ export interface ShotGenerationContext {
 export interface Shot {
   id: string
   project_id: string
+  shot_code?: string
   description: string
   shot_type: ShotType
   prompt: string
@@ -185,6 +186,7 @@ export interface ProjectSettings {
   default_image_model: string
   image_width: number
   image_height: number
+  project_code?: string
 }
 
 export interface Project {

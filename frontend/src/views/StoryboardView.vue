@@ -317,6 +317,39 @@
         </div>
       </div>
     </Transition>
+
+    <!-- 自定义镜头号：当前后两个镜头编号之间没有空位时使用 -->
+    <Transition name="fade">
+      <div
+        v-if="customCodeDialog"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+        @click.self="customCodeDialog = null"
+      >
+        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-sm">
+          <h3 class="font-semibold text-ink-primary mb-2">自定义镜头号</h3>
+          <p class="text-sm text-ink-secondary mb-4">
+            当前两个镜头编号之间没有可用编号，请输入一个不重复的镜头号。
+          </p>
+          <div class="space-y-2">
+            <label class="label">镜头号</label>
+            <input
+              v-model="customShotCode"
+              class="input"
+              placeholder="例如 0010_1"
+              autofocus
+              @keyup.enter="confirmCustomShotCode"
+            >
+            <p class="text-xs text-ink-muted">建议使用数字、英文、下划线或短横线。</p>
+          </div>
+          <div class="flex gap-3 justify-end mt-5">
+            <button class="btn-secondary" @click="customCodeDialog = null">取消</button>
+            <button class="btn-primary" :disabled="!customShotCode.trim() || !!addingAfter" @click="confirmCustomShotCode">
+              创建镜头
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -347,6 +380,8 @@ const syncingAssets = ref(false)
 const error = ref('')
 const deletingShot = ref<string | null>(null)
 const addingAfter = ref<string | null | false>(false)
+const customCodeDialog = ref<{ afterShotId: string | null } | null>(null)
+const customShotCode = ref('')
 const precheckDialog = ref<{ total: number; bound: Shot[]; unbound: Shot[] } | null>(null)
 const viewerOpen = ref(false)
 const activePreviewShotId = ref<string | null>(null)
@@ -396,6 +431,8 @@ watch(viewerOpen, (open) => {
 })
 
 function orderedShotIndex(shotId: string) {
+  const shot = store.shots.find((item) => item.id === shotId)
+  if (shot?.shot_code) return shot.shot_code
   if (!store.currentProject) return '-'
   const idx = store.currentProject.shot_order.indexOf(shotId)
   return idx >= 0 ? String(idx + 1).padStart(3, '0') : '-'
@@ -504,7 +541,33 @@ async function handleAddShot(afterShotId: string | null) {
   try {
     await store.addShot(afterShotId)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '添加失败'
+    const apiError = err as { response?: { data?: { error?: string; message?: string } } }
+    if (apiError.response?.data?.error === 'NO_SHOT_CODE_GAP') {
+      customCodeDialog.value = { afterShotId }
+      customShotCode.value = suggestCustomShotCode(afterShotId)
+      return
+    }
+    error.value = apiError.response?.data?.message ?? (err instanceof Error ? err.message : '添加失败')
+  } finally {
+    addingAfter.value = false
+  }
+}
+
+function suggestCustomShotCode(afterShotId: string | null) {
+  const shot = store.shots.find((item) => item.id === afterShotId)
+  return shot?.shot_code ? `${shot.shot_code}_1` : '0010_1'
+}
+
+async function confirmCustomShotCode() {
+  if (!customCodeDialog.value || !customShotCode.value.trim()) return
+  addingAfter.value = customCodeDialog.value.afterShotId
+  try {
+    await store.addShot(customCodeDialog.value.afterShotId, customShotCode.value.trim())
+    customCodeDialog.value = null
+    customShotCode.value = ''
+  } catch (err) {
+    const apiError = err as { response?: { data?: { message?: string } } }
+    error.value = apiError.response?.data?.message ?? (err instanceof Error ? err.message : '添加失败')
   } finally {
     addingAfter.value = false
   }

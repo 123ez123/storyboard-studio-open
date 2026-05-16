@@ -186,10 +186,11 @@ export const useProjectStore = defineStore('project', () => {
     if (!rows) tableCommitted.value = false
   }
 
-  async function addShot(afterShotId: string | null = null) {
+  async function addShot(afterShotId: string | null = null, shotCode?: string) {
     if (!currentProject.value) return null
     const shot = await shotsApi.create(currentProject.value.id, {
       after_shot_id: afterShotId,
+      shot_code: shotCode,
     })
     shots.value.push(shot)
     await fetchProject(currentProject.value.id)
@@ -210,6 +211,7 @@ export const useProjectStore = defineStore('project', () => {
     data: Partial<{
       description: string
       shot_type: ShotType
+      shot_code: string
       prompt: string
       notes: string
       current_version: number

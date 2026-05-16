@@ -28,6 +28,51 @@ function shotJsonPath(projectId: string, shotId: string) {
   return path.join(shotDir(projectId, shotId), 'shot.json')
 }
 
+function sanitizeCode(value: string | undefined, fallback: string) {
+  const cleaned = (value ?? '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .replace(/_+/g, '_')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+  return cleaned || fallback
+}
+
+function formatShotCode(value: number) {
+  return String(value).padStart(4, '0')
+}
+
+function parseNumericShotCode(code: string | undefined) {
+  return code && /^\d+$/.test(code) ? Number(code) : null
+}
+
+function defaultShotCode(index: number) {
+  return formatShotCode((index + 1) * 10)
+}
+
+function chooseInsertedShotCode(prev?: Shot, next?: Shot) {
+  const prevNum = parseNumericShotCode(prev?.shot_code)
+  const nextNum = parseNumericShotCode(next?.shot_code)
+  if (prevNum !== null && nextNum !== null) {
+    const candidate = Math.floor((prevNum + nextNum) / 2)
+    if (candidate > prevNum && candidate < nextNum) return formatShotCode(candidate)
+    return null
+  }
+  if (prevNum !== null) return formatShotCode(prevNum + 10)
+  if (nextNum !== null && nextNum > 1) return formatShotCode(Math.max(1, nextNum - 10))
+  return undefined
+}
+
+function projectCode(project: Project) {
+  return sanitizeCode(project.settings.project_code ?? project.title, 'project')
+}
+
+function normalizeCustomShotCode(value: string | undefined) {
+  if (!value?.trim()) return ''
+  return sanitizeCode(value, '')
+}
+
 function createDefaultGenerationContext(): ShotGenerationContext {
   return {
     image: { materials: [] },
@@ -56,7 +101,7 @@ function normalizeProject(raw: unknown): Project {
     description: p.description ?? '',
     script: p.script ?? '',
     shot_order: p.shot_order ?? [],
-    settings: p.settings ?? { ...defaultSettings },
+    settings: { ...defaultSettings, ...(p.settings ?? {}) },
     characters: p.characters ?? [],
     scenes: p.scenes ?? [],
     props: p.props ?? [],
@@ -71,6 +116,7 @@ function normalizeShot(raw: unknown): Shot {
   return {
     id: s.id ?? '',
     project_id: s.project_id ?? '',
+    shot_code: s.shot_code,
     description: s.description ?? '',
     shot_type: s.shot_type ?? 'wide',
     prompt: s.prompt ?? '',
@@ -110,6 +156,7 @@ const defaultSettings: ProjectSettings = {
   default_image_model: 'placeholder',
   image_width: 1024,
   image_height: 576,
+  project_code: 'project',
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {
@@ -127,7 +174,8 @@ export async function listProjects(): Promise<ProjectSummary[]> {
         try {
           const shot = await readShot(entry.name, firstShotId)
           if (shot.current_version > 0) {
-            thumbnail = `/images/${proj.id}/${firstShotId}/v${shot.current_version}.png`
+            const current = shot.versions.find((item) => item.version === shot.current_version)
+            if (current) thumbnail = `/images/${proj.id}/${firstShotId}/${current.filename}`
           }
         } catch {
           // ignore missing shot
@@ -168,7 +216,7 @@ export async function createProject(title: string, description = ''): Promise<Pr
     description,
     script: '',
     shot_order: [],
-    settings: { ...defaultSettings },
+    settings: { ...defaultSettings, project_code: sanitizeCode(title, 'project') },
     created_at: now,
     updated_at: now,
   }
@@ -194,9 +242,14 @@ export async function writeShot(projectId: string, shot: Shot): Promise<void> {
 export async function readAllShots(projectId: string): Promise<Shot[]> {
   const project = await readProject(projectId)
   const shots: Shot[] = []
-  for (const shotId of project.shot_order) {
+  for (const [index, shotId] of project.shot_order.entries()) {
     try {
-      shots.push(await readShot(projectId, shotId))
+      const shot = await readShot(projectId, shotId)
+      if (!shot.shot_code) {
+        shot.shot_code = defaultShotCode(index)
+        await writeShot(projectId, shot)
+      }
+      shots.push(shot)
     } catch {
     }
   }
@@ -208,9 +261,34 @@ export async function createShot(
   afterShotId: string | null | undefined,
   overrides: Partial<Shot> = {}
 ): Promise<Shot> {
-  const shot = await writeNewShot(projectId, overrides)
-
   const project = await readProject(projectId)
+  const existingShots = await readAllShots(projectId)
+  const usedCodes = new Set(existingShots.map((item) => item.shot_code).filter(Boolean))
+  const customCode = normalizeCustomShotCode(overrides.shot_code)
+  let shotCode = customCode
+
+  if (customCode && usedCodes.has(customCode)) {
+    throw new Error('SHOT_CODE_EXISTS')
+  }
+
+  if (!shotCode) {
+    if (afterShotId) {
+      const idx = project.shot_order.indexOf(afterShotId)
+      const prev = idx >= 0 ? existingShots.find((item) => item.id === project.shot_order[idx]) : undefined
+      const next = idx >= 0 ? existingShots.find((item) => item.id === project.shot_order[idx + 1]) : undefined
+      shotCode = chooseInsertedShotCode(prev, next) ?? ''
+      if (!shotCode) throw new Error('NO_SHOT_CODE_GAP')
+    } else {
+      const maxCode = existingShots.reduce((max, item) => {
+        const num = parseNumericShotCode(item.shot_code)
+        return num === null ? max : Math.max(max, num)
+      }, 0)
+      shotCode = formatShotCode(maxCode + 10)
+    }
+  }
+
+  const shot = await writeNewShot(projectId, { ...overrides, shot_code: shotCode })
+
   if (afterShotId) {
     const idx = project.shot_order.indexOf(afterShotId)
     if (idx >= 0) {
@@ -240,6 +318,7 @@ export async function writeNewShot(
   const shot: Shot = {
     id,
     project_id: projectId,
+    shot_code: overrides.shot_code,
     description: overrides.description ?? '',
     shot_type: overrides.shot_type ?? 'wide',
     prompt: overrides.prompt ?? '',
@@ -296,8 +375,16 @@ export async function updateShot(
   return updated
 }
 
-function buildVersionFilename(version: number, extension: string) {
-  return `v${version}.${extension.replace(/^\./, '')}`
+function buildVersionFilename(project: Project, shot: Shot, version: number, extension: string) {
+  const ext = extension.replace(/^\./, '')
+  const shotCode = shot.shot_code || '0000'
+  return `${projectCode(project)}__${shotCode}__v${String(version).padStart(3, '0')}.${ext}`
+}
+
+function buildPosterFilename(project: Project, shot: Shot, version: number, extension: string) {
+  const ext = extension.replace(/^\./, '')
+  const shotCode = shot.shot_code || '0000'
+  return `${projectCode(project)}__${shotCode}__v${String(version).padStart(3, '0')}__poster.${ext}`
 }
 
 export async function saveMediaVersion(
@@ -322,16 +409,17 @@ export async function saveMediaVersion(
     height?: number
   }
 ): Promise<number> {
+  const project = await readProject(projectId)
   const shot = await readShot(projectId, shotId)
   const nextVersion = shot.versions.length > 0 ? Math.max(...shot.versions.map((v) => v.version)) + 1 : 1
-  const filename = buildVersionFilename(nextVersion, meta.extension)
+  const filename = buildVersionFilename(project, shot, nextVersion, meta.extension)
   const filePath = path.join(shotDir(projectId, shotId), filename)
 
   await fs.writeFile(filePath, mediaBuffer)
 
   let posterFilename: string | undefined
   if (meta.posterBuffer && meta.posterExtension) {
-    posterFilename = `v${nextVersion}-poster.${meta.posterExtension.replace(/^\./, '')}`
+    posterFilename = buildPosterFilename(project, shot, nextVersion, meta.posterExtension)
     await fs.writeFile(path.join(shotDir(projectId, shotId), posterFilename), meta.posterBuffer)
   }
 
