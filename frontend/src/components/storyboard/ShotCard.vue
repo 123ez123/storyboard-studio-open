@@ -103,10 +103,9 @@
           {{ SHOT_TYPE_LABELS[shot.shot_type] || shot.shot_type }}
           <span v-if="shot.description" class="text-ink-secondary"> — {{ shot.description }}</span>
         </p>
-        <p v-if="shot.prompt" class="text-xs text-ink-secondary leading-relaxed line-clamp-2">
-          {{ shot.prompt }}
+        <p v-if="shot.dialogue" class="text-xs text-ink-secondary leading-relaxed line-clamp-2">
+          {{ shot.dialogue }}
         </p>
-        <p v-else class="text-xs text-ink-disabled italic">暂无提示词</p>
       </div>
     </Transition>
   </div>

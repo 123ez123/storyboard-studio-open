@@ -39,6 +39,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
           description: parsed.description,
           shot_type: parsed.shot_type,
           prompt: parsed.prompt,
+          dialogue: parsed.dialogue,
         })
         createdShots.push(await fsService.readShot(project_id, shot.id))
       }
@@ -180,6 +181,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
           description: row.description,
           shot_type: row.shot_type,
           prompt: row.prompt,
+          dialogue: row.dialogue,
           scene_id: row.scene_id,
           character_bindings: row.character_bindings,
           prop_ids: row.prop_ids,

@@ -22,20 +22,21 @@
 
     <div>
       <label class="label">分辨率</label>
-      <div class="grid grid-cols-2 gap-1.5">
-        <button
-          v-for="res in currentResolutions"
-          :key="res.key"
-          class="text-left px-2.5 py-1.5 rounded-lg border transition-all"
-          :class="selectedRes.key === res.key
-            ? 'border-brand-500/60 text-brand-400 bg-brand-50'
-            : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
-          @click="selectedRes = res"
-        >
-          <div class="text-xs font-medium">{{ res.label }}</div>
-          <div class="text-[10px] text-ink-muted font-mono">{{ res.desc }}</div>
-        </button>
-      </div>
+      <template v-if="model === 'nano-banana'">
+        <div class="space-y-2">
+          <select v-model="selectedImageSize" class="input text-sm w-full">
+            <option v-for="opt in NANO_RESOLUTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+          <select v-model="selectedAspectRatio" class="input text-sm w-full">
+            <option v-for="opt in ASPECT_RATIOS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </div>
+      </template>
+      <template v-else>
+        <select v-model="selectedSize" class="input text-sm w-full">
+          <option v-for="opt in GPT_SIZES" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+      </template>
     </div>
 
     <div class="space-y-2">
@@ -104,41 +105,44 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useTaskStore } from '@/stores/taskStore'
 import type { MaterialSource, RefAsset, Shot } from '@/types'
 
 type SupportedModel = 'nano-banana' | 'gpt-image-2'
-type AspectRatio = '16:9' | '1:1' | '9:16'
 type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-materials' | null
-
-interface ResOption {
-  key: string
-  label: string
-  desc: string
-  width?: number
-  height?: number
-  size?: string
-  imageSize?: string
-  aspectRatio?: AspectRatio
-}
 
 const MODELS: Array<{ value: SupportedModel; label: string; desc: string }> = [
   { value: 'nano-banana', label: 'Nano Banana', desc: '速度快·适合分镜草图' },
   { value: 'gpt-image-2', label: 'GP Image 2', desc: '细节强·支持固定尺寸' },
 ]
 
-const GPT_RESOLUTIONS: ResOption[] = [
-  { key: 'gpt-1:1', size: '1024x1024', width: 1024, height: 1024, label: '方形 1:1', desc: '1024 × 1024' },
-  { key: 'gpt-16:9', size: '1792x1024', width: 1792, height: 1024, label: '横屏 16:9', desc: '1792 × 1024' },
-  { key: 'gpt-9:16', size: '1024x1792', width: 1024, height: 1792, label: '竖屏 9:16', desc: '1024 × 1792' },
+const ASPECT_RATIOS = [
+  { value: '1:1', label: '1:1 方形' },
+  { value: '3:2', label: '3:2 横屏' },
+  { value: '2:3', label: '2:3 竖屏' },
+  { value: '4:3', label: '4:3 横屏' },
+  { value: '3:4', label: '3:4 竖屏' },
+  { value: '5:4', label: '5:4 横屏' },
+  { value: '4:5', label: '4:5 竖屏' },
+  { value: '16:9', label: '16:9 横屏' },
+  { value: '9:16', label: '9:16 竖屏' },
+  { value: '21:9', label: '21:9 宽银幕' },
 ]
 
-const NANO_RESOLUTIONS: ResOption[] = [
-  { key: 'nano-1k-16:9', imageSize: '1K', aspectRatio: '16:9', width: 1536, height: 1024, label: '横屏 1K', desc: '1536 × 1024 · 16:9' },
-  { key: 'nano-1k-1:1', imageSize: '1K', aspectRatio: '1:1', width: 1024, height: 1024, label: '方形 1K', desc: '1024 × 1024 · 1:1' },
-  { key: 'nano-1k-9:16', imageSize: '1K', aspectRatio: '9:16', width: 1024, height: 1536, label: '竖屏 1K', desc: '1024 × 1536 · 9:16' },
-  { key: 'nano-2k-16:9', imageSize: '2K', aspectRatio: '16:9', width: 3072, height: 2048, label: '横屏 2K', desc: '3072 × 2048 · 16:9' },
-  { key: 'nano-2k-1:1', imageSize: '2K', aspectRatio: '1:1', width: 2048, height: 2048, label: '方形 2K', desc: '2048 × 2048 · 1:1' },
-  { key: 'nano-2k-9:16', imageSize: '2K', aspectRatio: '9:16', width: 2048, height: 3072, label: '竖屏 2K', desc: '2048 × 3072 · 9:16' },
+const NANO_RESOLUTIONS = [
+  { value: '1K', label: '1K 标清' },
+  { value: '2K', label: '2K 高清' },
+  { value: '4K', label: '4K 超清' },
+]
+
+const GPT_SIZES = [
+  { value: '1024x1024', label: '1024 × 1024 方形 1:1' },
+  { value: '1536x1024', label: '1536 × 1024 横屏 3:2' },
+  { value: '1024x1536', label: '1024 × 1536 竖屏 2:3' },
+  { value: '2048x2048', label: '2048 × 2048 2K 方形' },
+  { value: '2048x1152', label: '2048 × 1152 2K 横屏' },
+  { value: '3840x2160', label: '3840 × 2160 4K 横屏' },
+  { value: '2160x3840', label: '2160 × 3840 4K 竖屏' },
 ]
 
 const props = defineProps<{
@@ -153,28 +157,31 @@ const emit = defineEmits<{
 }>()
 
 const store = useProjectStore()
+const taskStore = useTaskStore()
 const model = ref<SupportedModel>('nano-banana')
-const loading = ref(false)
+const submitting = ref(false)
 const error = ref('')
 const isDropActive = ref(false)
 
-const currentResolutions = computed(() =>
-  model.value === 'gpt-image-2' ? GPT_RESOLUTIONS : NANO_RESOLUTIONS
-)
+const activeTask = computed(() => taskStore.getTaskByShotId(props.shot.id))
+const loading = computed(() => submitting.value || (activeTask.value !== null && (activeTask.value.status === 'pending' || activeTask.value.status === 'running')))
 
-const selectedRes = ref<ResOption>(NANO_RESOLUTIONS[0])
-
-const materials = computed(() => props.shot.generation_context?.image.materials ?? [])
-
-watch(currentResolutions, (value) => {
-  if (!value.some((item) => item.key === selectedRes.value.key)) {
-    selectedRes.value = value[0]
+watch(() => activeTask.value?.status, (status) => {
+  if (status === 'failed') {
+    error.value = activeTask.value?.error || '生成失败'
+  } else if (status === 'done') {
+    error.value = ''
   }
 })
 
+const selectedImageSize = ref<string>('1K')
+const selectedAspectRatio = ref<string>('16:9')
+const selectedSize = ref<string>('1024x1024')
+
+const materials = computed(() => props.shot.generation_context?.image.materials ?? [])
+
 function selectModel(val: SupportedModel) {
   model.value = val
-  selectedRes.value = currentResolutions.value[0]
 }
 
 function buildMaterialKey(material: MaterialSource, index: number) {
@@ -247,24 +254,22 @@ function handleDrop(event: DragEvent) {
 }
 
 async function handleGenerate() {
-  loading.value = true
   error.value = ''
+  submitting.value = true
   try {
     const { referenceIds } = store.buildShotGenerateParams(props.shot)
     await store.generateShotImage(props.shot.id, {
       model: model.value,
-      width: selectedRes.value.width,
-      height: selectedRes.value.height,
-      size: selectedRes.value.size,
-      imageSize: selectedRes.value.imageSize,
-      aspectRatio: selectedRes.value.aspectRatio,
+      imageSize: model.value === 'nano-banana' ? selectedImageSize.value : undefined,
+      aspectRatio: model.value === 'nano-banana' ? (selectedAspectRatio.value as '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9') : undefined,
+      size: model.value === 'gpt-image-2' ? selectedSize.value : undefined,
       reference_ids: referenceIds,
       materials: materials.value,
     })
   } catch (err) {
     error.value = err instanceof Error ? err.message : '生成失败'
   } finally {
-    loading.value = false
+    submitting.value = false
   }
 }
 </script>

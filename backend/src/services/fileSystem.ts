@@ -246,6 +246,7 @@ export async function writeNewShot(
     versions: [],
     notes: '',
     reference_ids: overrides.reference_ids ?? [],
+    dialogue: overrides.dialogue ?? '',
     generation_context: normalizeGenerationContext(overrides.generation_context ?? createDefaultGenerationContext()),
     scene_id: overrides.scene_id,
     character_bindings: overrides.character_bindings ?? [],

@@ -30,11 +30,61 @@
       </div>
     </div>
 
+    <!-- 批量操作栏 -->
+    <div
+      v-if="!readonly && selectedIds.size > 0"
+      class="flex items-center gap-3 px-4 py-2.5 rounded-lg border border-brand-500/30 bg-brand-50/50"
+    >
+      <span class="text-xs text-brand-400 font-medium">已选 {{ selectedIds.size }} 行</span>
+      <div class="w-px h-4 bg-brand-500/20" />
+
+      <!-- 批量设场景 -->
+      <select
+        class="input text-xs py-1 px-2"
+        @change="(e) => batchSetScene((e.target as HTMLSelectElement).value)"
+      >
+        <option value="">设场景...</option>
+        <option v-for="scene in scenes" :key="scene.id" :value="scene.id">{{ scene.name }}</option>
+      </select>
+
+      <!-- 批量加人物 -->
+      <select
+        class="input text-xs py-1 px-2"
+        @change="(e) => batchAddCharacter((e.target as HTMLSelectElement).value)"
+      >
+        <option value="">加人物...</option>
+        <option v-for="char in characters" :key="char.id" :value="char.id">{{ char.name }}</option>
+      </select>
+
+      <!-- 批量加道具 -->
+      <select
+        class="input text-xs py-1 px-2"
+        @change="(e) => batchAddProp((e.target as HTMLSelectElement).value)"
+      >
+        <option value="">加道具...</option>
+        <option v-for="prop in props" :key="prop.id" :value="prop.id">{{ prop.name }}</option>
+      </select>
+
+      <div class="w-px h-4 bg-brand-500/20" />
+      <button class="text-xs text-ink-muted hover:text-ink-primary transition-colors" @click="selectedIds.clear()">
+        取消选择
+      </button>
+    </div>
+
     <!-- 表格 -->
     <div class="overflow-x-auto rounded-card border border-line bg-bg-panel">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-line bg-bg-elevated text-ink-muted text-xs">
+            <th v-if="!readonly" class="px-3 py-2 w-10">
+              <input
+                type="checkbox"
+                :checked="allSelected"
+                :indeterminate="indeterminate"
+                class="w-3.5 h-3.5 rounded accent-brand-500"
+                @change="toggleSelectAll"
+              />
+            </th>
             <th class="px-3 py-2 text-left font-medium w-12">序号</th>
             <th class="px-3 py-2 text-left font-medium w-36">镜头描述</th>
             <th class="px-3 py-2 text-left font-medium w-36">台词</th>
@@ -52,6 +102,16 @@
             :key="row.id"
             class="border-b border-line/50 hover:bg-bg-elevated/50 transition-colors"
           >
+            <!-- 勾选 -->
+            <td v-if="!readonly" class="px-3 py-2">
+              <input
+                type="checkbox"
+                :checked="selectedIds.has(row.id)"
+                class="w-3.5 h-3.5 rounded accent-brand-500"
+                @change="(e) => toggleSelect(row.id, (e.target as HTMLInputElement).checked)"
+              />
+            </td>
+
             <!-- 序号 -->
             <td class="px-3 py-2">
               <span class="font-mono text-xs text-ink-muted">
@@ -229,7 +289,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, watch, computed, reactive } from 'vue'
 import type { ShotTableRow, Character, Scene, Prop } from '@/types'
 
 const props = defineProps<{
@@ -247,6 +307,62 @@ const emit = defineEmits<{
 
 const localRows = ref<ShotTableRow[]>(props.rows.map((r) => ({ ...r, dialogue: r.dialogue ?? '', level: r.level ?? '' })))
 const committing = ref(false)
+const selectedIds = reactive(new Set<string>())
+
+const allSelected = computed(() => {
+  if (localRows.value.length === 0) return false
+  return localRows.value.every((r) => selectedIds.has(r.id))
+})
+
+const indeterminate = computed(() => {
+  return selectedIds.size > 0 && !allSelected.value
+})
+
+function toggleSelectAll() {
+  if (allSelected.value) {
+    selectedIds.clear()
+  } else {
+    localRows.value.forEach((r) => selectedIds.add(r.id))
+  }
+}
+
+function toggleSelect(id: string, checked: boolean) {
+  if (checked) {
+    selectedIds.add(id)
+  } else {
+    selectedIds.delete(id)
+  }
+}
+
+function forSelected(fn: (row: ShotTableRow) => void) {
+  localRows.value.filter((r) => selectedIds.has(r.id)).forEach(fn)
+}
+
+function batchSetScene(sceneId: string) {
+  if (!sceneId) return
+  forSelected((row) => {
+    row.scene_id = sceneId
+    recalcReferenceIds(row)
+  })
+}
+
+function batchAddCharacter(characterId: string) {
+  if (!characterId) return
+  forSelected((row) => {
+    if (!row.character_bindings.some((b) => b.character_id === characterId)) {
+      addCharacterToRow(row, characterId)
+    }
+  })
+}
+
+function batchAddProp(propId: string) {
+  if (!propId) return
+  forSelected((row) => {
+    if (!row.prop_ids.includes(propId)) {
+      addPropToRow(row, propId)
+    }
+  })
+}
 
 watch(() => props.rows, (newRows) => {
   localRows.value = newRows.map((r) => ({ ...r, dialogue: r.dialogue ?? '', level: r.level ?? '' }))

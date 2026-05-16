@@ -47,7 +47,7 @@ export const shotsApi = {
       height?: number
       size?: string
       imageSize?: string
-      aspectRatio?: '16:9' | '1:1' | '9:16' | '4:3' | '3:4'
+      aspectRatio?: '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'
       reference_ids?: string[]
       reference_images?: string[]
       materials?: MaterialSource[]

@@ -391,7 +391,7 @@ export const useProjectStore = defineStore('project', () => {
     height?: number
     size?: string
     imageSize?: string
-    aspectRatio?: '16:9' | '1:1' | '9:16' | '4:3' | '3:4'
+    aspectRatio?: '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'
     reference_ids?: string[]
     reference_images?: string[]
     materials?: MaterialSource[]
@@ -518,7 +518,7 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function getCurrentVersion(shot: Shot) {
-    const version = shot.approved_version || shot.current_version
+    const version = shot.current_version || shot.approved_version
     return version > 0 ? getVersionByNumber(shot, version) : null
   }
 

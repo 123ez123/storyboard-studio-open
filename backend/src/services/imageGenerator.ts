@@ -1,6 +1,6 @@
 import { config } from '../config.js'
 
-type PlatoAspectRatio = '16:9' | '1:1' | '9:16' | '4:3' | '3:4'
+type PlatoAspectRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'
 type PlatoReferenceField = 'referenceImages' | 'image'
 type PlatoModelKind = 'nano' | 'high' | 'gpt'
 
@@ -79,31 +79,48 @@ const GPT_SIZE_DIMENSIONS: Record<string, { width: number; height: number }> = {
   '1024x1024': { width: 1024, height: 1024 },
   '1536x1024': { width: 1536, height: 1024 },
   '1024x1536': { width: 1024, height: 1536 },
-  '1792x1024': { width: 1792, height: 1024 },
-  '1024x1792': { width: 1024, height: 1792 },
+  '2048x2048': { width: 2048, height: 2048 },
+  '2048x1152': { width: 2048, height: 1152 },
+  '3840x2160': { width: 3840, height: 2160 },
+  '2160x3840': { width: 2160, height: 3840 },
 }
 
 const NANO_IMAGE_SIZE_DIMENSIONS: Record<string, Record<PlatoAspectRatio, { width: number; height: number }>> = {
   '1K': {
+    '1:1':  { width: 1024, height: 1024 },
+    '2:3':  { width: 1024, height: 1536 },
+    '3:2':  { width: 1536, height: 1024 },
+    '3:4':  { width: 1152, height: 1536 },
+    '4:3':  { width: 1408, height: 1024 },
+    '4:5':  { width: 1232, height: 1536 },
+    '5:4':  { width: 1536, height: 1232 },
+    '9:16': { width: 864,  height: 1536 },
     '16:9': { width: 1536, height: 1024 },
-    '1:1': { width: 1024, height: 1024 },
-    '9:16': { width: 1024, height: 1536 },
-    '4:3': { width: 1408, height: 1024 },
-    '3:4': { width: 1024, height: 1408 },
+    '21:9': { width: 1536, height: 656  },
   },
   '2K': {
+    '1:1':  { width: 2048, height: 2048 },
+    '2:3':  { width: 2048, height: 3072 },
+    '3:2':  { width: 3072, height: 2048 },
+    '3:4':  { width: 2304, height: 3072 },
+    '4:3':  { width: 2816, height: 2048 },
+    '4:5':  { width: 2464, height: 3072 },
+    '5:4':  { width: 3072, height: 2464 },
+    '9:16': { width: 1728, height: 3072 },
     '16:9': { width: 3072, height: 2048 },
-    '1:1': { width: 2048, height: 2048 },
-    '9:16': { width: 2048, height: 3072 },
-    '4:3': { width: 2816, height: 2048 },
-    '3:4': { width: 2048, height: 2816 },
+    '21:9': { width: 3072, height: 1312 },
   },
   '4K': {
+    '1:1':  { width: 4096, height: 4096 },
+    '2:3':  { width: 4096, height: 6144 },
+    '3:2':  { width: 6144, height: 4096 },
+    '3:4':  { width: 4608, height: 6144 },
+    '4:3':  { width: 5632, height: 4096 },
+    '4:5':  { width: 4928, height: 6144 },
+    '5:4':  { width: 6144, height: 4928 },
+    '9:16': { width: 3456, height: 6144 },
     '16:9': { width: 6144, height: 4096 },
-    '1:1': { width: 4096, height: 4096 },
-    '9:16': { width: 4096, height: 6144 },
-    '4:3': { width: 5632, height: 4096 },
-    '3:4': { width: 4096, height: 5632 },
+    '21:9': { width: 6144, height: 2624 },
   },
 }
 
@@ -197,10 +214,16 @@ function inferAspectRatio(width: number, height: number): PlatoAspectRatio {
   if (width === height) return '1:1'
   const ratio = width / height
   const candidates: Array<{ value: PlatoAspectRatio; ratio: number }> = [
-    { value: '16:9', ratio: 16 / 9 },
+    { value: '1:1',  ratio: 1 / 1 },
+    { value: '2:3',  ratio: 2 / 3 },
+    { value: '3:2',  ratio: 3 / 2 },
+    { value: '3:4',  ratio: 3 / 4 },
+    { value: '4:3',  ratio: 4 / 3 },
+    { value: '4:5',  ratio: 4 / 5 },
+    { value: '5:4',  ratio: 5 / 4 },
     { value: '9:16', ratio: 9 / 16 },
-    { value: '4:3', ratio: 4 / 3 },
-    { value: '3:4', ratio: 3 / 4 },
+    { value: '16:9', ratio: 16 / 9 },
+    { value: '21:9', ratio: 21 / 9 },
   ]
 
   return candidates.reduce((best, current) => (
@@ -757,34 +780,32 @@ async function generateWithPlatoAI(options: GenerateOptions, model: NormalizedPl
     const dimensions = resolveGptDimensions(size, fallbackWidth, fallbackHeight)
     outputWidth = dimensions.width
     outputHeight = dimensions.height
-    const body: Record<string, unknown> = {
-      model: model.apiModel,
-      prompt,
-      size,
-      n: 1,
-    }
-    if (model.supportsQuality) {
-      body.quality = 'hd'
-    }
-    if (references.length > 0) {
-      body[model.referenceField] = references.map((item) => buildDataUrlReference(item))
+
+    const formData = new FormData()
+    formData.append('model', model.apiModel)
+    formData.append('prompt', prompt)
+    formData.append('size', size)
+    formData.append('response_format', 'url')
+
+    for (const item of references) {
+      const blob = new Blob([new Uint8Array(item.buffer)], { type: item.mime })
+      formData.append('image', blob, item.filename)
     }
 
     logPlatoEvent('generate', {
       model: model.apiModel,
       requestedModel: model.requestedModel,
       shotLabel,
-      endpoint: '/images/generations',
-      requestType: 'application/json',
-      referenceField: references.length > 0 ? model.referenceField : null,
+      endpoint: '/images/edits',
+      requestType: 'multipart/form-data',
+      referenceField: 'image',
       referenceCount: references.length,
       references: references.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
-      imageSize: body.imageSize ?? null,
-      aspectRatio: body.aspectRatio ?? null,
-      size: body.size ?? null,
+      size,
+      aspectRatio: null,
     })
 
-    data = await requestPlatoJson(body, {
+    data = await requestPlatoMultipart(formData, {
       model,
       shotLabel,
       referenceCount: references.length,

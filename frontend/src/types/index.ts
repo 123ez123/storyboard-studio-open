@@ -168,6 +168,7 @@ export interface Shot {
   approved_version: number
   versions: ShotVersion[]
   notes: string
+  dialogue: string
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
   scene_id?: string
