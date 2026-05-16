@@ -26,6 +26,8 @@
       <img v-else-if="imageUrl && !imgError"
            :src="imageUrl" :alt="`镜头 ${index+1}`"
            class="w-full h-full object-cover"
+           loading="lazy"
+           decoding="async"
            @error="imgError = true"/>
 
       <!-- 空占位 -->

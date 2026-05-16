@@ -55,6 +55,8 @@
                 :src="project.thumbnail"
                 class="w-full h-full object-cover"
                 alt="项目封面"
+                loading="lazy"
+                decoding="async"
               />
               <div v-else class="w-full h-full dot-grid flex items-center justify-center">
                 <svg class="w-8 h-8 text-ink-disabled" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -76,6 +76,17 @@
       :style="containerStyle"
     >
       <canvas ref="canvasEl" />
+      <button
+        v-if="canPreviewImage"
+        class="absolute right-3 top-3 z-10 w-8 h-8 rounded-full bg-black/45 flex items-center justify-center
+               text-white/75 hover:text-white hover:bg-black/70 transition-colors shadow-sm"
+        title="放大查看"
+        @click="openViewer"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 3h6m0 0v6m0-6l-7 7M9 21H3m0 0v-6m0 6l7-7"/>
+        </svg>
+      </button>
     </div>
 
     <!-- 操作按钮 -->
@@ -108,13 +119,91 @@
     </div>
 
     <div v-if="error" class="text-xs text-danger">{{ error }}</div>
+
+    <Transition name="fade">
+      <div
+        v-if="viewerOpen && activeViewerUrl"
+        class="fixed inset-0 z-[120] bg-black/90 backdrop-blur-sm"
+        @click.self="closeViewer"
+      >
+        <button
+          class="absolute top-5 right-5 z-10 w-10 h-10 rounded-full bg-white/10 text-white/80 flex items-center justify-center hover:bg-white/20 hover:text-white transition-colors"
+          title="关闭"
+          @click="closeViewer"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+
+        <button
+          class="absolute left-5 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full flex items-center justify-center transition-colors"
+          :class="canViewerPrev ? 'bg-white/10 text-white/90 hover:bg-white/20' : 'bg-white/5 text-white/30 cursor-not-allowed'"
+          :disabled="!canViewerPrev"
+          title="上一张"
+          @click="viewerPrev"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+          </svg>
+        </button>
+
+        <button
+          class="absolute right-5 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full flex items-center justify-center transition-colors"
+          :class="canViewerNext ? 'bg-white/10 text-white/90 hover:bg-white/20' : 'bg-white/5 text-white/30 cursor-not-allowed'"
+          :disabled="!canViewerNext"
+          title="下一张"
+          @click="viewerNext"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+          </svg>
+        </button>
+
+        <div class="absolute left-1/2 top-5 -translate-x-1/2 z-10 px-4 py-2 rounded-full bg-black/40 text-white/90 text-sm backdrop-blur-sm border border-white/10 max-w-[min(90vw,720px)]">
+          <div class="font-mono text-xs text-white/60 mb-0.5">
+            v{{ activeViewerVersion?.version ?? '-' }} · {{ activeViewerIndex + 1 }} / {{ imageVersions.length }} · {{ Math.round(viewerZoom * 100) }}%
+          </div>
+          <div class="truncate">
+            {{ props.shot.description || '未命名镜头' }}
+          </div>
+        </div>
+
+        <button
+          class="absolute right-5 bottom-5 z-10 rounded-full px-3 py-2 bg-white/10 text-white/80 text-xs hover:bg-white/20 hover:text-white transition-colors"
+          title="重置缩放"
+          @click="resetViewerZoom"
+        >
+          重置 {{ Math.round(viewerZoom * 100) }}%
+        </button>
+
+        <div
+          class="h-full w-full overflow-hidden flex items-center justify-center px-14 py-16"
+          :class="viewerZoom > 1 ? (viewerDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'"
+          @wheel.prevent="handleViewerWheel"
+          @mousedown="startViewerDrag"
+          @mousemove="dragViewer"
+          @mouseup="stopViewerDrag"
+          @mouseleave="stopViewerDrag"
+        >
+          <img
+            :src="activeViewerUrl"
+            :alt="`${props.shot.description || '镜头图片'} v${activeViewerVersion?.version ?? ''}`"
+            class="w-full h-full object-contain rounded-xl shadow-2xl select-none"
+            :class="viewerDragging ? '' : 'transition-transform duration-100'"
+            :style="{ transform: `translate3d(${viewerPanX}px, ${viewerPanY}px, 0) scale(${viewerZoom})` }"
+            draggable="false"
+          >
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
-import type { Shot } from '@/types'
+import type { Shot, ShotVersion } from '@/types'
 
 type CanvasMode = 'view' | 'draw' | 'mark'
 
@@ -137,6 +226,13 @@ const brushColor = ref('#ef4444')
 const savingSketch = ref(false)
 const markSaving = ref(false)
 const error = ref('')
+const viewerOpen = ref(false)
+const activeViewerVersionNumber = ref<number | null>(null)
+const viewerZoom = ref(1)
+const viewerPanX = ref(0)
+const viewerPanY = ref(0)
+const viewerDragging = ref(false)
+const viewerDragStart = ref({ x: 0, y: 0, panX: 0, panY: 0 })
 
 let fabricCanvas: any = null
 let Fabric: any = null
@@ -154,6 +250,21 @@ const currentPosterUrl = computed(() => {
   return current ? store.getVersionPosterUrl(props.shot, current.version) : null
 })
 const isVideoCurrent = computed(() => (currentVersion.value?.media_type ?? 'image') === 'video')
+const imageVersions = computed(() => props.shot.versions.filter((version) => (version.media_type ?? 'image') === 'image'))
+const canPreviewImage = computed(() => !!imageUrl.value && !!currentVersion.value && !isVideoCurrent.value)
+const activeViewerIndex = computed(() => {
+  if (!activeViewerVersionNumber.value) return -1
+  return imageVersions.value.findIndex((version) => version.version === activeViewerVersionNumber.value)
+})
+const activeViewerVersion = computed<ShotVersion | null>(() => {
+  const index = activeViewerIndex.value
+  return index >= 0 ? imageVersions.value[index] : null
+})
+const activeViewerUrl = computed(() => (
+  activeViewerVersion.value ? store.getVersionAssetUrl(props.shot, activeViewerVersion.value.version) : null
+))
+const canViewerPrev = computed(() => activeViewerIndex.value > 0)
+const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < imageVersions.value.length - 1)
 
 async function initFabric() {
   try {
@@ -220,6 +331,94 @@ function clearCanvas() {
   fabricCanvas.renderAll()
 }
 
+function openViewer() {
+  if (!canPreviewImage.value || !currentVersion.value) return
+  activeViewerVersionNumber.value = currentVersion.value.version
+  resetViewerZoom()
+  viewerOpen.value = true
+}
+
+function closeViewer() {
+  viewerOpen.value = false
+  activeViewerVersionNumber.value = null
+  resetViewerZoom()
+}
+
+function viewerPrev() {
+  if (!canViewerPrev.value) return
+  activeViewerVersionNumber.value = imageVersions.value[activeViewerIndex.value - 1]?.version ?? null
+  resetViewerZoom()
+}
+
+function viewerNext() {
+  if (!canViewerNext.value) return
+  activeViewerVersionNumber.value = imageVersions.value[activeViewerIndex.value + 1]?.version ?? null
+  resetViewerZoom()
+}
+
+function resetViewerZoom() {
+  viewerZoom.value = 1
+  resetViewerPan()
+}
+
+function resetViewerPan() {
+  viewerPanX.value = 0
+  viewerPanY.value = 0
+  viewerDragging.value = false
+}
+
+function clampZoom(value: number) {
+  return Math.min(4, Math.max(1, value))
+}
+
+function handleViewerWheel(event: WheelEvent) {
+  const direction = event.deltaY < 0 ? 1 : -1
+  viewerZoom.value = clampZoom(Number((viewerZoom.value + direction * 0.18).toFixed(2)))
+  if (viewerZoom.value === 1) resetViewerPan()
+}
+
+function startViewerDrag(event: MouseEvent) {
+  if (event.button !== 0 || viewerZoom.value <= 1) return
+  event.preventDefault()
+  viewerDragging.value = true
+  viewerDragStart.value = {
+    x: event.clientX,
+    y: event.clientY,
+    panX: viewerPanX.value,
+    panY: viewerPanY.value,
+  }
+}
+
+function dragViewer(event: MouseEvent) {
+  if (!viewerDragging.value) return
+  event.preventDefault()
+  // 放大后允许像看图软件一样拖拽图片，方便检查非中心区域的细节。
+  viewerPanX.value = viewerDragStart.value.panX + event.clientX - viewerDragStart.value.x
+  viewerPanY.value = viewerDragStart.value.panY + event.clientY - viewerDragStart.value.y
+}
+
+function stopViewerDrag() {
+  viewerDragging.value = false
+}
+
+function handleViewerKeydown(event: KeyboardEvent) {
+  if (!viewerOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeViewer()
+    return
+  }
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    viewerPrev()
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    viewerNext()
+  }
+}
+
 async function saveSketch() {
   if (!fabricCanvas) return
   savingSketch.value = true
@@ -283,11 +482,32 @@ watch(isVideoCurrent, (value) => {
   }
 })
 
+watch(viewerOpen, (open) => {
+  if (open) {
+    window.addEventListener('keydown', handleViewerKeydown)
+  } else {
+    window.removeEventListener('keydown', handleViewerKeydown)
+  }
+})
+
+watch(imageVersions, (versions) => {
+  if (!viewerOpen.value) return
+  if (!versions.length) {
+    closeViewer()
+    return
+  }
+  if (activeViewerVersionNumber.value && versions.some((version) => version.version === activeViewerVersionNumber.value)) {
+    return
+  }
+  activeViewerVersionNumber.value = versions[0]?.version ?? null
+})
+
 onMounted(() => {
   nextTick(initFabric)
 })
 
 onBeforeUnmount(() => {
   fabricCanvas?.dispose()
+  window.removeEventListener('keydown', handleViewerKeydown)
 })
 </script>

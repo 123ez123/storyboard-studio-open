@@ -35,6 +35,8 @@
           :src="store.getVersionAssetUrl(props.shot, ver.version) || ''"
           :alt="`v${ver.version}`"
           class="w-full h-full object-cover bg-surface-2"
+          loading="lazy"
+          decoding="async"
         />
 
         <div class="absolute bottom-0 left-0 right-0 bg-black/50 px-1.5 py-0.5 flex items-center justify-between">

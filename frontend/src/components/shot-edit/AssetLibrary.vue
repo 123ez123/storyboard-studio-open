@@ -47,6 +47,8 @@
           :src="`/images/refs/${ref.filename}`"
           :alt="ref.name"
           class="w-full h-full object-cover"
+          loading="lazy"
+          decoding="async"
         />
         <div class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/60 text-[10px] text-white/85">
           {{ TYPE_LABELS[ref.type] }}

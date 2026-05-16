@@ -15,6 +15,18 @@
           资产库
         </button>
 
+        <button
+          class="btn-secondary text-sm flex items-center gap-1.5"
+          :class="showShotNavigator ? 'border-brand-500/50 text-brand-400 bg-brand-50' : ''"
+          @click="showShotNavigator = !showShotNavigator"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 6h16M4 12h16M4 18h10"/>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 16l2 2 3-4"/>
+          </svg>
+          镜头列表
+        </button>
+
         <div class="flex items-center gap-1">
           <router-link
             v-if="prevShotId"
@@ -168,6 +180,86 @@
       </div>
     </main>
     </div>
+
+    <button
+      v-if="showShotNavigator"
+      class="fixed inset-0 top-11 z-30 bg-black/20 cursor-default"
+      title="关闭镜头列表"
+      @click="showShotNavigator = false"
+    />
+
+    <aside
+      class="fixed right-0 top-11 bottom-0 z-40 w-[min(24rem,calc(100vw-1rem))] border-l border-line bg-bg-panel/95 backdrop-blur-xl shadow-2xl transition-transform duration-200"
+      :class="showShotNavigator ? 'translate-x-0' : 'translate-x-full pointer-events-none'"
+    >
+      <div class="h-full flex flex-col">
+        <div class="px-4 py-3 border-b border-line flex items-center justify-between">
+          <div>
+            <p class="text-sm font-medium text-ink-primary">镜头列表</p>
+            <p class="text-xs text-ink-muted mt-0.5">在精修页内快速跳转其他镜头</p>
+          </div>
+          <button
+            class="w-8 h-8 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
+            title="关闭镜头列表"
+            @click="showShotNavigator = false"
+          >
+            <svg class="w-4 h-4 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-3 space-y-2">
+          <router-link
+            v-for="item in navigatorShots"
+            :key="item.id"
+            :to="`/project/${id}/shot/${item.id}`"
+            class="group grid grid-cols-[88px_minmax(0,1fr)] gap-3 rounded-lg border p-2 transition-all duration-150"
+            :class="item.id === props.shotId
+              ? 'border-brand-500/60 bg-brand-50 shadow-sm'
+              : 'border-line bg-bg-elevated/70 hover:border-line-hover hover:bg-bg-overlay'"
+            @click="showShotNavigator = false"
+          >
+            <div class="relative overflow-hidden rounded-md bg-surface-2 border border-line" style="aspect-ratio: 16/9;">
+              <img
+                v-if="getNavigatorThumb(item)"
+                :src="getNavigatorThumb(item) || ''"
+                :alt="getNavigatorCode(item)"
+                class="w-full h-full object-cover"
+                loading="lazy"
+                decoding="async"
+              />
+              <div v-else class="w-full h-full flex items-center justify-center text-xs text-ink-muted font-mono">
+                {{ item.shot_code || '--' }}
+              </div>
+              <span
+                class="absolute left-1.5 top-1.5 w-2.5 h-2.5 rounded-full ring-2 ring-black/30"
+                :class="getNavigatorStatus(item).dotClass"
+              />
+            </div>
+
+            <div class="min-w-0 py-0.5">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-mono text-ink-secondary truncate">{{ getNavigatorCode(item) }}</p>
+                <span
+                  class="shrink-0 rounded-full px-2 py-0.5 text-[11px] leading-4"
+                  :class="getNavigatorStatus(item).badgeClass"
+                >
+                  {{ getNavigatorStatus(item).label }}
+                </span>
+              </div>
+              <p class="mt-1 text-sm text-ink-primary line-clamp-2">
+                {{ item.description || '未填写镜头描述' }}
+              </p>
+              <div class="mt-2 flex items-center justify-between text-xs text-ink-muted">
+                <span>v{{ String(item.current_version || 0).padStart(3, '0') }}</span>
+                <span v-if="item.id === props.shotId" class="text-brand-400">当前镜头</span>
+              </div>
+            </div>
+          </router-link>
+        </div>
+      </div>
+    </aside>
   </div>
 </template>
 
@@ -201,6 +293,7 @@ const generationPanel = ref<'image' | 'video'>('image')
 const activeSlot = ref<ActiveSlot>('image-materials')
 const projectAssets = ref<RefAsset[]>([])
 const showAssets = ref(false)
+const showShotNavigator = ref(false)
 
 const shot = computed(
   () => localShot.value ?? store.shots.find((s) => s.id === props.shotId) ?? null
@@ -220,6 +313,8 @@ const nextShotId = computed(() => {
   const order = store.currentProject.shot_order
   return shotIndex.value < order.length - 1 ? order[shotIndex.value + 1] : null
 })
+
+const navigatorShots = computed(() => store.orderedShots)
 
 const headerTitle = computed(() => {
   if (!shot.value) return '编辑分镜'
@@ -314,6 +409,57 @@ function onToggleAssetPanel() {
   showAssets.value = !showAssets.value
 }
 
+function getNavigatorCode(target: Shot) {
+  const projectCode = store.currentProject?.settings.project_code
+  return projectCode && target.shot_code ? `${projectCode}__${target.shot_code}` : target.shot_code || target.id
+}
+
+function getNavigatorThumb(target: Shot) {
+  const current = store.getCurrentVersion(target)
+  if (!current) return null
+  if ((current.media_type ?? 'image') === 'video') {
+    return store.getVersionPosterUrl(target, current.version)
+  }
+  return store.getCurrentImageUrl(target)
+}
+
+function getNavigatorStatus(target: Shot) {
+  const approved = target.approved_version > 0 && target.approved_version === target.current_version
+  if (approved || target.review_status === 'approved') {
+    return {
+      label: '已通过',
+      dotClass: 'bg-success',
+      badgeClass: 'bg-success/10 text-success border border-success/20',
+    }
+  }
+  if (target.review_status === 'review') {
+    return {
+      label: '待审核',
+      dotClass: 'bg-warning',
+      badgeClass: 'bg-warning/10 text-warning border border-warning/20',
+    }
+  }
+  if (target.review_status === 'changes_requested') {
+    return {
+      label: '待修改',
+      dotClass: 'bg-warning',
+      badgeClass: 'bg-warning/10 text-warning border border-warning/20',
+    }
+  }
+  if (target.current_version > 0) {
+    return {
+      label: '精修中',
+      dotClass: 'bg-brand-400',
+      badgeClass: 'bg-brand-50 text-brand-400 border border-brand-500/20',
+    }
+  }
+  return {
+    label: '未生成',
+    dotClass: 'bg-ink-muted',
+    badgeClass: 'bg-bg-elevated text-ink-muted border border-line',
+  }
+}
+
 async function loadShot() {
   loading.value = true
   try {
@@ -340,6 +486,10 @@ watch(
 )
 
 watch(() => props.shotId, loadShot)
+
+watch(() => props.shotId, () => {
+  showShotNavigator.value = false
+})
 
 async function handleSubmitReview() {
   if (!shot.value) return
