@@ -158,6 +158,8 @@
                 :index="i"
                 @delete="deletingShot = shot.id"
                 @preview="openPreview(shot.id)"
+                @approve="handleDirectorApprove(shot)"
+                @requestChanges="handleRequestChanges(shot)"
               />
               <!-- "+" 按钮在卡片外层，不受 overflow-hidden 裁剪 -->
               <button
@@ -527,5 +529,29 @@ async function handleCommitTable(rows: ShotTableRow[]) {
     error.value = err instanceof Error ? err.message : '提交失败'
   }
 }
-</script>
 
+async function handleDirectorApprove(shot: Shot) {
+  error.value = ''
+  if (shot.current_version <= 0) {
+    error.value = '这个镜头还没有可审核的版本'
+    return
+  }
+  try {
+    await store.approveVersion(shot.id, shot.current_version)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '导演确认失败'
+  }
+}
+
+async function handleRequestChanges(shot: Shot) {
+  error.value = ''
+  try {
+    await store.updateShot(shot.id, {
+      approved_version: 0,
+      review_status: 'changes_requested',
+    })
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '退回修改失败'
+  }
+}
+</script>

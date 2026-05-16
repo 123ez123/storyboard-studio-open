@@ -145,6 +145,7 @@ export async function imagesRoutes(fastify: FastifyInstance) {
         const shot = await fsService.updateShot(request.params.id, request.params.shotId, {
           approved_version: version,
           current_version: version,
+          review_status: 'approved',
         })
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
         return shot

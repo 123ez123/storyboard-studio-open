@@ -120,6 +120,7 @@ export interface Shot {
   prompt: string
   current_version: number
   approved_version: number
+  review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
   versions: ShotVersion[]
   notes: string
   dialogue: string
@@ -203,6 +204,7 @@ export interface UpdateShotBody {
   notes?: string
   current_version?: number
   approved_version?: number
+  review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
 }

@@ -27,6 +27,7 @@ export const shotsApi = {
       notes: string
       current_version: number
       approved_version: number
+      review_status: Shot['review_status']
       reference_ids: string[]
       generation_context: Shot['generation_context']
     }>

@@ -1,7 +1,7 @@
 <template>
   <div
     class="card-hover group relative overflow-hidden cursor-default"
-    :class="{ 'ring-1 ring-brand-500/40': isGenerating }"
+    :class="reviewFrameClass"
   >
     <!-- 图片区 -->
     <div class="relative overflow-hidden bg-bg-base" style="aspect-ratio:16/9;">
@@ -36,6 +36,21 @@
           <path stroke-linecap="round" stroke-width="1.5" d="M21 15l-5-5L5 21"/>
         </svg>
         <span class="text-xs text-ink-disabled">待生成</span>
+      </div>
+
+      <!-- 卡片级制作状态：导演和组员不用进详情页，也能先判断这个镜头处在哪一步 -->
+      <div
+        v-if="promptsVisible"
+        class="pointer-events-none absolute inset-0 z-20 rounded-[inherit] border-2 transition-colors"
+        :class="reviewOverlayClass"
+      />
+
+      <div
+        v-if="promptsVisible"
+        class="absolute left-2 top-2 z-30 rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm"
+        :class="reviewBadgeClass"
+      >
+        {{ reviewLabel }}
       </div>
 
       <!-- hover 操作层 -->
@@ -85,12 +100,26 @@
             class="px-3 py-1 bg-white/90 hover:bg-white text-bg-base text-xs font-medium
                    rounded-pill transition-colors shadow-sm"
           >
-            编辑图片
+            进入编辑
           </router-link>
-          <span v-if="shot.approved_version > 0"
+          <span v-if="isApproved"
                 class="text-xs text-success bg-success-bg px-2 py-0.5 rounded-pill whitespace-nowrap">
             ✓ 已确认
           </span>
+          <button
+            v-if="promptsVisible && isApproved"
+            class="px-2 py-1 rounded-pill bg-warning text-bg-base text-xs font-medium hover:brightness-110 transition"
+            @click.stop="$emit('requestChanges')"
+          >
+            撤回确认
+          </button>
+          <button
+            v-else-if="promptsVisible && canDirectorApprove"
+            class="px-2 py-1 rounded-pill bg-success text-bg-base text-xs font-medium hover:brightness-110 transition"
+            @click.stop="$emit('approve')"
+          >
+            导演通过
+          </button>
         </div>
       </div>
 
@@ -120,7 +149,7 @@ import { SHOT_TYPE_LABELS } from '@/types'
 import type { Shot, ShotVersion } from '@/types'
 
 const props = defineProps<{ shot: Shot; index: number }>()
-defineEmits<{ delete: []; preview: [] }>()
+defineEmits<{ delete: []; preview: []; approve: []; requestChanges: [] }>()
 
 const store = useProjectStore()
 const uiStore = useUIStore()
@@ -137,6 +166,40 @@ const imageUrl = computed(() => store.getCurrentImageUrl(props.shot))
 const canPreviewImage = computed(() => !!imageUrl.value && !imgError.value && !!currentVersion.value && !isVideo(currentVersion.value))
 const imgError = ref(false)
 const videoEl = ref<HTMLVideoElement | null>(null)
+const isApproved = computed(() => props.shot.approved_version > 0 && props.shot.approved_version === props.shot.current_version)
+const isFailed = computed(() => task.value?.status === 'failed')
+const canDirectorApprove = computed(() => props.shot.current_version > 0 && !isApproved.value && !isGenerating.value && !isFailed.value)
+const isChangesRequested = computed(() => props.shot.review_status === 'changes_requested')
+const reviewLabel = computed(() => {
+  if (isFailed.value) return '生成失败'
+  if (isGenerating.value) return '生成中'
+  if (isApproved.value) return '导演已通过'
+  if (isChangesRequested.value) return '待修改'
+  if (props.shot.current_version > 0) return '待导演审核'
+  return '待精修'
+})
+const reviewFrameClass = computed(() => {
+  if (!promptsVisible.value) return ''
+  if (isFailed.value) return 'ring-2 ring-danger/80'
+  if (isGenerating.value) return 'ring-2 ring-brand-500/70'
+  if (isApproved.value) return 'ring-2 ring-success/80 shadow-[0_0_0_1px_rgba(52,211,153,0.28)]'
+  if (isChangesRequested.value || props.shot.current_version > 0) return 'ring-1 ring-warning/70'
+  return ''
+})
+const reviewOverlayClass = computed(() => {
+  if (isFailed.value) return 'border-danger/90'
+  if (isGenerating.value) return 'border-brand-500/70'
+  if (isApproved.value) return 'border-success/90'
+  if (isChangesRequested.value || props.shot.current_version > 0) return 'border-warning/80'
+  return 'border-white/10'
+})
+const reviewBadgeClass = computed(() => {
+  if (isFailed.value) return 'bg-danger text-white'
+  if (isGenerating.value) return 'bg-brand-500 text-white'
+  if (isApproved.value) return 'bg-success text-bg-base'
+  if (isChangesRequested.value || props.shot.current_version > 0) return 'bg-warning text-bg-base'
+  return 'bg-black/55 text-white/75'
+})
 
 function isVideo(ver: ShotVersion) {
   return (ver.media_type ?? 'image') === 'video'
