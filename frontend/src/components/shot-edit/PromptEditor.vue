@@ -7,6 +7,7 @@
         class="textarea"
         rows="5"
         placeholder="描述图像内容：人物动作、场景、光线、画风、镜头感..."
+        :disabled="readonly"
         @input="scheduleSave"
         @blur="flushSave"
       />
@@ -14,7 +15,7 @@
     <div class="grid grid-cols-2 gap-3">
       <div>
         <label class="label">镜头类型</label>
-        <select v-model="localShotType" class="input" @change="flushSave">
+        <select v-model="localShotType" class="input" :disabled="readonly" @change="flushSave">
           <option v-for="(label, value) in SHOT_TYPE_LABELS" :key="value" :value="value">
             {{ label }}
           </option>
@@ -27,6 +28,7 @@
           type="text"
           class="input"
           placeholder="简短描述..."
+          :disabled="readonly"
           @input="scheduleSave"
           @blur="flushSave"
         />
@@ -39,6 +41,7 @@
         class="textarea"
         rows="2"
         placeholder="导演备注、风格指引..."
+        :disabled="readonly"
         @input="scheduleSave"
         @blur="flushSave"
       />
@@ -50,6 +53,9 @@
           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
         </svg>
         保存中...
+      </template>
+      <template v-else-if="readonly">
+        只读模式，提示词不会自动保存
       </template>
       <template v-else-if="savedAt">
         已自动保存 {{ savedAt }}
@@ -64,7 +70,12 @@ import { useProjectStore } from '@/stores/projectStore'
 import { SHOT_TYPE_LABELS } from '@/types'
 import type { Shot, ShotType } from '@/types'
 
-const props = defineProps<{ shot: Shot }>()
+const props = withDefaults(defineProps<{
+  shot: Shot
+  readonly?: boolean
+}>(), {
+  readonly: false,
+})
 const store = useProjectStore()
 const saving = ref(false)
 const savedAt = ref('')
@@ -84,12 +95,14 @@ watch(() => props.shot, (s) => {
 let timer: ReturnType<typeof setTimeout> | null = null
 
 function scheduleSave() {
+  if (props.readonly) return
   if (timer) clearTimeout(timer)
   timer = setTimeout(flushSave, 1000)
 }
 
 async function flushSave() {
   if (timer) { clearTimeout(timer); timer = null }
+  if (props.readonly) return
   saving.value = true
   try {
     await store.updateShot(props.shot.id, {
@@ -106,6 +119,6 @@ async function flushSave() {
 }
 
 onUnmounted(() => {
-  if (timer) { clearTimeout(timer); flushSave() }
+  if (!props.readonly && timer) { clearTimeout(timer); flushSave() }
 })
 </script>

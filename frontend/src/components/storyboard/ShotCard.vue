@@ -106,7 +106,7 @@
             class="px-3 py-1 bg-white/90 hover:bg-white text-bg-base text-xs font-medium
                    rounded-pill transition-colors shadow-sm"
           >
-            进入编辑
+            {{ canEdit ? '进入编辑' : '查看' }}
           </router-link>
           <span v-if="isApproved"
                 class="text-xs text-success bg-success-bg px-2 py-0.5 rounded-pill whitespace-nowrap">
@@ -167,9 +167,11 @@ const props = withDefaults(defineProps<{
   index: number
   canReview?: boolean
   canDelete?: boolean
+  canEdit?: boolean
 }>(), {
   canReview: true,
   canDelete: true,
+  canEdit: true,
 })
 defineEmits<{ delete: []; preview: []; approve: []; requestChanges: [] }>()
 

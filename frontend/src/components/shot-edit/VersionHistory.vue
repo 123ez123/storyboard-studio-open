@@ -15,9 +15,10 @@
           'border-brand-500': ver.version === shot.current_version,
           'border-transparent hover:border-line-hover': ver.version !== shot.current_version,
         }"
-        :draggable="!isVideo(ver)"
+        :draggable="!readonly && !isVideo(ver)"
+        :disabled="readonly"
         style="width: 96px; aspect-ratio: 16/9;"
-        @click="$emit('selectVersion', ver.version)"
+        @click="selectVersion(ver.version)"
         @dragstart="handleDragStart($event, ver)"
         :title="`版本 ${ver.version}：${MODEL_LABELS[ver.model] || ver.model}`"
       >
@@ -61,8 +62,13 @@ import { MODEL_LABELS } from '@/types'
 import type { Shot, ShotVersion } from '@/types'
 import { useProjectStore } from '@/stores/projectStore'
 
-const props = defineProps<{ shot: Shot }>()
-defineEmits<{ selectVersion: [version: number] }>()
+const props = withDefaults(defineProps<{
+  shot: Shot
+  readonly?: boolean
+}>(), {
+  readonly: false,
+})
+const emit = defineEmits<{ selectVersion: [version: number] }>()
 const store = useProjectStore()
 
 function isVideo(ver: ShotVersion) {
@@ -70,7 +76,7 @@ function isVideo(ver: ShotVersion) {
 }
 
 function handleDragStart(event: DragEvent, ver: ShotVersion) {
-  if (isVideo(ver)) return
+  if (props.readonly || isVideo(ver)) return
   const payload = JSON.stringify({
     kind: 'shot-version',
     version: ver.version,
@@ -79,5 +85,10 @@ function handleDragStart(event: DragEvent, ver: ShotVersion) {
   event.dataTransfer?.setData('application/storyboard-material', payload)
   event.dataTransfer?.setData('text/plain', payload)
   event.dataTransfer!.effectAllowed = 'copy'
+}
+
+function selectVersion(version: number) {
+  if (props.readonly) return
+  emit('selectVersion', version)
 }
 </script>

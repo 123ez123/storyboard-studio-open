@@ -12,6 +12,7 @@
           :class="model === m.value
             ? 'border-brand-500/60 text-brand-400 bg-brand-50'
             : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
+          :disabled="readonly"
           @click="selectModel(m.value)"
         >
           <div class="text-xs font-medium">{{ m.label }}</div>
@@ -24,16 +25,16 @@
       <label class="label">分辨率</label>
       <template v-if="model === 'nano-banana'">
         <div class="space-y-2">
-          <select v-model="selectedImageSize" class="input text-sm w-full">
+          <select v-model="selectedImageSize" class="input text-sm w-full" :disabled="readonly">
             <option v-for="opt in NANO_RESOLUTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
-          <select v-model="selectedAspectRatio" class="input text-sm w-full">
+          <select v-model="selectedAspectRatio" class="input text-sm w-full" :disabled="readonly">
             <option v-for="opt in ASPECT_RATIOS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
       </template>
       <template v-else>
-        <select v-model="selectedSize" class="input text-sm w-full">
+        <select v-model="selectedSize" class="input text-sm w-full" :disabled="readonly">
           <option v-for="opt in GPT_SIZES" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
         </select>
       </template>
@@ -44,7 +45,7 @@
         <span>图生图素材</span>
         <button
           class="text-brand-400 hover:text-brand-300"
-          :disabled="!materials.length"
+          :disabled="readonly || !materials.length"
           @click="clearMaterials"
         >
           清空
@@ -53,14 +54,14 @@
 
       <div
         class="rounded-xl border border-dashed p-3 transition-all"
-        :class="isDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
-        @click="emit('activate-slot', 'image-materials')"
+        :class="readonly ? 'border-line bg-bg-elevated opacity-70' : isDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
+        @click="activateImageSlot"
         @dragover.prevent="handleDragOver"
         @dragleave="isDropActive = false"
         @drop.prevent="handleDrop"
       >
         <div class="mb-2 flex items-center justify-between gap-2">
-          <span class="text-xs text-ink-muted">{{ activeSlot === 'image-materials' ? '已激活，点击左侧资产即可投放' : '点击激活后，可从左侧或版本历史投放' }}</span>
+          <span class="text-xs text-ink-muted">{{ readonly ? '只读模式，不能投放素材' : activeSlot === 'image-materials' ? '已激活，点击左侧资产即可投放' : '点击激活后，可从左侧或版本历史投放' }}</span>
           <span v-if="activeSlot === 'image-materials'" class="px-2 py-0.5 rounded-full bg-brand-500/15 text-[10px] text-brand-300">当前槽位</span>
         </div>
 
@@ -75,7 +76,7 @@
               <div class="text-sm text-ink-primary truncate">{{ getMaterialTitle(material) }}</div>
               <div class="text-xs text-ink-muted">{{ getMaterialMeta(material) }}</div>
             </div>
-            <button class="text-xs text-ink-muted hover:text-danger" @click.stop="removeMaterial(index)">移除</button>
+            <button class="text-xs text-ink-muted hover:text-danger disabled:opacity-40 disabled:hover:text-ink-muted" :disabled="readonly" @click.stop="removeMaterial(index)">移除</button>
           </div>
         </div>
         <div v-else class="py-4 text-center text-sm text-ink-muted">
@@ -86,14 +87,14 @@
 
     <button
       class="w-full btn-primary flex items-center justify-center gap-2"
-      :disabled="loading"
+      :disabled="readonly || loading"
       @click="handleGenerate"
     >
       <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
       </svg>
-      <span>{{ loading ? '生成中...' : '重新生成' }}</span>
+      <span>{{ readonly ? '只读不可生成' : loading ? '生成中...' : '重新生成' }}</span>
     </button>
 
     <div v-if="error" class="text-xs text-danger bg-danger-bg border border-danger/20 px-3 py-2 rounded-lg">
@@ -149,6 +150,7 @@ const props = defineProps<{
   shot: Shot
   assets: RefAsset[]
   activeSlot: ActiveSlot
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -181,6 +183,7 @@ const selectedSize = ref<string>('1024x1024')
 const materials = computed(() => props.shot.generation_context?.image.materials ?? [])
 
 function selectModel(val: SupportedModel) {
+  if (props.readonly) return
   model.value = val
 }
 
@@ -216,6 +219,7 @@ function getMaterialMeta(material: MaterialSource) {
 }
 
 function updateMaterials(next: MaterialSource[]) {
+  if (props.readonly) return
   emit('update-context', next)
 }
 
@@ -240,12 +244,19 @@ function normalizeMaterial(raw: string): MaterialSource | null {
 }
 
 function handleDragOver() {
-  emit('activate-slot', 'image-materials')
+  if (props.readonly) return
+  activateImageSlot()
   isDropActive.value = true
+}
+
+function activateImageSlot() {
+  if (props.readonly) return
+  emit('activate-slot', 'image-materials')
 }
 
 function handleDrop(event: DragEvent) {
   isDropActive.value = false
+  if (props.readonly) return
   const raw = event.dataTransfer?.getData('application/storyboard-material') || event.dataTransfer?.getData('text/plain')
   if (!raw) return
   const material = normalizeMaterial(raw)
@@ -254,6 +265,7 @@ function handleDrop(event: DragEvent) {
 }
 
 async function handleGenerate() {
+  if (props.readonly) return
   error.value = ''
   submitting.value = true
   try {

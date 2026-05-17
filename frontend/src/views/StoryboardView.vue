@@ -197,6 +197,7 @@
                 :index="shotDisplayIndex(shot.id)"
                 :can-review="canReviewShots"
                 :can-delete="canManageShots"
+                :can-edit="canEditShot(shot)"
                 @delete="deletingShot = shot.id"
                 @preview="openPreview(shot.id)"
                 @approve="handleDirectorApprove(shot)"
@@ -643,6 +644,29 @@ const visibleShots = computed(() => {
   }
   return store.orderedShots
 })
+
+watch(
+  () => auth.user?.role,
+  (role) => {
+    if (role === 'artist') {
+      shotFilter.value = 'mine'
+    } else if (shotFilter.value === 'mine') {
+      shotFilter.value = 'all'
+    }
+  },
+  { immediate: true }
+)
+
+function isShotApproved(shot: Shot) {
+  return shot.approved_version > 0 && shot.approved_version === shot.current_version
+}
+
+function canEditShot(shot: Shot) {
+  if (auth.canManageShots) return true
+  if (auth.canReviewShots) return false
+  if (isShotApproved(shot)) return false
+  return !!auth.user?.id && shot.assignee_id === auth.user.id
+}
 
 watch(previewShots, (shots) => {
   if (!viewerOpen.value) return

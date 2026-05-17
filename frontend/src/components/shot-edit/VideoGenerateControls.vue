@@ -4,7 +4,7 @@
 
     <div>
       <label class="label">描述词（可留空沿用当前镜头）</label>
-      <textarea v-model="prompt" rows="3" class="textarea" placeholder="补充视频动作、镜头运动、节奏变化" />
+      <textarea v-model="prompt" rows="3" class="textarea" placeholder="补充视频动作、镜头运动、节奏变化" :disabled="readonly" />
     </div>
 
     <div>
@@ -17,7 +17,8 @@
           :class="mode === item.value
             ? 'border-brand-500/60 text-brand-400 bg-brand-50'
             : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
-          @click="mode = item.value"
+          :disabled="readonly"
+          @click="setMode(item.value)"
         >
           <div class="text-xs font-medium">{{ item.label }}</div>
           <div class="text-[10px] text-ink-muted">{{ item.desc }}</div>
@@ -35,7 +36,8 @@
           :class="model === item.value
             ? 'border-brand-500/60 text-brand-400 bg-brand-50'
             : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
-          @click="model = item.value"
+          :disabled="readonly"
+          @click="setModel(item.value)"
         >
           <div class="text-xs font-medium">{{ item.label }}</div>
           <div class="text-[10px] text-ink-muted">{{ item.desc }}</div>
@@ -53,7 +55,8 @@
           :class="aspectRatio === item.value
             ? 'border-brand-500/60 text-brand-400 bg-brand-50'
             : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
-          @click="aspectRatio = item.value"
+          :disabled="readonly"
+          @click="setAspectRatio(item.value)"
         >
           {{ item.label }}
         </button>
@@ -70,7 +73,8 @@
           :class="duration === item
             ? 'border-brand-500/60 text-brand-400 bg-brand-50'
             : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
-          @click="duration = item"
+          :disabled="readonly"
+          @click="setDuration(item)"
         >
           {{ item }}s
         </button>
@@ -84,14 +88,14 @@
       </div>
       <div
         class="rounded-xl border border-dashed p-3 transition-all"
-        :class="startDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
-        @click="emit('activate-slot', 'video-start')"
+        :class="readonly ? 'border-line bg-bg-elevated opacity-70' : startDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
+        @click="activateSlot('video-start')"
         @dragover.prevent="handleSlotDragOver('video-start')"
         @dragleave="startDropActive = false"
         @drop.prevent="handleSlotDrop($event, 'video-start')"
       >
         <div class="mb-2 flex items-center justify-between gap-2">
-          <span class="text-xs text-ink-muted">{{ activeSlot === 'video-start' ? '已激活，可点击资产或拖拽图片版本' : '点击激活，支持资产或图片版本' }}</span>
+          <span class="text-xs text-ink-muted">{{ readonly ? '只读模式，不能选择素材' : activeSlot === 'video-start' ? '已激活，可点击资产或拖拽图片版本' : '点击激活，支持资产或图片版本' }}</span>
           <span v-if="activeSlot === 'video-start'" class="px-2 py-0.5 rounded-full bg-brand-500/15 text-[10px] text-brand-300">当前槽位</span>
         </div>
         <div v-if="startMaterial" class="flex items-center gap-3 rounded-lg border border-line bg-bg-base p-2">
@@ -100,7 +104,7 @@
             <div class="text-sm text-ink-primary truncate">{{ getMaterialTitle(startMaterial) }}</div>
             <div class="text-xs text-ink-muted">{{ getMaterialMeta(startMaterial) }}</div>
           </div>
-          <button class="text-xs text-ink-muted hover:text-danger" @click.stop="updateStart(undefined)">移除</button>
+          <button class="text-xs text-ink-muted hover:text-danger disabled:opacity-40 disabled:hover:text-ink-muted" :disabled="readonly" @click.stop="updateStart(undefined)">移除</button>
         </div>
         <div v-else class="py-4 text-center text-sm text-ink-muted">拖入项目资产，或从下方版本历史拖入图片版本</div>
       </div>
@@ -113,14 +117,14 @@
       </div>
       <div
         class="rounded-xl border border-dashed p-3 transition-all"
-        :class="endDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
-        @click="emit('activate-slot', 'video-end')"
+        :class="readonly ? 'border-line bg-bg-elevated opacity-70' : endDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
+        @click="activateSlot('video-end')"
         @dragover.prevent="handleSlotDragOver('video-end')"
         @dragleave="endDropActive = false"
         @drop.prevent="handleSlotDrop($event, 'video-end')"
       >
         <div class="mb-2 flex items-center justify-between gap-2">
-          <span class="text-xs text-ink-muted">{{ activeSlot === 'video-end' ? '已激活，可点击资产或拖拽图片版本' : '点击激活，支持资产或图片版本' }}</span>
+          <span class="text-xs text-ink-muted">{{ readonly ? '只读模式，不能选择素材' : activeSlot === 'video-end' ? '已激活，可点击资产或拖拽图片版本' : '点击激活，支持资产或图片版本' }}</span>
           <span v-if="activeSlot === 'video-end'" class="px-2 py-0.5 rounded-full bg-brand-500/15 text-[10px] text-brand-300">当前槽位</span>
         </div>
         <div v-if="endMaterial" class="flex items-center gap-3 rounded-lg border border-line bg-bg-base p-2">
@@ -129,7 +133,7 @@
             <div class="text-sm text-ink-primary truncate">{{ getMaterialTitle(endMaterial) }}</div>
             <div class="text-xs text-ink-muted">{{ getMaterialMeta(endMaterial) }}</div>
           </div>
-          <button class="text-xs text-ink-muted hover:text-danger" @click.stop="updateEnd(undefined)">移除</button>
+          <button class="text-xs text-ink-muted hover:text-danger disabled:opacity-40 disabled:hover:text-ink-muted" :disabled="readonly" @click.stop="updateEnd(undefined)">移除</button>
         </div>
         <div v-else class="py-4 text-center text-sm text-ink-muted">首尾帧模式下需要第二张素材</div>
       </div>
@@ -138,18 +142,18 @@
     <div class="space-y-2">
       <div class="flex items-center justify-between text-xs text-ink-muted">
         <span>附加参考素材</span>
-        <button class="text-brand-400 hover:text-brand-300" :disabled="!extraMaterials.length" @click="clearExtraMaterials">清空</button>
+        <button class="text-brand-400 hover:text-brand-300 disabled:opacity-40" :disabled="readonly || !extraMaterials.length" @click="clearExtraMaterials">清空</button>
       </div>
       <div
         class="rounded-xl border border-dashed p-3 transition-all"
-        :class="extraDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
-        @click="emit('activate-slot', 'video-materials')"
+        :class="readonly ? 'border-line bg-bg-elevated opacity-70' : extraDropActive ? 'border-brand-500 bg-brand-50' : 'border-line bg-bg-elevated'"
+        @click="activateSlot('video-materials')"
         @dragover.prevent="handleSlotDragOver('video-materials')"
         @dragleave="extraDropActive = false"
         @drop.prevent="handleSlotDrop($event, 'video-materials')"
       >
         <div class="mb-2 flex items-center justify-between gap-2">
-          <span class="text-xs text-ink-muted">{{ activeSlot === 'video-materials' ? '已激活，可继续投放多张素材' : '点击激活后，可连续投放资产和图片版本' }}</span>
+          <span class="text-xs text-ink-muted">{{ readonly ? '只读模式，不能投放素材' : activeSlot === 'video-materials' ? '已激活，可继续投放多张素材' : '点击激活后，可连续投放资产和图片版本' }}</span>
           <span v-if="activeSlot === 'video-materials'" class="px-2 py-0.5 rounded-full bg-brand-500/15 text-[10px] text-brand-300">当前槽位</span>
         </div>
         <div v-if="extraMaterials.length > 0" class="space-y-2">
@@ -163,7 +167,7 @@
               <div class="text-sm text-ink-primary truncate">{{ getMaterialTitle(material) }}</div>
               <div class="text-xs text-ink-muted">{{ getMaterialMeta(material) }}</div>
             </div>
-            <button class="text-xs text-ink-muted hover:text-danger" @click.stop="removeExtraMaterial(index)">移除</button>
+            <button class="text-xs text-ink-muted hover:text-danger disabled:opacity-40 disabled:hover:text-ink-muted" :disabled="readonly" @click.stop="removeExtraMaterial(index)">移除</button>
           </div>
         </div>
         <div v-else class="py-4 text-center text-sm text-ink-muted">可选，用于补充风格或构图参考</div>
@@ -179,7 +183,9 @@
         <button
           v-for="ver in imageVersions"
           :key="ver.version"
-          class="relative rounded-lg overflow-hidden border border-line hover:border-line-hover transition-all aspect-square"
+          class="relative rounded-lg overflow-hidden border border-line transition-all aspect-square"
+          :class="readonly ? 'opacity-70 cursor-default' : 'hover:border-line-hover'"
+          :disabled="readonly"
           @click="assignVersionByClick(ver.version)"
         >
           <img :src="store.getVersionAssetUrl(props.shot, ver.version) || ''" :alt="`v${ver.version}`" class="w-full h-full object-cover" />
@@ -193,14 +199,14 @@
 
     <button
       class="w-full btn-primary flex items-center justify-center gap-2"
-      :disabled="loading || !canGenerate"
+      :disabled="readonly || loading || !canGenerate"
       @click="handleGenerate"
     >
       <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
       </svg>
-      <span>{{ loading ? '已入队...' : '生成视频' }}</span>
+      <span>{{ readonly ? '只读不可生成' : loading ? '已入队...' : '生成视频' }}</span>
     </button>
 
     <div v-if="error" class="text-xs text-danger bg-danger-bg border border-danger/20 px-3 py-2 rounded-lg">
@@ -242,6 +248,7 @@ const props = defineProps<{
   shot: Shot
   assets: RefAsset[]
   activeSlot: ActiveSlot
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -283,6 +290,26 @@ const canGenerate = computed(() => {
 
 const startLabel = computed(() => startMaterial.value ? getMaterialShortLabel(startMaterial.value) : '未选择')
 const endLabel = computed(() => endMaterial.value ? getMaterialShortLabel(endMaterial.value) : '未选择')
+
+function setMode(value: VideoGenerateMode) {
+  if (props.readonly) return
+  mode.value = value
+}
+
+function setModel(value: VideoGenerateModel) {
+  if (props.readonly) return
+  model.value = value
+}
+
+function setAspectRatio(value: VideoAspectRatio) {
+  if (props.readonly) return
+  aspectRatio.value = value
+}
+
+function setDuration(value: number) {
+  if (props.readonly) return
+  duration.value = value
+}
 
 function buildMaterialKey(material: MaterialSource, index: number) {
   return material.kind === 'asset' ? `asset-${material.asset_id}-${index}` : `version-${material.version}-${index}`
@@ -342,14 +369,17 @@ function normalizeMaterial(raw: string): MaterialSource | null {
 }
 
 function updateStart(material: MaterialSource | undefined) {
+  if (props.readonly) return
   emit('update-start', material)
 }
 
 function updateEnd(material: MaterialSource | undefined) {
+  if (props.readonly) return
   emit('update-end', material)
 }
 
 function updateExtraMaterials(materials: MaterialSource[]) {
+  if (props.readonly) return
   emit('update-materials', materials)
 }
 
@@ -361,8 +391,14 @@ function clearExtraMaterials() {
   updateExtraMaterials([])
 }
 
-function handleSlotDragOver(slot: Exclude<ActiveSlot, null>) {
+function activateSlot(slot: Exclude<ActiveSlot, null>) {
+  if (props.readonly) return
   emit('activate-slot', slot)
+}
+
+function handleSlotDragOver(slot: Exclude<ActiveSlot, null>) {
+  if (props.readonly) return
+  activateSlot(slot)
   if (slot === 'video-start') startDropActive.value = true
   if (slot === 'video-end') endDropActive.value = true
   if (slot === 'video-materials') extraDropActive.value = true
@@ -372,6 +408,7 @@ function handleSlotDrop(event: DragEvent, slot: Exclude<ActiveSlot, null>) {
   startDropActive.value = false
   endDropActive.value = false
   extraDropActive.value = false
+  if (props.readonly) return
   const raw = event.dataTransfer?.getData('application/storyboard-material') || event.dataTransfer?.getData('text/plain')
   if (!raw) return
   const material = normalizeMaterial(raw)
@@ -382,6 +419,7 @@ function handleSlotDrop(event: DragEvent, slot: Exclude<ActiveSlot, null>) {
 }
 
 function assignVersionByClick(version: number) {
+  if (props.readonly) return
   const material: MaterialSource = { kind: 'shot-version', version }
   if (props.activeSlot === 'video-start') {
     updateStart(material)
@@ -395,6 +433,7 @@ function assignVersionByClick(version: number) {
 }
 
 async function handleGenerate() {
+  if (props.readonly) return
   if (!startMaterial.value) return
   if (mode.value === 'first-last-frame' && !endMaterial.value) return
 

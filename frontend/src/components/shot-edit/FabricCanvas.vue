@@ -9,6 +9,7 @@
         :class="mode === m.value
           ? 'bg-bg-overlay text-ink-primary shadow-sm'
           : 'text-ink-secondary hover:text-ink-primary'"
+        :disabled="readonly && m.value !== 'view'"
         @click="setMode(m.value)"
       >
         {{ m.label }}
@@ -23,6 +24,7 @@
           v-model.number="brushSize"
           type="range" min="2" max="40"
           class="w-20 h-1.5 accent-brand-500"
+          :disabled="readonly"
           @input="updateBrush"
         />
         <span class="text-xs text-ink-muted font-mono w-6">{{ brushSize }}</span>
@@ -37,6 +39,7 @@
             class="w-5 h-5 rounded-full border-2 transition-transform hover:scale-110"
             :class="brushColor === c ? 'border-brand-500 scale-110' : 'border-transparent'"
             :style="{ background: c }"
+            :disabled="readonly"
             @click="brushColor = c; updateBrush()"
           />
         </div>
@@ -47,7 +50,7 @@
         <span class="w-5 h-5 rounded-full bg-red-500 border-2 border-brand-500" />
       </div>
 
-      <button class="text-xs text-ink-muted hover:text-red-500 transition-colors" @click="clearCanvas">
+      <button class="text-xs text-ink-muted hover:text-red-500 transition-colors disabled:opacity-40 disabled:hover:text-ink-muted" :disabled="readonly" @click="clearCanvas">
         清除画布
       </button>
     </div>
@@ -94,7 +97,7 @@
       <button
         v-if="mode === 'draw' && !isVideoCurrent"
         class="btn-secondary text-sm flex items-center gap-1.5"
-        :disabled="savingSketch"
+        :disabled="readonly || savingSketch"
         @click="saveSketch"
       >
         <svg v-if="savingSketch" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -107,7 +110,7 @@
       <button
         v-if="mode === 'mark' && !isVideoCurrent"
         class="btn-primary text-sm flex items-center gap-1.5"
-        :disabled="markSaving"
+        :disabled="readonly || markSaving"
         @click="handleMarkSave"
       >
         <svg v-if="markSaving" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -215,7 +218,12 @@ const MODES = [
 
 const SKETCH_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ffffff', '#000000']
 
-const props = defineProps<{ shot: Shot }>()
+const props = withDefaults(defineProps<{
+  shot: Shot
+  readonly?: boolean
+}>(), {
+  readonly: false,
+})
 
 const store = useProjectStore()
 const canvasEl = ref<HTMLCanvasElement | null>(null)
@@ -302,11 +310,12 @@ async function initFabric() {
 
 function applyMode() {
   if (!fabricCanvas || isVideoCurrent.value) return
-  fabricCanvas.isDrawingMode = mode.value === 'draw' || mode.value === 'mark'
+  fabricCanvas.isDrawingMode = !props.readonly && (mode.value === 'draw' || mode.value === 'mark')
   if (mode.value === 'draw' || mode.value === 'mark') updateBrush()
 }
 
 function setMode(m: CanvasMode) {
+  if (props.readonly && m !== 'view') return
   mode.value = m
   if (m === 'mark') {
     brushColor.value = 'rgba(239,68,68,0.85)'
@@ -323,6 +332,7 @@ function updateBrush() {
 }
 
 function clearCanvas() {
+  if (props.readonly) return
   if (!fabricCanvas) return
   const objects = fabricCanvas.getObjects()
   const bgObjs = objects.filter((o: any) => !o.selectable && !o.evented)
@@ -420,6 +430,7 @@ function handleViewerKeydown(event: KeyboardEvent) {
 }
 
 async function saveSketch() {
+  if (props.readonly) return
   if (!fabricCanvas) return
   savingSketch.value = true
   error.value = ''
@@ -436,6 +447,7 @@ async function saveSketch() {
 }
 
 async function handleMarkSave() {
+  if (props.readonly) return
   if (!fabricCanvas) return
   markSaving.value = true
   error.value = ''
@@ -480,6 +492,13 @@ watch(isVideoCurrent, (value) => {
   } else {
     applyMode()
   }
+})
+
+watch(() => props.readonly, (readonly) => {
+  if (readonly) {
+    mode.value = 'view'
+  }
+  applyMode()
 })
 
 watch(viewerOpen, (open) => {

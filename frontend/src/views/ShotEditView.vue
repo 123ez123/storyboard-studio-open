@@ -54,7 +54,7 @@
 
         <button
           class="btn-primary text-sm flex items-center gap-1.5"
-          :disabled="!shot || shot.current_version === 0 || submittingReview"
+          :disabled="!canEditShot || !shot || shot.current_version === 0 || submittingReview"
           @click="handleSubmitReview"
         >
           <svg v-if="submittingReview" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -101,14 +101,41 @@
       </div>
 
       <div v-else-if="shot" class="space-y-5">
+        <div
+          class="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          :class="canEditShot
+            ? 'border-success/25 bg-success-bg/60'
+            : 'border-warning/25 bg-warning-bg/60'"
+        >
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-ink-primary">
+                {{ canEditShot ? '当前可编辑' : '当前只读' }}
+              </span>
+              <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
+                负责人：{{ shot.assignee_name || '未分配' }}
+              </span>
+              <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
+                {{ shotTaskStatusLabel }}
+              </span>
+              <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
+                {{ shotReviewStatusLabel }}
+              </span>
+            </div>
+            <p class="mt-1 text-xs text-ink-muted">
+              {{ editPermissionMessage }}
+            </p>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-5 items-start">
           <div class="space-y-4 min-w-0">
             <div class="card p-3">
-              <FabricCanvas :shot="shot" />
+              <FabricCanvas :shot="shot" :readonly="!canEditShot" />
             </div>
 
             <div class="card p-4">
-              <VersionHistory :shot="shot" @selectVersion="handleSelectVersion"/>
+              <VersionHistory :shot="shot" :readonly="!canEditShot" @selectVersion="handleSelectVersion"/>
             </div>
           </div>
 
@@ -136,11 +163,12 @@
               </div>
 
               <template v-if="generationPanel === 'image'">
-                <PromptEditor :shot="shot"/>
+                <PromptEditor :shot="shot" :readonly="!canEditShot"/>
                 <GenerateControls
                   :shot="shot"
                   :assets="projectAssets"
                   :active-slot="activeSlot"
+                  :readonly="!canEditShot"
                   @activate-slot="setActiveSlot"
                   @update-context="updateImageMaterials"
                 />
@@ -150,6 +178,7 @@
                 :shot="shot"
                 :assets="projectAssets"
                 :active-slot="activeSlot"
+                :readonly="!canEditShot"
                 @activate-slot="setActiveSlot"
                 @update-start="updateVideoStart"
                 @update-end="updateVideoEnd"
@@ -159,7 +188,7 @@
 
             <div class="card p-4">
               <div class="label mb-3">手动上传图片</div>
-              <UploadZone :shot="shot"/>
+              <UploadZone :shot="shot" :readonly="!canEditShot"/>
             </div>
           </div>
         </div>
@@ -276,6 +305,7 @@ import AssetLibrary from '@/components/shot-edit/AssetLibrary.vue'
 import TaskTray from '@/components/common/TaskTray.vue'
 import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useAuthStore } from '@/stores/authStore'
 import { shotsApi } from '@/api/shots'
 import { refsApi } from '@/api/references'
 import type { MaterialSource, RefAsset, Shot } from '@/types'
@@ -285,6 +315,7 @@ type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-mater
 const props = defineProps<{ id: string; shotId: string }>()
 
 const store = useProjectStore()
+const auth = useAuthStore()
 const loading = ref(false)
 const submittingReview = ref(false)
 const error = ref('')
@@ -298,6 +329,43 @@ const showShotNavigator = ref(false)
 const shot = computed(
   () => localShot.value ?? store.shots.find((s) => s.id === props.shotId) ?? null
 )
+
+const isApproved = computed(() => {
+  if (!shot.value) return false
+  return shot.value.approved_version > 0 && shot.value.approved_version === shot.value.current_version
+})
+
+const canEditShot = computed(() => {
+  if (!shot.value) return false
+  if (auth.canManageShots) return true
+  if (auth.canReviewShots) return false
+  if (isApproved.value) return false
+  return !!auth.user?.id && shot.value.assignee_id === auth.user.id
+})
+
+const shotTaskStatusLabel = computed(() => {
+  if (shot.value?.task_status === 'doing') return '制作中'
+  if (shot.value?.task_status === 'submitted') return '已提交'
+  if (shot.value?.task_status === 'done') return '已完成'
+  return '待制作'
+})
+
+const shotReviewStatusLabel = computed(() => {
+  if (isApproved.value || shot.value?.review_status === 'approved') return '导演已通过'
+  if (shot.value?.review_status === 'review') return '待导演审核'
+  if (shot.value?.review_status === 'changes_requested') return '待修改'
+  return '待精修'
+})
+
+const editPermissionMessage = computed(() => {
+  if (!shot.value) return ''
+  if (auth.canManageShots) return '管理员可以处理所有镜头，用于测试、修正分配或紧急调整。'
+  if (auth.canReviewShots) return '导演在故事板卡片审核镜头，这里只查看制作内容。'
+  if (isApproved.value) return '这个镜头已经通过导演审核，制作人员不能继续修改。'
+  if (!shot.value.assignee_id) return '这个镜头还没有分配负责人，请管理员先分配任务。'
+  if (shot.value.assignee_id !== auth.user?.id) return `这个镜头由 ${shot.value.assignee_name || '其他制作人员'} 负责，你当前只能查看。`
+  return '你是这个镜头的负责人，可以修改提示词、生成图片/视频并提交导演审核。'
+})
 
 const shotIndex = computed(() =>
   store.currentProject ? store.currentProject.shot_order.indexOf(props.shotId) : -1
@@ -350,7 +418,7 @@ async function persistContext(patch: {
   videoEnd?: MaterialSource | undefined
   videoMaterials?: MaterialSource[]
 }) {
-  if (!shot.value) return
+  if (!shot.value || !canEditShot.value) return
   try {
     await store.updateShot(shot.value.id, {
       generation_context: buildGenerationContext(shot.value, patch),
@@ -361,11 +429,12 @@ async function persistContext(patch: {
 }
 
 function setActiveSlot(slot: ActiveSlot) {
+  if (!canEditShot.value) return
   activeSlot.value = slot
 }
 
 function handleAssignMaterial(material: MaterialSource) {
-  if (!shot.value || !activeSlot.value) return
+  if (!shot.value || !activeSlot.value || !canEditShot.value) return
   if (activeSlot.value === 'image-materials') {
     void updateImageMaterials([...(shot.value.generation_context?.image.materials ?? []), material])
     return
@@ -492,7 +561,7 @@ watch(() => props.shotId, () => {
 })
 
 async function handleSubmitReview() {
-  if (!shot.value) return
+  if (!shot.value || !canEditShot.value) return
   submittingReview.value = true
   try {
     // 制作人员只提交当前选中的版本给导演审核，不在这里写“导演已通过”。
@@ -508,7 +577,7 @@ async function handleSubmitReview() {
 }
 
 async function handleSelectVersion(version: number) {
-  if (!shot.value) return
+  if (!shot.value || !canEditShot.value) return
   try {
     await store.updateShot(props.shotId, { current_version: version })
   } catch (e) {
