@@ -94,6 +94,20 @@
       </svg>
     </router-link>
 
+    <!-- 数据备份（管理员） -->
+    <router-link
+      v-if="auth.isAdmin"
+      to="/admin/backups"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.path === '/admin/backups' }"
+      title="数据备份"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3v10m0 0l-4-4m4 4l4-4"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3"/>
+      </svg>
+    </router-link>
+
     <div class="relative">
       <button
         class="sidebar-btn"

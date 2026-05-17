@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import * as fs from '../services/fileSystem.js'
 import type { CreateProjectBody, UpdateProjectBody, ReorderBody } from '../types/index.js'
+import { currentAuthUser } from '../services/authRequest.js'
+import { createBackup } from '../services/backupService.js'
 
 export async function projectsRoutes(fastify: FastifyInstance) {
   // 获取项目列表
@@ -42,6 +44,12 @@ export async function projectsRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       try {
         const project = await fs.readProject(request.params.id)
+        await createBackup({
+          reason: 'project_update',
+          projectId: request.params.id,
+          user: currentAuthUser(request),
+          note: '更新项目信息前自动创建恢复点',
+        })
         const { title, description, script, settings } = request.body
         const updated = {
           ...project,
@@ -62,6 +70,12 @@ export async function projectsRoutes(fastify: FastifyInstance) {
   // 删除项目
   fastify.delete<{ Params: { id: string } }>('/projects/:id', async (request, reply) => {
     try {
+      await createBackup({
+        reason: 'project_delete',
+        projectId: request.params.id,
+        user: currentAuthUser(request),
+        note: '删除项目前自动创建恢复点',
+      })
       await fs.deleteProject(request.params.id)
       return reply.code(204).send()
     } catch {
@@ -75,6 +89,12 @@ export async function projectsRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       try {
         const project = await fs.readProject(request.params.id)
+        await createBackup({
+          reason: 'shot_reorder',
+          projectId: request.params.id,
+          user: currentAuthUser(request),
+          note: '调整镜头顺序前自动创建恢复点',
+        })
         project.shot_order = request.body.shot_order
         project.updated_at = new Date().toISOString()
         await fs.writeProject(project)

@@ -18,7 +18,7 @@ export interface TaskRecord {
 
 export type UserRole = 'admin' | 'director' | 'artist'
 export type SystemLogLevel = 'info' | 'warn' | 'error'
-export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'system'
+export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'backup' | 'system'
 export type SystemLogResult = 'success' | 'failed' | 'blocked' | 'running'
 
 export interface SystemLogRecord {
@@ -41,6 +41,34 @@ export interface SystemLogRecord {
   url?: string
   status_code?: number
   detail?: Record<string, unknown>
+}
+
+export type BackupReason =
+  | 'manual'
+  | 'before_restore'
+  | 'project_update'
+  | 'project_delete'
+  | 'shot_create'
+  | 'shot_delete'
+  | 'shot_reorder'
+  | 'shot_table_commit'
+  | 'shot_assignment'
+  | 'shot_review'
+  | 'user_management'
+
+export interface BackupMeta {
+  id: string
+  created_at: string
+  reason: BackupReason
+  project_id?: string
+  project_title?: string
+  user_id?: string
+  user_name?: string
+  user_role?: UserRole
+  note: string
+  includes_project: boolean
+  includes_auth: boolean
+  restorable: boolean
 }
 
 export interface AuthUser {

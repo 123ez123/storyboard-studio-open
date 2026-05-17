@@ -5,6 +5,7 @@ import type { GenerateImageBody } from '../types/index.js'
 import { enqueueTask } from '../queue/queue.js'
 import { ensureShotEditLock, requireReviewer } from '../services/shotLockGuard.js'
 import { recordSystemLog } from '../services/systemLog.js'
+import { createBackup } from '../services/backupService.js'
 
 export async function imagesRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string; shotId: string }; Body: GenerateImageBody }>(
@@ -248,6 +249,12 @@ export async function imagesRoutes(fastify: FastifyInstance) {
         const reviewer = requireReviewer(request, reply)
         if (!reviewer) return reply
         const version = parseInt(request.params.version, 10)
+        await createBackup({
+          reason: 'shot_review',
+          projectId: request.params.id,
+          user: reviewer,
+          note: '导演审核通过前自动创建恢复点',
+        })
         const shot = await fsService.updateShot(request.params.id, request.params.shotId, {
           approved_version: version,
           current_version: version,

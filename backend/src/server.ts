@@ -19,6 +19,7 @@ import { entitiesRoutes } from './routes/entities.js'
 import { collabRoutes } from './routes/collab.js'
 import { authRoutes } from './routes/auth.js'
 import { systemLogsRoutes } from './routes/systemLogs.js'
+import { backupsRoutes } from './routes/backups.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
@@ -167,6 +168,7 @@ await fastify.register(
     await app.register(collabRoutes)
     await app.register(authRoutes)
     await app.register(systemLogsRoutes)
+    await app.register(backupsRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {

@@ -156,6 +156,7 @@ const categoryOptions: { value: SystemLogCategory; label: string }[] = [
   { value: 'generation', label: '生成' },
   { value: 'review', label: '审核' },
   { value: 'permission', label: '权限' },
+  { value: 'backup', label: '备份' },
   { value: 'system', label: '系统' },
 ]
 

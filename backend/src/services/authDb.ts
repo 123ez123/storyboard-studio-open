@@ -241,3 +241,26 @@ export function getDevUser(): AuthUser | null {
 export function initializeAuthDb() {
   getDb()
 }
+
+export function getAuthDbPath() {
+  return dbPath
+}
+
+export function replaceAuthDbFromBackup(sourcePath: string) {
+  if (db) {
+    db.close()
+    db = null
+  }
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+  fs.copyFileSync(sourcePath, dbPath)
+  for (const suffix of ['-wal', '-shm']) {
+    const sourceSidecar = `${sourcePath}${suffix}`
+    const targetSidecar = `${dbPath}${suffix}`
+    if (fs.existsSync(sourceSidecar)) {
+      fs.copyFileSync(sourceSidecar, targetSidecar)
+    } else if (fs.existsSync(targetSidecar)) {
+      fs.rmSync(targetSidecar, { force: true })
+    }
+  }
+  getDb()
+}

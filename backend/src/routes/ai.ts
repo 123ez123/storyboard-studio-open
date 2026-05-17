@@ -11,6 +11,8 @@ import {
   updatePropEntity,
 } from '../routes/references.js'
 import type { ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
+import { currentAuthUser } from '../services/authRequest.js'
+import { createBackup } from '../services/backupService.js'
 
 export async function aiRoutes(fastify: FastifyInstance) {
   // 剧本解析 → 自动创建镜头（兼容旧接口）
@@ -22,6 +24,12 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
     try {
       const project = await fsService.readProject(project_id)
+      await createBackup({
+        reason: 'shot_table_commit',
+        projectId: project_id,
+        user: currentAuthUser(request),
+        note: '旧版剧本解析覆盖镜头前自动创建恢复点',
+      })
       project.script = script
       project.updated_at = new Date().toISOString()
       await fsService.writeProject(project)
@@ -159,6 +167,12 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
     try {
       const project = await fsService.readProject(project_id)
+      await createBackup({
+        reason: 'shot_table_commit',
+        projectId: project_id,
+        user: currentAuthUser(request),
+        note: '提交分镜表格并生成故事版卡片前自动创建恢复点',
+      })
       const oldShotOrder = [...project.shot_order]
 
       // 从全局实体获取角色/场景/道具（用于 buildShotTableRow 兜底）

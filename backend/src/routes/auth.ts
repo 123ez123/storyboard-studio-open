@@ -3,6 +3,7 @@ import { config } from '../config.js'
 import * as authDb from '../services/authDb.js'
 import type { AuthUser, UserRole } from '../services/authDb.js'
 import { recordSystemLog } from '../services/systemLog.js'
+import { createBackup } from '../services/backupService.js'
 
 type AuthRequest = FastifyRequest & { currentUser?: AuthUser }
 
@@ -123,7 +124,8 @@ export async function authRoutes(fastify: FastifyInstance) {
   fastify.post<{
     Body: { name?: string; username?: string; password?: string; role?: string; active?: boolean }
   }>('/users', async (request, reply) => {
-    if (!requireAdmin(request, reply)) return reply
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const name = request.body?.name?.trim()
     const username = request.body?.username?.trim()
     const password = request.body?.password ?? ''
@@ -134,9 +136,15 @@ export async function authRoutes(fastify: FastifyInstance) {
     }
 
     try {
+      await createBackup({
+        reason: 'user_management',
+        user: admin,
+        note: '新增用户前自动创建恢复点',
+      })
       const user = authDb.createUser({ name, username, password, role, active: request.body.active })
       recordSystemLog({
         request,
+        user: admin,
         level: 'info',
         category: 'user',
         action: 'create_user',
@@ -179,6 +187,11 @@ export async function authRoutes(fastify: FastifyInstance) {
     }
 
     try {
+      await createBackup({
+        reason: 'user_management',
+        user: admin,
+        note: '更新用户前自动创建恢复点',
+      })
       const user = authDb.updateUser(request.params.id, {
         name: request.body.name,
         username: request.body.username,

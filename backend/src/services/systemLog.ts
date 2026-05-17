@@ -6,7 +6,7 @@ import { broadcastLog } from './logStream.js'
 import type { AuthUser } from './authDb.js'
 
 export type SystemLogLevel = 'info' | 'warn' | 'error'
-export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'system'
+export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'backup' | 'system'
 export type SystemLogResult = 'success' | 'failed' | 'blocked' | 'running'
 
 export interface SystemLogRecord {

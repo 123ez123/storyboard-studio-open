@@ -4,6 +4,13 @@ import { broadcast } from '../services/sse.js'
 import { requireAdmin, validateShotPatch } from '../services/shotLockGuard.js'
 import type { CreateShotBody, UpdateShotBody } from '../types/index.js'
 import { recordSystemLog } from '../services/systemLog.js'
+import { createBackup } from '../services/backupService.js'
+
+function backupReasonForPatch(body: UpdateShotBody) {
+  if (body.review_status !== undefined || body.approved_version !== undefined) return 'shot_review' as const
+  if (body.assignee_id !== undefined || body.assignee_name !== undefined || body.task_status !== undefined) return 'shot_assignment' as const
+  return null
+}
 
 export async function shotsRoutes(fastify: FastifyInstance) {
   // 获取项目所有镜头
@@ -24,6 +31,12 @@ export async function shotsRoutes(fastify: FastifyInstance) {
         const admin = requireAdmin(request, reply)
         if (!admin) return reply
         const { after_shot_id, ...overrides } = request.body
+        await createBackup({
+          reason: 'shot_create',
+          projectId: request.params.id,
+          user: admin,
+          note: '新建镜头前自动创建恢复点',
+        })
         const shot = await fs.createShot(request.params.id, after_shot_id, overrides)
         broadcast('shot:created', { project_id: request.params.id, shot_id: shot.id })
         recordSystemLog({
@@ -82,6 +95,15 @@ export async function shotsRoutes(fastify: FastifyInstance) {
       try {
         const user = await validateShotPatch(request, reply, request.params.id, request.params.shotId, request.body)
         if (!user) return reply
+        const reason = backupReasonForPatch(request.body)
+        if (reason) {
+          await createBackup({
+            reason,
+            projectId: request.params.id,
+            user,
+            note: reason === 'shot_review' ? '修改导演审核状态前自动创建恢复点' : '修改镜头任务分配前自动创建恢复点',
+          })
+        }
         const shot = await fs.updateShot(request.params.id, request.params.shotId, request.body)
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
         recordSystemLog({
@@ -122,6 +144,12 @@ export async function shotsRoutes(fastify: FastifyInstance) {
       try {
         const admin = requireAdmin(request, reply)
         if (!admin) return reply
+        await createBackup({
+          reason: 'shot_delete',
+          projectId: request.params.id,
+          user: admin,
+          note: '删除镜头前自动创建恢复点',
+        })
         await fs.deleteShot(request.params.id, request.params.shotId)
         broadcast('shot:deleted', { project_id: request.params.id, shot_id: request.params.shotId })
         recordSystemLog({
