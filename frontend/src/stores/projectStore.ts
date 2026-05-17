@@ -186,11 +186,16 @@ export const useProjectStore = defineStore('project', () => {
     if (!rows) tableCommitted.value = false
   }
 
-  async function addShot(afterShotId: string | null = null, shotCode?: string) {
+  async function addShot(afterShotId: string | null = null, shotCode?: string, assignment?: {
+    assignee_id?: string
+    assignee_name?: string
+    task_status?: Shot['task_status']
+  }) {
     if (!currentProject.value) return null
     const shot = await shotsApi.create(currentProject.value.id, {
       after_shot_id: afterShotId,
       shot_code: shotCode,
+      ...assignment,
     })
     shots.value.push(shot)
     await fetchProject(currentProject.value.id)
@@ -217,6 +222,9 @@ export const useProjectStore = defineStore('project', () => {
       current_version: number
       approved_version: number
       review_status: Shot['review_status']
+      assignee_id: string
+      assignee_name: string
+      task_status: Shot['task_status']
       reference_ids: string[]
       generation_context: Shot['generation_context']
     }>

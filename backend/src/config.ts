@@ -10,8 +10,16 @@ function readNumber(value: string | undefined, fallback: number) {
 
 export const config = {
   port: parseInt(process.env.PORT ?? '3001', 10),
+  host: process.env.HOST ?? '0.0.0.0',
   projectsDir: rawProjectsDir.replace(/\\/g, '/'),
   assetsDir: (process.env.ASSETS_DIR ?? 'f:/claude/0430/assets').replace(/\\/g, '/'),
+
+  auth: {
+    dbPath: (process.env.AUTH_DB_PATH ?? path.join(rawProjectsDir.replace(/\\/g, '/'), '.auth', 'storyboard-auth.sqlite')).replace(/\\/g, '/'),
+    devBypass: process.env.AUTH_DEV_BYPASS !== 'false',
+    devUser: process.env.AUTH_DEV_USER ?? 'admin',
+    sessionDays: readNumber(process.env.AUTH_SESSION_DAYS, 7),
+  },
 
   llm: {
     baseUrl: process.env.LLM_BASE_URL ?? 'https://api.openai.com/v1',

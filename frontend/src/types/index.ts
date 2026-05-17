@@ -16,6 +16,18 @@ export interface TaskRecord {
   cancelRequested: boolean
 }
 
+export type UserRole = 'admin' | 'director' | 'artist'
+
+export interface AuthUser {
+  id: string
+  name: string
+  username: string
+  role: UserRole
+  active: boolean
+  created_at: string
+  updated_at: string
+}
+
 export interface TaskEventPayload {
   task_id: string
   project_id: string
@@ -168,6 +180,9 @@ export interface Shot {
   current_version: number
   approved_version: number
   review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
   versions: ShotVersion[]
   notes: string
   dialogue: string

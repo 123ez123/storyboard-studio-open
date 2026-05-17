@@ -122,6 +122,9 @@ export interface Shot {
   current_version: number
   approved_version: number
   review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
   versions: ShotVersion[]
   notes: string
   dialogue: string
@@ -198,6 +201,9 @@ export interface CreateShotBody {
   description?: string
   shot_type?: ShotType
   prompt?: string
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
 }
 
 export interface UpdateShotBody {
@@ -209,6 +215,9 @@ export interface UpdateShotBody {
   current_version?: number
   approved_version?: number
   review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
 }

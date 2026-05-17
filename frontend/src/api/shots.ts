@@ -14,7 +14,15 @@ export const shotsApi = {
 
   create: (
     projectId: string,
-    payload: { after_shot_id?: string | null; shot_code?: string; description?: string; shot_type?: ShotType }
+    payload: {
+      after_shot_id?: string | null
+      shot_code?: string
+      description?: string
+      shot_type?: ShotType
+      assignee_id?: string
+      assignee_name?: string
+      task_status?: Shot['task_status']
+    }
   ) => client.post<Shot>(`/projects/${projectId}/shots`, payload).then((r) => r.data),
 
   update: (
@@ -29,6 +37,9 @@ export const shotsApi = {
       current_version: number
       approved_version: number
       review_status: Shot['review_status']
+      assignee_id: string
+      assignee_name: string
+      task_status: Shot['task_status']
       reference_ids: string[]
       generation_context: Shot['generation_context']
     }>

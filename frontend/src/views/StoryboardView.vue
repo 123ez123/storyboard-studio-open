@@ -18,6 +18,17 @@
       <template #actions>
         <TogglePromptBar />
         <button
+          v-if="canManageShots"
+          class="btn-secondary flex items-center gap-1.5 text-xs px-3 py-1.5"
+          @click="openAssignmentDialog"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7h8M8 12h8m-8 5h5M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/>
+          </svg>
+          任务分配
+        </button>
+        <button
+          v-if="canManageShots"
           class="btn-secondary flex items-center gap-1.5 text-xs px-3 py-1.5"
           :disabled="syncingAssets || store.parsingScript"
           @click="handleSyncAssets"
@@ -32,7 +43,7 @@
           <span>{{ syncingAssets ? '同步中...' : '同步资产' }}</span>
         </button>
         <button
-          v-if="store.orderedShots.length > 0"
+          v-if="canManageShots && store.orderedShots.length > 0"
           class="btn-primary flex items-center gap-1.5 text-xs px-3 py-1.5"
           :disabled="store.batchGenerating || store.parsingScript"
           @click="handleBatchGenerate"
@@ -49,7 +60,12 @@
           <span v-else-if="store.batchTotal > 0">{{ store.batchProgress }}/{{ store.batchTotal }}</span>
           <span v-else>批量生成分镜</span>
         </button>
-        <button class="btn-secondary text-xs px-3 py-1.5" @click="handleAddShot(null)" :disabled="!!addingAfter">
+        <button
+          v-if="canManageShots"
+          class="btn-secondary text-xs px-3 py-1.5"
+          @click="handleAddShot(null)"
+          :disabled="!!addingAfter"
+        >
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m-8-8h16"/>
           </svg>
@@ -66,7 +82,7 @@
 
       <template v-else-if="store.currentProject">
         <!-- 剧本输入 -->
-        <ScriptInput />
+        <ScriptInput v-if="canManageShots" />
 
         <!-- 解析中 -->
         <div v-if="store.parsingScript"
@@ -132,6 +148,29 @@
 
         <!-- 故事板视图 -->
         <template v-else>
+          <div
+            v-if="store.orderedShots.length > 0"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-bg-panel/70 px-4 py-3"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs text-ink-muted">筛选</span>
+              <button
+                v-for="option in filterOptions"
+                :key="option.value"
+                class="px-3 py-1.5 rounded-full text-xs border transition-colors"
+                :class="shotFilter === option.value
+                  ? 'bg-brand-50 text-brand-400 border-brand-500/30'
+                  : 'bg-bg-elevated text-ink-secondary border-line hover:text-ink-primary hover:border-line-hover'"
+                @click="shotFilter = option.value"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <div class="text-xs text-ink-muted">
+              {{ visibleShots.length }} / {{ store.orderedShots.length }} 个镜头
+            </div>
+          </div>
+
           <div v-if="store.orderedShots.length === 0"
                class="flex flex-col items-center justify-center py-24 text-center">
             <div class="w-16 h-16 rounded-2xl bg-bg-card border border-line flex items-center justify-center mb-4">
@@ -142,20 +181,22 @@
             </div>
             <p class="text-ink-secondary font-medium mb-1">还没有分镜</p>
             <p class="text-sm text-ink-muted mb-4">展开上方剧本面板解析，或手动添加</p>
-            <button class="btn-primary" @click="handleAddShot(null)">添加第一个镜头</button>
+            <button v-if="canManageShots" class="btn-primary" @click="handleAddShot(null)">添加第一个镜头</button>
           </div>
 
           <div v-else
                class="grid gap-5"
                style="grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));">
             <div
-              v-for="(shot, i) in store.orderedShots"
+              v-for="shot in visibleShots"
               :key="shot.id"
               class="relative group/wrap"
             >
               <ShotCard
                 :shot="shot"
-                :index="i"
+                :index="shotDisplayIndex(shot.id)"
+                :can-review="canReviewShots"
+                :can-delete="canManageShots"
                 @delete="deletingShot = shot.id"
                 @preview="openPreview(shot.id)"
                 @approve="handleDirectorApprove(shot)"
@@ -163,6 +204,7 @@
               />
               <!-- "+" 按钮在卡片外层，不受 overflow-hidden 裁剪 -->
               <button
+                v-if="canManageShots"
                 class="absolute -right-3 top-1/4 z-20
                        w-6 h-6 rounded-full bg-bg-panel border border-brand-500 text-brand-400
                        flex items-center justify-center
@@ -177,6 +219,14 @@
                 </svg>
               </button>
             </div>
+          </div>
+
+          <div
+            v-if="store.orderedShots.length > 0 && visibleShots.length === 0"
+            class="flex flex-col items-center justify-center py-16 text-center"
+          >
+            <p class="text-ink-secondary font-medium mb-1">当前筛选没有镜头</p>
+            <p class="text-sm text-ink-muted">可以切回“全部”查看完整故事板。</p>
           </div>
         </template>
       </template>
@@ -232,18 +282,51 @@
         <div class="absolute left-1/2 top-5 -translate-x-1/2 z-10 px-4 py-2 rounded-full bg-black/40 text-white/90 text-sm backdrop-blur-sm border border-white/10 max-w-[min(90vw,720px)]">
           <div class="font-mono text-xs text-white/60 mb-0.5">
             {{ String(activePreviewIndex + 1).padStart(3, '0') }} / {{ previewShots.length }}
+            <span class="ml-2">{{ activePreviewIsVideo ? '视频' : '图片' }}</span>
+            <span v-if="!activePreviewIsVideo" class="ml-2">{{ Math.round(viewerZoom * 100) }}%</span>
           </div>
           <div class="truncate">
             {{ activePreviewShot.description || '未命名镜头' }}
           </div>
         </div>
 
-        <div class="h-full w-full flex items-center justify-center px-16 py-20">
+        <button
+          v-if="!activePreviewIsVideo"
+          class="absolute right-5 bottom-5 z-10 rounded-full px-3 py-2 bg-white/10 text-white/80 text-xs hover:bg-white/20 hover:text-white transition-colors"
+          title="重置缩放"
+          @click="resetViewerZoom"
+        >
+          重置 {{ Math.round(viewerZoom * 100) }}%
+        </button>
+
+        <div
+          class="h-full w-full overflow-hidden flex items-center justify-center px-16 py-20"
+          :class="!activePreviewIsVideo && viewerZoom > 1 ? (viewerDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'"
+          @wheel.prevent="handlePreviewWheel"
+          @mousedown="startPreviewDrag"
+          @mousemove="dragPreview"
+          @mouseup="stopPreviewDrag"
+          @mouseleave="stopPreviewDrag"
+        >
+          <video
+            v-if="activePreviewIsVideo"
+            :key="activePreviewShot.id"
+            :src="activePreviewUrl"
+            :poster="activePreviewPosterUrl || undefined"
+            class="max-w-full max-h-full rounded-xl shadow-2xl bg-black"
+            controls
+            autoplay
+            playsinline
+          />
           <img
+            v-else
             :src="activePreviewUrl"
             :alt="activePreviewShot.description || `镜头 ${activePreviewIndex + 1}`"
-            class="max-w-full max-h-full object-contain rounded-xl shadow-2xl"
-          >
+            class="w-full h-full object-contain rounded-xl shadow-2xl select-none"
+            :class="viewerDragging ? '' : 'transition-transform duration-100'"
+            :style="{ transform: `translate3d(${viewerPanX}px, ${viewerPanY}px, 0) scale(${viewerZoom})` }"
+            draggable="false"
+          />
         </div>
       </div>
     </Transition>
@@ -350,6 +433,85 @@
         </div>
       </div>
     </Transition>
+
+    <!-- 任务分配 -->
+    <Transition name="fade">
+      <div
+        v-if="assignmentDialogOpen"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+        @click.self="assignmentDialogOpen = false"
+      >
+        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-2xl">
+          <div class="flex items-start justify-between gap-4 mb-4">
+            <div>
+              <h3 class="font-semibold text-ink-primary">任务分配</h3>
+              <p class="text-sm text-ink-muted mt-1">按当前镜头顺序，把所有镜头连续分段平均分给制作人员。</p>
+            </div>
+            <button
+              class="w-8 h-8 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
+              title="关闭"
+              @click="assignmentDialogOpen = false"
+            >
+              <svg class="w-4 h-4 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <div v-if="artists.length === 0" class="rounded-lg border border-warning/30 bg-warning-bg p-4 text-sm text-warning">
+            还没有制作人员账号。请先到用户管理里新增角色为“制作人员”的用户。
+          </div>
+
+          <div v-else class="space-y-4">
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label
+                v-for="artist in artists"
+                :key="artist.id"
+                class="flex items-center gap-3 rounded-lg border border-line bg-bg-elevated p-3 text-sm"
+              >
+                <input
+                  v-model="selectedArtistIds"
+                  type="checkbox"
+                  class="accent-brand-500"
+                  :value="artist.id"
+                >
+                <span class="min-w-0">
+                  <span class="block text-ink-primary truncate">{{ artist.name }}</span>
+                  <span class="block text-xs text-ink-muted font-mono truncate">{{ artist.username }}</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs text-ink-muted mb-2">分配预览</div>
+              <div class="space-y-1">
+                <div
+                  v-for="item in assignmentPreview"
+                  :key="item.user.id"
+                  class="flex items-center justify-between gap-3 text-sm"
+                >
+                  <span class="text-ink-primary">{{ item.user.name }}</span>
+                  <span class="text-ink-muted">{{ item.count }} 个镜头</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="assignmentError" class="mt-3 text-xs text-danger">{{ assignmentError }}</div>
+
+          <div class="flex justify-end gap-3 mt-5">
+            <button class="btn-secondary" @click="assignmentDialogOpen = false">取消</button>
+            <button
+              class="btn-primary"
+              :disabled="assigning || selectedArtistIds.length === 0 || store.orderedShots.length === 0"
+              @click="autoAssignShots"
+            >
+              {{ assigning ? '分配中...' : '自动平均分配' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -365,13 +527,27 @@ import ShotTableEditor from '@/components/storyboard/ShotTableEditor.vue'
 import ShotCard from '@/components/storyboard/ShotCard.vue'
 import TogglePromptBar from '@/components/storyboard/TogglePromptBar.vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useAuthStore } from '@/stores/authStore'
 import { useProjectSync } from '@/composables/useProjectSync'
 import { assetsApi } from '@/api/assets'
-import type { Shot, ShotTableRow } from '@/types'
+import { authApi } from '@/api/auth'
+import type { AuthUser, Shot, ShotTableRow } from '@/types'
 
 const route = useRoute()
 const store = useProjectStore()
+const auth = useAuthStore()
 const projectId = computed(() => String(route.params.id ?? ''))
+const canReviewShots = computed(() => auth.canReviewShots)
+const canManageShots = computed(() => auth.canManageShots)
+type ShotFilter = 'all' | 'mine' | 'unassigned' | 'review' | 'changes_requested'
+const shotFilter = ref<ShotFilter>('all')
+const filterOptions = computed(() => [
+  { value: 'all' as ShotFilter, label: '全部' },
+  { value: 'mine' as ShotFilter, label: '我的镜头' },
+  { value: 'unassigned' as ShotFilter, label: '未分配' },
+  { value: 'review' as ShotFilter, label: '待审核' },
+  { value: 'changes_requested' as ShotFilter, label: '待修改' },
+])
 
 useProjectSync(projectId.value)
 
@@ -385,12 +561,42 @@ const customShotCode = ref('')
 const precheckDialog = ref<{ total: number; bound: Shot[]; unbound: Shot[] } | null>(null)
 const viewerOpen = ref(false)
 const activePreviewShotId = ref<string | null>(null)
+const viewerZoom = ref(1)
+const viewerPanX = ref(0)
+const viewerPanY = ref(0)
+const viewerDragging = ref(false)
+const viewerDragStart = ref({ x: 0, y: 0, panX: 0, panY: 0 })
+const assignmentDialogOpen = ref(false)
+const assigning = ref(false)
+const assignmentError = ref('')
+const artists = ref<AuthUser[]>([])
+const selectedArtistIds = ref<string[]>([])
+
+const selectedArtists = computed(() => (
+  selectedArtistIds.value
+    .map((id) => artists.value.find((artist) => artist.id === id))
+    .filter((artist): artist is AuthUser => !!artist)
+))
+
+const assignmentPreview = computed(() => {
+  const users = selectedArtists.value
+  if (users.length === 0) return []
+  const total = store.orderedShots.length
+  const base = Math.floor(total / users.length)
+  const extra = total % users.length
+  return users.map((user, index) => ({
+    user,
+    count: base + (index < extra ? 1 : 0),
+  }))
+})
 
 const previewShots = computed(() => store.orderedShots.filter((shot) => {
   const current = store.getCurrentVersion(shot)
   if (!current) return false
-  if ((current.media_type ?? 'image') !== 'image') return false
-  return !!store.getCurrentImageUrl(shot)
+  if ((current.media_type ?? 'image') === 'image') {
+    return !!store.getCurrentImageUrl(shot)
+  }
+  return !!store.getCurrentMediaUrl(shot)
 }))
 
 const activePreviewIndex = computed(() => {
@@ -404,11 +610,39 @@ const activePreviewShot = computed(() => {
 })
 
 const activePreviewUrl = computed(() => (
-  activePreviewShot.value ? store.getCurrentImageUrl(activePreviewShot.value) : null
+  activePreviewShot.value ? store.getCurrentMediaUrl(activePreviewShot.value) : null
+))
+
+const activePreviewVersion = computed(() => (
+  activePreviewShot.value ? store.getCurrentVersion(activePreviewShot.value) : null
+))
+
+const activePreviewIsVideo = computed(() => (activePreviewVersion.value?.media_type ?? 'image') === 'video')
+
+const activePreviewPosterUrl = computed(() => (
+  activePreviewShot.value && activePreviewVersion.value
+    ? store.getVersionPosterUrl(activePreviewShot.value, activePreviewVersion.value.version)
+    : null
 ))
 
 const canPreviewPrev = computed(() => activePreviewIndex.value > 0)
 const canPreviewNext = computed(() => activePreviewIndex.value >= 0 && activePreviewIndex.value < previewShots.value.length - 1)
+
+const visibleShots = computed(() => {
+  if (shotFilter.value === 'mine') {
+    return store.orderedShots.filter((shot) => shot.assignee_id && shot.assignee_id === auth.user?.id)
+  }
+  if (shotFilter.value === 'unassigned') {
+    return store.orderedShots.filter((shot) => !shot.assignee_id)
+  }
+  if (shotFilter.value === 'review') {
+    return store.orderedShots.filter((shot) => shot.review_status === 'review')
+  }
+  if (shotFilter.value === 'changes_requested') {
+    return store.orderedShots.filter((shot) => shot.review_status === 'changes_requested')
+  }
+  return store.orderedShots
+})
 
 watch(previewShots, (shots) => {
   if (!viewerOpen.value) return
@@ -438,26 +672,131 @@ function orderedShotIndex(shotId: string) {
   return idx >= 0 ? String(idx + 1).padStart(3, '0') : '-'
 }
 
+function shotDisplayIndex(shotId: string) {
+  if (!store.currentProject) return 0
+  const index = store.currentProject.shot_order.indexOf(shotId)
+  return index >= 0 ? index : 0
+}
+
+async function loadArtists() {
+  if (!canManageShots.value) return
+  const users = await authApi.listUsers()
+  artists.value = users.filter((user) => user.role === 'artist' && user.active)
+  selectedArtistIds.value = artists.value.map((artist) => artist.id)
+}
+
+async function openAssignmentDialog() {
+  assignmentError.value = ''
+  assignmentDialogOpen.value = true
+  try {
+    await loadArtists()
+  } catch (err) {
+    assignmentError.value = err instanceof Error ? err.message : '加载制作人员失败'
+  }
+}
+
+function inheritedAssignment(afterShotId: string | null) {
+  const previous = store.shots.find((shot) => shot.id === afterShotId)
+  if (!previous?.assignee_id) return undefined
+  return {
+    assignee_id: previous.assignee_id,
+    assignee_name: previous.assignee_name,
+    task_status: 'todo' as Shot['task_status'],
+  }
+}
+
+async function autoAssignShots() {
+  if (!canManageShots.value || selectedArtists.value.length === 0) return
+  assigning.value = true
+  assignmentError.value = ''
+  try {
+    let cursor = 0
+    for (const item of assignmentPreview.value) {
+      const segment = store.orderedShots.slice(cursor, cursor + item.count)
+      cursor += item.count
+      await Promise.all(segment.map((shot) => store.updateShot(shot.id, {
+        assignee_id: item.user.id,
+        assignee_name: item.user.name,
+        task_status: shot.task_status ?? 'todo',
+      })))
+    }
+    assignmentDialogOpen.value = false
+  } catch (err) {
+    assignmentError.value = err instanceof Error ? err.message : '任务分配失败'
+  } finally {
+    assigning.value = false
+  }
+}
+
 function openPreview(shotId: string) {
   const exists = previewShots.value.find((shot) => shot.id === shotId)
   if (!exists) return
   activePreviewShotId.value = shotId
+  resetViewerZoom()
   viewerOpen.value = true
 }
 
 function closePreview() {
   viewerOpen.value = false
   activePreviewShotId.value = null
+  resetViewerZoom()
 }
 
 function previewPrev() {
   if (!canPreviewPrev.value) return
   activePreviewShotId.value = previewShots.value[activePreviewIndex.value - 1]?.id ?? null
+  resetViewerZoom()
 }
 
 function previewNext() {
   if (!canPreviewNext.value) return
   activePreviewShotId.value = previewShots.value[activePreviewIndex.value + 1]?.id ?? null
+  resetViewerZoom()
+}
+
+function resetViewerZoom() {
+  viewerZoom.value = 1
+  resetViewerPan()
+}
+
+function resetViewerPan() {
+  viewerPanX.value = 0
+  viewerPanY.value = 0
+  viewerDragging.value = false
+}
+
+function clampViewerZoom(value: number) {
+  return Math.min(4, Math.max(1, value))
+}
+
+function handlePreviewWheel(event: WheelEvent) {
+  if (activePreviewIsVideo.value) return
+  const direction = event.deltaY < 0 ? 1 : -1
+  viewerZoom.value = clampViewerZoom(Number((viewerZoom.value + direction * 0.18).toFixed(2)))
+  if (viewerZoom.value === 1) resetViewerPan()
+}
+
+function startPreviewDrag(event: MouseEvent) {
+  if (activePreviewIsVideo.value || event.button !== 0 || viewerZoom.value <= 1) return
+  event.preventDefault()
+  viewerDragging.value = true
+  viewerDragStart.value = {
+    x: event.clientX,
+    y: event.clientY,
+    panX: viewerPanX.value,
+    panY: viewerPanY.value,
+  }
+}
+
+function dragPreview(event: MouseEvent) {
+  if (!viewerDragging.value) return
+  event.preventDefault()
+  viewerPanX.value = viewerDragStart.value.panX + event.clientX - viewerDragStart.value.x
+  viewerPanY.value = viewerDragStart.value.panY + event.clientY - viewerDragStart.value.y
+}
+
+function stopPreviewDrag() {
+  viewerDragging.value = false
 }
 
 function handleViewerKeydown(event: KeyboardEvent) {
@@ -493,6 +832,7 @@ onBeforeUnmount(() => {
 })
 
 async function handleSyncAssets() {
+  if (!canManageShots.value) return
   syncingAssets.value = true
   error.value = ''
   try {
@@ -518,6 +858,7 @@ async function doBatchGenerate() {
 }
 
 async function handleBatchGenerate() {
+  if (!canManageShots.value) return
   error.value = ''
   const result = store.precheckBatchGenerate()
   if (result.total === 0) {
@@ -537,9 +878,10 @@ async function confirmBatchGenerate() {
 }
 
 async function handleAddShot(afterShotId: string | null) {
+  if (!canManageShots.value) return
   addingAfter.value = afterShotId
   try {
-    await store.addShot(afterShotId)
+    await store.addShot(afterShotId, undefined, inheritedAssignment(afterShotId))
   } catch (err) {
     const apiError = err as { response?: { data?: { error?: string; message?: string } } }
     if (apiError.response?.data?.error === 'NO_SHOT_CODE_GAP') {
@@ -559,10 +901,15 @@ function suggestCustomShotCode(afterShotId: string | null) {
 }
 
 async function confirmCustomShotCode() {
+  if (!canManageShots.value) return
   if (!customCodeDialog.value || !customShotCode.value.trim()) return
   addingAfter.value = customCodeDialog.value.afterShotId
   try {
-    await store.addShot(customCodeDialog.value.afterShotId, customShotCode.value.trim())
+    await store.addShot(
+      customCodeDialog.value.afterShotId,
+      customShotCode.value.trim(),
+      inheritedAssignment(customCodeDialog.value.afterShotId)
+    )
     customCodeDialog.value = null
     customShotCode.value = ''
   } catch (err) {
@@ -574,6 +921,7 @@ async function confirmCustomShotCode() {
 }
 
 async function confirmDelete() {
+  if (!canManageShots.value) return
   if (!deletingShot.value) return
   try {
     await store.deleteShot(deletingShot.value)
@@ -585,6 +933,7 @@ async function confirmDelete() {
 }
 
 async function handleCommitTable(rows: ShotTableRow[]) {
+  if (!canManageShots.value) return
   error.value = ''
   try {
     await store.commitShotTable(rows)
@@ -594,6 +943,7 @@ async function handleCommitTable(rows: ShotTableRow[]) {
 }
 
 async function handleDirectorApprove(shot: Shot) {
+  if (!canReviewShots.value) return
   error.value = ''
   if (shot.current_version <= 0) {
     error.value = '这个镜头还没有可审核的版本'
@@ -607,6 +957,7 @@ async function handleDirectorApprove(shot: Shot) {
 }
 
 async function handleRequestChanges(shot: Shot) {
+  if (!canReviewShots.value) return
   error.value = ''
   try {
     await store.updateShot(shot.id, {

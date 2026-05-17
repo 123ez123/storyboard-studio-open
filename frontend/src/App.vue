@@ -1,5 +1,8 @@
 <template>
   <div class="flex min-h-screen bg-bg-base">
+    <router-view v-if="isLoginPage" />
+
+    <template v-else>
     <!-- 左侧边栏 -->
     <AppSidebar @newProject="showCreate = true" />
 
@@ -7,6 +10,7 @@
     <div class="flex-1 ml-12">
       <router-view />
     </div>
+    </template>
 
     <!-- 全局新建项目对话框 -->
     <Transition name="fade">
@@ -42,12 +46,15 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { useProjectStore } from '@/stores/projectStore'
 
 const router = useRouter()
+const route = useRoute()
 const store = useProjectStore()
+const isLoginPage = computed(() => route.path === '/login')
 const showCreate = ref(false)
 const newTitle = ref('')
 const newDesc = ref('')

@@ -16,6 +16,8 @@ import { videosRoutes } from './routes/videos.js'
 import { tasksRoutes } from './routes/tasks.js'
 import { assetsRoutes } from './routes/assets.js'
 import { entitiesRoutes } from './routes/entities.js'
+import { collabRoutes } from './routes/collab.js'
+import { authRoutes } from './routes/auth.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
@@ -23,6 +25,7 @@ import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handler
 import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
 import { migrateToGlobalPool } from './services/migrationService.js'
 import { broadcastLog, addLogClient } from './services/logStream.js'
+import { initializeAuthDb } from './services/authDb.js'
 import type { LogEntry } from './services/logStream.js'
 
 // 捕获应用级 console 日志并广播到 SSE
@@ -98,6 +101,7 @@ registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
 await bootstrapTaskQueue()
 startTaskWorker()
+initializeAuthDb()
 
 // 迁移资产到全局池（首次启动时执行）
 await migrateToGlobalPool()
@@ -149,6 +153,8 @@ await fastify.register(
     await app.register(tasksRoutes)
     await app.register(assetsRoutes)
     await app.register(entitiesRoutes)
+    await app.register(collabRoutes)
+    await app.register(authRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {
@@ -184,7 +190,7 @@ fastify.addHook('onClose', async () => {
 })
 
 try {
-  await fastify.listen({ port: config.port, host: '127.0.0.1' })
+  await fastify.listen({ port: config.port, host: config.host })
   console.log(`\n✅ 分镜平台后端已启动`)
   console.log(`   本机访问：http://localhost:${config.port}`)
   console.log(`   局域网访问：http://<本机IP>:${config.port}`)

@@ -68,8 +68,72 @@
     <!-- 弹性空间 -->
     <div class="flex-1" />
 
+    <!-- 用户管理（管理员） -->
+    <router-link
+      v-if="auth.isAdmin"
+      to="/admin/users"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.path === '/admin/users' }"
+      title="用户管理"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 20h5v-2a4 4 0 00-4-4h-1M9 20H4v-2a4 4 0 014-4h1m4-5a4 4 0 11-8 0 4 4 0 018 0zm8 0a3 3 0 11-6 0 3 3 0 016 0z"/>
+      </svg>
+    </router-link>
+
+    <div class="relative">
+      <button
+        class="sidebar-btn"
+        :class="{ 'sidebar-btn-active': userMenuOpen }"
+        :title="auth.user ? `${auth.user.name} · 用户菜单` : '用户菜单'"
+        @click="userMenuOpen = !userMenuOpen"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15.75 7.5a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.25a7.5 7.5 0 0115 0"/>
+        </svg>
+      </button>
+
+      <Transition name="fade">
+        <div
+          v-if="userMenuOpen"
+          class="absolute left-11 bottom-0 w-64 rounded-card border border-line bg-bg-panel shadow-card p-3 text-sm"
+        >
+          <div class="flex items-center gap-3 pb-3 border-b border-line">
+            <div class="w-9 h-9 rounded-full bg-brand-50 text-brand-400 flex items-center justify-center font-semibold">
+              {{ auth.user?.name?.slice(0, 1) || '登' }}
+            </div>
+            <div class="min-w-0">
+              <p class="font-medium text-ink-primary truncate">{{ auth.user?.name || '未登录' }}</p>
+              <p class="text-xs text-ink-muted truncate">{{ auth.user?.username || '请先登录' }}</p>
+            </div>
+          </div>
+
+          <div class="py-3 space-y-2 text-xs">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-ink-muted">角色</span>
+              <span class="text-ink-primary">{{ roleLabel }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-ink-muted">测试免登录</span>
+              <span :class="auth.devBypass ? 'text-success' : 'text-ink-muted'">
+                {{ auth.devBypass ? '已开启' : '已关闭' }}
+              </span>
+            </div>
+          </div>
+
+          <button
+            class="w-full px-3 py-2 rounded-lg text-left text-ink-secondary hover:text-ink-primary hover:bg-bg-elevated transition-colors"
+            @click="handleLogout"
+          >
+            退出登录
+          </button>
+        </div>
+      </Transition>
+    </div>
+
     <!-- 新建项目 -->
     <button
+      v-if="auth.canManageShots"
       class="sidebar-btn text-brand-400 hover:text-brand-300"
       title="新建项目"
       @click="$emit('newProject')"
@@ -82,16 +146,30 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/projectStore'
+import { useAuthStore } from '@/stores/authStore'
 
 defineEmits<{ newProject: [] }>()
 
 const route = useRoute()
+const router = useRouter()
 const store = useProjectStore()
+const auth = useAuthStore()
+const userMenuOpen = ref(false)
 const currentProjectId = computed(() => store.currentProject?.id)
 const isInProject = computed(() => route.path.includes('/project/') && !route.path.includes('/shot/'))
+const roleLabel = computed(() => {
+  if (auth.user?.role === 'admin') return '管理员'
+  if (auth.user?.role === 'director') return '导演'
+  if (auth.user?.role === 'artist') return '制作人员'
+  return '未登录'
+})
+
+watch(() => route.fullPath, () => {
+  userMenuOpen.value = false
+})
 
 function switchToCards() {
   store.storyboardViewMode = 'cards'
@@ -101,6 +179,11 @@ function switchToTable() {
 }
 function toggleAssetPanel() {
   window.dispatchEvent(new CustomEvent('toggle-asset-panel'))
+}
+async function handleLogout() {
+  userMenuOpen.value = false
+  await auth.logout()
+  router.push('/login')
 }
 </script>
 

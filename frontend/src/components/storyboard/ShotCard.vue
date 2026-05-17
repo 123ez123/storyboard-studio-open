@@ -66,13 +66,16 @@
           </span>
           <div class="flex items-center gap-1.5">
             <button
-              v-if="canPreviewImage"
+              v-if="canPreviewMedia"
               class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
                      text-white/70 hover:text-white hover:bg-black/60 transition-colors"
-              title="放大查看"
+              :title="isCurrentVideo ? '放大播放' : '放大查看'"
               @click.stop="$emit('preview')"
             >
-              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg v-if="isCurrentVideo" class="w-3 h-3 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M8 5v14l11-7z"/>
+              </svg>
+              <svg v-else class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 3h6m0 0v6m0-6l-7 7M9 21H3m0 0v-6m0 6l7-7"/>
               </svg>
             </button>
@@ -84,6 +87,7 @@
               {{ taskLabel }}
             </span>
             <button
+              v-if="canDelete"
               class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
                      text-white/60 hover:text-danger hover:bg-black/60 transition-colors"
               @click.stop="$emit('delete')"
@@ -109,14 +113,14 @@
             ✓ 已确认
           </span>
           <button
-            v-if="promptsVisible && isApproved"
+            v-if="promptsVisible && canReview && isApproved"
             class="px-2 py-1 rounded-pill bg-warning text-bg-base text-xs font-medium hover:brightness-110 transition"
             @click.stop="$emit('requestChanges')"
           >
             撤回确认
           </button>
           <button
-            v-else-if="promptsVisible && canDirectorApprove"
+            v-else-if="promptsVisible && canReview && canDirectorApprove"
             class="px-2 py-1 rounded-pill bg-success text-bg-base text-xs font-medium hover:brightness-110 transition"
             @click.stop="$emit('approve')"
           >
@@ -130,6 +134,14 @@
     <!-- 提示词区 -->
     <Transition name="fold">
       <div v-if="promptsVisible" class="px-3 pt-2 pb-3 border-t border-line">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <span class="rounded-full px-2 py-0.5 text-[10px] bg-bg-elevated text-ink-secondary border border-line truncate">
+            负责人：{{ shot.assignee_name || '未分配' }}
+          </span>
+          <span class="rounded-full px-2 py-0.5 text-[10px] bg-bg-elevated text-ink-muted border border-line">
+            {{ taskStatusLabel }}
+          </span>
+        </div>
         <p class="text-xs text-ink-muted mb-0.5">
           {{ SHOT_TYPE_LABELS[shot.shot_type] || shot.shot_type }}
           <span v-if="shot.description" class="text-ink-secondary"> — {{ shot.description }}</span>
@@ -150,7 +162,15 @@ import { useTaskBadge } from '@/composables/useTaskBadge'
 import { SHOT_TYPE_LABELS } from '@/types'
 import type { Shot, ShotVersion } from '@/types'
 
-const props = defineProps<{ shot: Shot; index: number }>()
+const props = withDefaults(defineProps<{
+  shot: Shot
+  index: number
+  canReview?: boolean
+  canDelete?: boolean
+}>(), {
+  canReview: true,
+  canDelete: true,
+})
 defineEmits<{ delete: []; preview: []; approve: []; requestChanges: [] }>()
 
 const store = useProjectStore()
@@ -165,7 +185,12 @@ const posterUrl = computed(() => {
   return current ? store.getVersionPosterUrl(props.shot, current.version) : null
 })
 const imageUrl = computed(() => store.getCurrentImageUrl(props.shot))
-const canPreviewImage = computed(() => !!imageUrl.value && !imgError.value && !!currentVersion.value && !isVideo(currentVersion.value))
+const isCurrentVideo = computed(() => !!currentVersion.value && isVideo(currentVersion.value))
+const canPreviewMedia = computed(() => {
+  if (!currentVersion.value) return false
+  if (isCurrentVideo.value) return !!mediaUrl.value
+  return !!imageUrl.value && !imgError.value
+})
 const imgError = ref(false)
 const videoEl = ref<HTMLVideoElement | null>(null)
 const shotLabel = computed(() => props.shot.shot_code || String(props.index + 1).padStart(3, '0'))
@@ -173,6 +198,12 @@ const isApproved = computed(() => props.shot.approved_version > 0 && props.shot.
 const isFailed = computed(() => task.value?.status === 'failed')
 const canDirectorApprove = computed(() => props.shot.current_version > 0 && !isApproved.value && !isGenerating.value && !isFailed.value)
 const isChangesRequested = computed(() => props.shot.review_status === 'changes_requested')
+const taskStatusLabel = computed(() => {
+  if (props.shot.task_status === 'doing') return '制作中'
+  if (props.shot.task_status === 'submitted') return '已提交'
+  if (props.shot.task_status === 'done') return '已完成'
+  return '待制作'
+})
 const reviewLabel = computed(() => {
   if (isFailed.value) return '生成失败'
   if (isGenerating.value) return '生成中'
