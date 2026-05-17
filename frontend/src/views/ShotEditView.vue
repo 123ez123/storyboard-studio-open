@@ -561,6 +561,13 @@ async function acquireEditLockIfNeeded() {
     activeEditLock.value = await collabApi.acquireLock(props.id, props.shotId, LOCK_TTL_MS)
     lockError.value = ''
     startLockHeartbeat()
+    // 第一次真正进入制作时，把任务从“待制作/待修改”推进到“制作中”。
+    if (
+      shot.value &&
+      (shot.value.task_status === 'todo' || shot.value.review_status === 'changes_requested')
+    ) {
+      await store.updateShot(props.shotId, { task_status: 'doing' })
+    }
   } catch (err) {
     activeEditLock.value = await collabApi.getLock(props.id, props.shotId).catch(() => null)
     lockError.value = err instanceof Error ? err.message : '这个镜头已被其他人占用'
@@ -693,6 +700,7 @@ async function handleSubmitReview() {
     await store.updateShot(props.shotId, {
       current_version: shot.value.current_version,
       review_status: 'review',
+      task_status: 'submitted',
     })
   } catch (e) {
     error.value = e instanceof Error ? e.message : '提交审核失败'

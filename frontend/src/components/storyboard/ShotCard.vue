@@ -66,6 +66,17 @@
           </span>
           <div class="flex items-center gap-1.5">
             <button
+              v-if="canReassign"
+              class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
+                     text-white/70 hover:text-brand-300 hover:bg-black/60 transition-colors"
+              title="重新分配"
+              @click.stop="$emit('reassign')"
+            >
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h8M8 12h5m-8 8h10a2 2 0 002-2v-1M5 20a2 2 0 01-2-2V6a2 2 0 012-2h8l5 5v3"/>
+              </svg>
+            </button>
+            <button
               v-if="canPreviewMedia"
               class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
                      text-white/70 hover:text-white hover:bg-black/60 transition-colors"
@@ -174,14 +185,16 @@ const props = withDefaults(defineProps<{
   canReview?: boolean
   canDelete?: boolean
   canEdit?: boolean
+  canReassign?: boolean
   editLock?: ShotEditLock
 }>(), {
   canReview: true,
   canDelete: true,
   canEdit: true,
+  canReassign: false,
   editLock: undefined,
 })
-defineEmits<{ delete: []; preview: []; approve: []; requestChanges: [] }>()
+defineEmits<{ delete: []; preview: []; approve: []; requestChanges: []; reassign: [] }>()
 
 const store = useProjectStore()
 const uiStore = useUIStore()

@@ -29,7 +29,7 @@ export async function videosRoutes(fastify: FastifyInstance) {
       }
 
       try {
-        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
         if (!user) return reply
         const task = await enqueueTask({
           type: 'video.generate',

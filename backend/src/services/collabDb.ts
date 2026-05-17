@@ -375,6 +375,13 @@ export function releaseEditLock(projectId: string, shotId: string, userId: strin
   return null
 }
 
+export function forceReleaseShotEditLock(projectId: string, shotId: string) {
+  cleanupExpiredLocks()
+  getDb()
+    .prepare('DELETE FROM shot_edit_locks WHERE project_id = ? AND shot_id = ?')
+    .run(projectId, shotId)
+}
+
 export function getCollabDbPath() {
   return dbPath
 }

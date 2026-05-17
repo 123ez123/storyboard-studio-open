@@ -28,6 +28,19 @@ function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
   return user
 }
 
+function requireAdminOrDirector(request: FastifyRequest, reply: FastifyReply) {
+  const user = currentUser(request)
+  if (!user) {
+    reply.code(401).send({ error: 'UNAUTHORIZED', message: '请先登录' })
+    return null
+  }
+  if (user.role !== 'admin' && user.role !== 'director') {
+    reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或导演可以查看用户列表' })
+    return null
+  }
+  return user
+}
+
 function normalizeRole(value: unknown): UserRole | null {
   return value === 'admin' || value === 'director' || value === 'artist' ? value : null
 }
@@ -61,7 +74,7 @@ export async function authRoutes(fastify: FastifyInstance) {
   })
 
   fastify.get('/users', async (request, reply) => {
-    if (!requireAdmin(request, reply)) return reply
+    if (!requireAdminOrDirector(request, reply)) return reply
     return { users: authDb.listUsers() }
   })
 

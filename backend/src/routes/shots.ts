@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import * as fs from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
-import { ensureShotEditLock, hasEditPayload } from '../services/shotLockGuard.js'
+import { requireAdmin, validateShotPatch } from '../services/shotLockGuard.js'
 import type { CreateShotBody, UpdateShotBody } from '../types/index.js'
 
 export async function shotsRoutes(fastify: FastifyInstance) {
@@ -20,6 +20,8 @@ export async function shotsRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots',
     async (request, reply) => {
       try {
+        const admin = requireAdmin(request, reply)
+        if (!admin) return reply
         const { after_shot_id, ...overrides } = request.body
         const shot = await fs.createShot(request.params.id, after_shot_id, overrides)
         broadcast('shot:created', { project_id: request.params.id, shot_id: shot.id })
@@ -55,10 +57,8 @@ export async function shotsRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId',
     async (request, reply) => {
       try {
-        if (hasEditPayload(request.body as Record<string, unknown>)) {
-          const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
-          if (!user) return reply
-        }
+        const user = await validateShotPatch(request, reply, request.params.id, request.params.shotId, request.body)
+        if (!user) return reply
         const shot = await fs.updateShot(request.params.id, request.params.shotId, request.body)
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
         return shot
@@ -73,6 +73,8 @@ export async function shotsRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId',
     async (request, reply) => {
       try {
+        const admin = requireAdmin(request, reply)
+        if (!admin) return reply
         await fs.deleteShot(request.params.id, request.params.shotId)
         broadcast('shot:deleted', { project_id: request.params.id, shot_id: request.params.shotId })
         return reply.code(204).send()

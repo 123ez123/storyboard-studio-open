@@ -198,11 +198,13 @@
                 :can-review="canReviewShots"
                 :can-delete="canManageShots"
                 :can-edit="canEditShot(shot)"
+                :can-reassign="canReassignShot(shot)"
                 :edit-lock="editLockMap.get(shot.id)"
                 @delete="deletingShot = shot.id"
                 @preview="openPreview(shot.id)"
                 @approve="handleDirectorApprove(shot)"
                 @requestChanges="handleRequestChanges(shot)"
+                @reassign="openReassignDialog(shot)"
               />
               <!-- "+" 按钮在卡片外层，不受 overflow-hidden 裁剪 -->
               <button
@@ -514,6 +516,39 @@
         </div>
       </div>
     </Transition>
+
+    <!-- 单镜头重新分配 -->
+    <Transition name="fade">
+      <div
+        v-if="reassignDialogShot"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+        @click.self="reassignDialogShot = null"
+      >
+        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-md">
+          <h3 class="font-semibold text-ink-primary mb-2">重新分配镜头</h3>
+          <p class="text-sm text-ink-muted mb-4">
+            {{ reassignDialogShot.shot_code || '当前镜头' }} · 当前负责人：{{ reassignDialogShot.assignee_name || '未分配' }}
+          </p>
+          <div v-if="editLockMap.get(reassignDialogShot.id)" class="mb-4 rounded-lg border border-warning/30 bg-warning-bg px-3 py-2 text-xs text-warning">
+            这个镜头正在由 {{ editLockMap.get(reassignDialogShot.id)?.user_name }} 编辑，重新分配会释放他的编辑占用。
+          </div>
+          <label class="label">新的制作人员</label>
+          <select v-model="reassignArtistId" class="input w-full">
+            <option value="">请选择制作人员</option>
+            <option v-for="artist in artists" :key="artist.id" :value="artist.id">
+              {{ artist.name }}（{{ artist.username }}）
+            </option>
+          </select>
+          <div v-if="assignmentError" class="mt-3 text-xs text-danger">{{ assignmentError }}</div>
+          <div class="flex justify-end gap-3 mt-5">
+            <button class="btn-secondary" @click="reassignDialogShot = null">取消</button>
+            <button class="btn-primary" :disabled="assigning || !reassignArtistId" @click="confirmReassignShot">
+              {{ assigning ? '分配中...' : '确认分配' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -542,12 +577,15 @@ const auth = useAuthStore()
 const projectId = computed(() => String(route.params.id ?? ''))
 const canReviewShots = computed(() => auth.canReviewShots)
 const canManageShots = computed(() => auth.canManageShots)
-type ShotFilter = 'all' | 'mine' | 'unassigned' | 'review' | 'changes_requested'
+type ShotFilter = 'all' | 'mine' | 'unassigned' | 'doing' | 'submitted' | 'done' | 'review' | 'changes_requested'
 const shotFilter = ref<ShotFilter>('all')
 const filterOptions = computed(() => [
   { value: 'all' as ShotFilter, label: '全部' },
   { value: 'mine' as ShotFilter, label: '我的镜头' },
   { value: 'unassigned' as ShotFilter, label: '未分配' },
+  { value: 'doing' as ShotFilter, label: '制作中' },
+  { value: 'submitted' as ShotFilter, label: '已提交' },
+  { value: 'done' as ShotFilter, label: '已完成' },
   { value: 'review' as ShotFilter, label: '待审核' },
   { value: 'changes_requested' as ShotFilter, label: '待修改' },
 ])
@@ -575,6 +613,8 @@ const assignmentError = ref('')
 const artists = ref<AuthUser[]>([])
 const selectedArtistIds = ref<string[]>([])
 const editLocks = ref<ShotEditLock[]>([])
+const reassignDialogShot = ref<Shot | null>(null)
+const reassignArtistId = ref('')
 let lockPollTimer: ReturnType<typeof setInterval> | null = null
 
 const selectedArtists = computed(() => (
@@ -640,6 +680,15 @@ const visibleShots = computed(() => {
   if (shotFilter.value === 'unassigned') {
     return store.orderedShots.filter((shot) => !shot.assignee_id)
   }
+  if (shotFilter.value === 'doing') {
+    return store.orderedShots.filter((shot) => shot.task_status === 'doing')
+  }
+  if (shotFilter.value === 'submitted') {
+    return store.orderedShots.filter((shot) => shot.task_status === 'submitted')
+  }
+  if (shotFilter.value === 'done') {
+    return store.orderedShots.filter((shot) => shot.task_status === 'done')
+  }
   if (shotFilter.value === 'review') {
     return store.orderedShots.filter((shot) => shot.review_status === 'review')
   }
@@ -674,6 +723,11 @@ function canEditShot(shot: Shot) {
   if (auth.canReviewShots) return false
   if (isShotApproved(shot)) return false
   return !!auth.user?.id && shot.assignee_id === auth.user.id
+}
+
+function canReassignShot(shot: Shot) {
+  if (auth.canManageShots) return true
+  return auth.isDirector && !isShotApproved(shot)
 }
 
 async function refreshEditLocks() {
@@ -720,10 +774,22 @@ function shotDisplayIndex(shotId: string) {
 }
 
 async function loadArtists() {
-  if (!canManageShots.value) return
+  if (!canManageShots.value && !auth.isDirector) return
   const users = await authApi.listUsers()
   artists.value = users.filter((user) => user.role === 'artist' && user.active)
   selectedArtistIds.value = artists.value.map((artist) => artist.id)
+}
+
+async function openReassignDialog(shot: Shot) {
+  if (!canReassignShot(shot)) return
+  assignmentError.value = ''
+  reassignDialogShot.value = shot
+  reassignArtistId.value = shot.assignee_id ?? ''
+  try {
+    await loadArtists()
+  } catch (err) {
+    assignmentError.value = err instanceof Error ? err.message : '加载制作人员失败'
+  }
 }
 
 async function openAssignmentDialog() {
@@ -764,6 +830,29 @@ async function autoAssignShots() {
     assignmentDialogOpen.value = false
   } catch (err) {
     assignmentError.value = err instanceof Error ? err.message : '任务分配失败'
+  } finally {
+    assigning.value = false
+  }
+}
+
+async function confirmReassignShot() {
+  if (!reassignDialogShot.value || !canReassignShot(reassignDialogShot.value)) return
+  const artist = artists.value.find((item) => item.id === reassignArtistId.value)
+  if (!artist) return
+  assigning.value = true
+  assignmentError.value = ''
+  try {
+    await store.updateShot(reassignDialogShot.value.id, {
+      assignee_id: artist.id,
+      assignee_name: artist.name,
+      task_status: 'todo',
+      review_status: reassignDialogShot.value.review_status === 'approved' ? 'todo' : reassignDialogShot.value.review_status,
+    })
+    await refreshEditLocks()
+    reassignDialogShot.value = null
+    reassignArtistId.value = ''
+  } catch (err) {
+    assignmentError.value = err instanceof Error ? err.message : '重新分配失败'
   } finally {
     assigning.value = false
   }
@@ -1007,6 +1096,7 @@ async function handleRequestChanges(shot: Shot) {
     await store.updateShot(shot.id, {
       approved_version: 0,
       review_status: 'changes_requested',
+      task_status: 'doing',
     })
   } catch (err) {
     error.value = err instanceof Error ? err.message : '退回修改失败'

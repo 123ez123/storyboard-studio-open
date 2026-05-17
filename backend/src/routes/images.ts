@@ -3,14 +3,14 @@ import * as fsService from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
 import type { GenerateImageBody } from '../types/index.js'
 import { enqueueTask } from '../queue/queue.js'
-import { ensureShotEditLock } from '../services/shotLockGuard.js'
+import { ensureShotEditLock, requireReviewer } from '../services/shotLockGuard.js'
 
 export async function imagesRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string; shotId: string }; Body: GenerateImageBody }>(
     '/projects/:id/shots/:shotId/generate',
     async (request, reply) => {
       try {
-        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
         if (!user) return reply
         const task = await enqueueTask({
           type: 'image.generate',
@@ -35,7 +35,7 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/upload',
     async (request, reply) => {
       try {
-        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
         if (!user) return reply
         const data = await request.file()
         if (!data) {
@@ -68,7 +68,7 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/inpaint',
     async (request, reply) => {
       try {
-        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
         if (!user) return reply
         const parts = request.parts()
         let imageBuffer: Buffer | null = null
@@ -117,7 +117,7 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/sketch',
     async (request, reply) => {
       try {
-        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
         if (!user) return reply
         const data = await request.file()
         if (!data) {
@@ -150,11 +150,14 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/approve/:version',
     async (request, reply) => {
       try {
+        const reviewer = requireReviewer(request, reply)
+        if (!reviewer) return reply
         const version = parseInt(request.params.version, 10)
         const shot = await fsService.updateShot(request.params.id, request.params.shotId, {
           approved_version: version,
           current_version: version,
           review_status: 'approved',
+          task_status: 'done',
         })
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
         return shot

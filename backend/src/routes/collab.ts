@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { broadcast } from '../services/sse.js'
 import { requireAuthUser } from '../services/authRequest.js'
+import { ensureCanAcquireEditLock } from '../services/shotLockGuard.js'
 import {
   acquireEditLock,
   createComment,
@@ -58,7 +59,7 @@ export async function collabRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { projectId: string; shotId: string }; Body: { ttl_ms?: number } }>(
     '/collab/projects/:projectId/shots/:shotId/lock',
     async (request, reply) => {
-      const user = requireAuthUser(request, reply)
+      const user = await ensureCanAcquireEditLock(request, reply, request.params.projectId, request.params.shotId)
       if (!user) return reply
 
       const result = acquireEditLock({
