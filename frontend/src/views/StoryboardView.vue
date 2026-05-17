@@ -198,6 +198,7 @@
                 :can-review="canReviewShots"
                 :can-delete="canManageShots"
                 :can-edit="canEditShot(shot)"
+                :edit-lock="editLockMap.get(shot.id)"
                 @delete="deletingShot = shot.id"
                 @preview="openPreview(shot.id)"
                 @approve="handleDirectorApprove(shot)"
@@ -532,7 +533,8 @@ import { useAuthStore } from '@/stores/authStore'
 import { useProjectSync } from '@/composables/useProjectSync'
 import { assetsApi } from '@/api/assets'
 import { authApi } from '@/api/auth'
-import type { AuthUser, Shot, ShotTableRow } from '@/types'
+import { collabApi } from '@/api/collab'
+import type { AuthUser, Shot, ShotEditLock, ShotTableRow } from '@/types'
 
 const route = useRoute()
 const store = useProjectStore()
@@ -572,6 +574,8 @@ const assigning = ref(false)
 const assignmentError = ref('')
 const artists = ref<AuthUser[]>([])
 const selectedArtistIds = ref<string[]>([])
+const editLocks = ref<ShotEditLock[]>([])
+let lockPollTimer: ReturnType<typeof setInterval> | null = null
 
 const selectedArtists = computed(() => (
   selectedArtistIds.value
@@ -645,6 +649,8 @@ const visibleShots = computed(() => {
   return store.orderedShots
 })
 
+const editLockMap = computed(() => new Map(editLocks.value.map((lock) => [lock.shot_id, lock])))
+
 watch(
   () => auth.user?.role,
   (role) => {
@@ -662,10 +668,21 @@ function isShotApproved(shot: Shot) {
 }
 
 function canEditShot(shot: Shot) {
+  const lock = editLockMap.value.get(shot.id)
+  if (lock && lock.user_id !== auth.user?.id) return false
   if (auth.canManageShots) return true
   if (auth.canReviewShots) return false
   if (isShotApproved(shot)) return false
   return !!auth.user?.id && shot.assignee_id === auth.user.id
+}
+
+async function refreshEditLocks() {
+  if (!projectId.value) return
+  try {
+    editLocks.value = await collabApi.listLocks(projectId.value)
+  } catch {
+    editLocks.value = []
+  }
 }
 
 watch(previewShots, (shots) => {
@@ -847,12 +864,15 @@ function onToggleAssetPanel() {
 
 onMounted(async () => {
   await store.fetchProject(projectId.value)
+  await refreshEditLocks()
+  lockPollTimer = setInterval(refreshEditLocks, 15000)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('toggle-asset-panel', onToggleAssetPanel)
   window.removeEventListener('keydown', handleViewerKeydown)
+  if (lockPollTimer) clearInterval(lockPollTimer)
 })
 
 async function handleSyncAssets() {

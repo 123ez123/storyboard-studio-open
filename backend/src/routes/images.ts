@@ -3,12 +3,15 @@ import * as fsService from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
 import type { GenerateImageBody } from '../types/index.js'
 import { enqueueTask } from '../queue/queue.js'
+import { ensureShotEditLock } from '../services/shotLockGuard.js'
 
 export async function imagesRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string; shotId: string }; Body: GenerateImageBody }>(
     '/projects/:id/shots/:shotId/generate',
     async (request, reply) => {
       try {
+        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        if (!user) return reply
         const task = await enqueueTask({
           type: 'image.generate',
           projectId: request.params.id,
@@ -32,6 +35,8 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/upload',
     async (request, reply) => {
       try {
+        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        if (!user) return reply
         const data = await request.file()
         if (!data) {
           return reply.code(400).send({ error: 'NO_FILE', message: '未找到上传文件' })
@@ -63,6 +68,8 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/inpaint',
     async (request, reply) => {
       try {
+        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        if (!user) return reply
         const parts = request.parts()
         let imageBuffer: Buffer | null = null
         let maskBuffer: Buffer | null = null
@@ -110,6 +117,8 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/sketch',
     async (request, reply) => {
       try {
+        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        if (!user) return reply
         const data = await request.file()
         if (!data) {
           return reply.code(400).send({ error: 'NO_FILE', message: '未找到草图文件' })

@@ -121,11 +121,27 @@
               <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
                 {{ shotReviewStatusLabel }}
               </span>
+              <span
+                v-if="activeEditLock"
+                class="rounded-full px-2 py-0.5 text-[11px] border border-brand-500/25 bg-brand-50 text-brand-300"
+              >
+                编辑中：{{ activeEditLock.user_name }}
+              </span>
             </div>
             <p class="mt-1 text-xs text-ink-muted">
               {{ editPermissionMessage }}
             </p>
+            <p v-if="lockError" class="mt-1 text-xs text-warning">
+              {{ lockError }}
+            </p>
           </div>
+          <button
+            v-if="canForceReleaseLock"
+            class="btn-secondary text-xs px-3 py-1.5"
+            @click="forceReleaseLock"
+          >
+            强制释放占用
+          </button>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-5 items-start">
@@ -308,7 +324,8 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useAuthStore } from '@/stores/authStore'
 import { shotsApi } from '@/api/shots'
 import { refsApi } from '@/api/references'
-import type { MaterialSource, RefAsset, Shot } from '@/types'
+import { collabApi } from '@/api/collab'
+import type { MaterialSource, RefAsset, Shot, ShotEditLock } from '@/types'
 
 type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-materials' | null
 
@@ -325,6 +342,13 @@ const activeSlot = ref<ActiveSlot>('image-materials')
 const projectAssets = ref<RefAsset[]>([])
 const showAssets = ref(false)
 const showShotNavigator = ref(false)
+const activeEditLock = ref<ShotEditLock | null>(null)
+const lockError = ref('')
+const lockLoading = ref(false)
+let lockHeartbeatTimer: ReturnType<typeof setInterval> | null = null
+
+const LOCK_TTL_MS = 45000
+const LOCK_HEARTBEAT_MS = 20000
 
 const shot = computed(
   () => localShot.value ?? store.shots.find((s) => s.id === props.shotId) ?? null
@@ -335,13 +359,26 @@ const isApproved = computed(() => {
   return shot.value.approved_version > 0 && shot.value.approved_version === shot.value.current_version
 })
 
-const canEditShot = computed(() => {
+const baseCanEditShot = computed(() => {
   if (!shot.value) return false
   if (auth.canManageShots) return true
   if (auth.canReviewShots) return false
   if (isApproved.value) return false
   return !!auth.user?.id && shot.value.assignee_id === auth.user.id
 })
+
+const ownsEditLock = computed(() => !!activeEditLock.value && activeEditLock.value.user_id === auth.user?.id)
+
+const canEditShot = computed(() => {
+  if (!baseCanEditShot.value) return false
+  if (activeEditLock.value && !ownsEditLock.value) return false
+  if (auth.canManageShots) return true
+  return ownsEditLock.value && !lockLoading.value
+})
+
+const canForceReleaseLock = computed(() => (
+  auth.canManageShots && !!activeEditLock.value && !ownsEditLock.value
+))
 
 const shotTaskStatusLabel = computed(() => {
   if (shot.value?.task_status === 'doing') return '制作中'
@@ -359,12 +396,15 @@ const shotReviewStatusLabel = computed(() => {
 
 const editPermissionMessage = computed(() => {
   if (!shot.value) return ''
-  if (auth.canManageShots) return '管理员可以处理所有镜头，用于测试、修正分配或紧急调整。'
+  if (activeEditLock.value && !ownsEditLock.value) return `这个镜头正在由 ${activeEditLock.value.user_name} 编辑，你当前只能查看。`
+  if (lockLoading.value) return '正在确认这个镜头是否可编辑...'
+  if (auth.canManageShots) return ownsEditLock.value ? '管理员已占用这个镜头，可以维护或修正内容。' : '管理员可以处理所有镜头，用于测试、修正分配或紧急调整。'
   if (auth.canReviewShots) return '导演在故事板卡片审核镜头，这里只查看制作内容。'
   if (isApproved.value) return '这个镜头已经通过导演审核，制作人员不能继续修改。'
   if (!shot.value.assignee_id) return '这个镜头还没有分配负责人，请管理员先分配任务。'
   if (shot.value.assignee_id !== auth.user?.id) return `这个镜头由 ${shot.value.assignee_name || '其他制作人员'} 负责，你当前只能查看。`
-  return '你是这个镜头的负责人，可以修改提示词、生成图片/视频并提交导演审核。'
+  if (ownsEditLock.value) return '你已占用这个镜头，可以修改提示词、生成图片/视频并提交导演审核。'
+  return '你是这个镜头的负责人，正在尝试占用编辑权限。'
 })
 
 const shotIndex = computed(() =>
@@ -478,6 +518,90 @@ function onToggleAssetPanel() {
   showAssets.value = !showAssets.value
 }
 
+function stopLockHeartbeat() {
+  if (lockHeartbeatTimer) {
+    clearInterval(lockHeartbeatTimer)
+    lockHeartbeatTimer = null
+  }
+}
+
+function startLockHeartbeat() {
+  stopLockHeartbeat()
+  lockHeartbeatTimer = setInterval(async () => {
+    if (!ownsEditLock.value) {
+      stopLockHeartbeat()
+      return
+    }
+    try {
+      activeEditLock.value = await collabApi.refreshLock(props.id, props.shotId, LOCK_TTL_MS)
+      lockError.value = ''
+    } catch (err) {
+      stopLockHeartbeat()
+      activeEditLock.value = await collabApi.getLock(props.id, props.shotId).catch(() => null)
+      lockError.value = err instanceof Error ? err.message : '编辑占用已失效'
+    }
+  }, LOCK_HEARTBEAT_MS)
+}
+
+async function refreshLockOnly() {
+  activeEditLock.value = await collabApi.getLock(props.id, props.shotId).catch(() => null)
+}
+
+async function acquireEditLockIfNeeded() {
+  stopLockHeartbeat()
+  lockError.value = ''
+  activeEditLock.value = null
+  if (!baseCanEditShot.value) {
+    await refreshLockOnly()
+    return
+  }
+
+  lockLoading.value = true
+  try {
+    activeEditLock.value = await collabApi.acquireLock(props.id, props.shotId, LOCK_TTL_MS)
+    lockError.value = ''
+    startLockHeartbeat()
+  } catch (err) {
+    activeEditLock.value = await collabApi.getLock(props.id, props.shotId).catch(() => null)
+    lockError.value = err instanceof Error ? err.message : '这个镜头已被其他人占用'
+  } finally {
+    lockLoading.value = false
+  }
+}
+
+async function releaseEditLock(shotId = props.shotId) {
+  if (!activeEditLock.value || activeEditLock.value.shot_id !== shotId || !ownsEditLock.value) return
+  const releasing = activeEditLock.value
+  stopLockHeartbeat()
+  activeEditLock.value = null
+  await collabApi.releaseLock(releasing.project_id, releasing.shot_id).catch(() => {})
+}
+
+async function forceReleaseLock() {
+  if (!canForceReleaseLock.value || !activeEditLock.value) return
+  try {
+    await collabApi.releaseLock(props.id, props.shotId, true)
+    activeEditLock.value = null
+    await acquireEditLockIfNeeded()
+  } catch (err) {
+    lockError.value = err instanceof Error ? err.message : '强制释放失败'
+  }
+}
+
+function releaseLockOnUnload() {
+  if (!activeEditLock.value || !ownsEditLock.value) return
+  const token = auth.token
+  const url = `/api/collab/projects/${activeEditLock.value.project_id}/shots/${activeEditLock.value.shot_id}/lock`
+  try {
+    fetch(url, {
+      method: 'DELETE',
+      keepalive: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+  } catch {
+  }
+}
+
 function getNavigatorCode(target: Shot) {
   const projectCode = store.currentProject?.settings.project_code
   return projectCode && target.shot_code ? `${projectCode}__${target.shot_code}` : target.shot_code || target.id
@@ -542,6 +666,7 @@ async function loadShot() {
       localShot.value = await shotsApi.get(props.id, props.shotId)
     }
     await loadAssets()
+    await acquireEditLockIfNeeded()
   } catch {
     localShot.value = null
   } finally {
@@ -554,10 +679,10 @@ watch(
   (updated) => { if (updated) localShot.value = updated }
 )
 
-watch(() => props.shotId, loadShot)
-
-watch(() => props.shotId, () => {
+watch(() => props.shotId, async (_next, previous) => {
+  await releaseEditLock(previous)
   showShotNavigator.value = false
+  await loadShot()
 })
 
 async function handleSubmitReview() {
@@ -589,10 +714,14 @@ onMounted(() => {
   void loadShot()
   window.addEventListener('ref-updated', onRefUpdated)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.addEventListener('beforeunload', releaseLockOnUnload)
 })
 
 onBeforeUnmount(() => {
+  void releaseEditLock()
+  stopLockHeartbeat()
   window.removeEventListener('ref-updated', onRefUpdated)
   window.removeEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.removeEventListener('beforeunload', releaseLockOnUnload)
 })
 </script>

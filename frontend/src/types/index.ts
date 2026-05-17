@@ -28,6 +28,17 @@ export interface AuthUser {
   updated_at: string
 }
 
+export interface ShotEditLock {
+  project_id: string
+  shot_id: string
+  user_id: string
+  user_name: string
+  user_role: UserRole
+  locked_at: string
+  heartbeat_at: string
+  expires_at: string
+}
+
 export interface TaskEventPayload {
   task_id: string
   project_id: string

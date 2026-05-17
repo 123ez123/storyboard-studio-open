@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import * as fs from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
+import { ensureShotEditLock, hasEditPayload } from '../services/shotLockGuard.js'
 import type { CreateShotBody, UpdateShotBody } from '../types/index.js'
 
 export async function shotsRoutes(fastify: FastifyInstance) {
@@ -54,6 +55,10 @@ export async function shotsRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId',
     async (request, reply) => {
       try {
+        if (hasEditPayload(request.body as Record<string, unknown>)) {
+          const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+          if (!user) return reply
+        }
         const shot = await fs.updateShot(request.params.id, request.params.shotId, request.body)
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
         return shot

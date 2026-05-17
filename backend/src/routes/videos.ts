@@ -3,6 +3,7 @@ import { config } from '../config.js'
 import { enqueueTask } from '../queue/queue.js'
 import type { MaterialSource } from '../types/index.js'
 import type { VideoAspectRatio, VideoGenerateMode, VideoModel } from '../services/videoGenerator.js'
+import { ensureShotEditLock } from '../services/shotLockGuard.js'
 
 export async function videosRoutes(fastify: FastifyInstance) {
   fastify.post<{
@@ -28,6 +29,8 @@ export async function videosRoutes(fastify: FastifyInstance) {
       }
 
       try {
+        const user = ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        if (!user) return reply
         const task = await enqueueTask({
           type: 'video.generate',
           projectId: request.params.id,

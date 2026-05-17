@@ -142,6 +142,12 @@
             {{ taskStatusLabel }}
           </span>
         </div>
+        <div
+          v-if="editLock"
+          class="mb-2 rounded-lg border border-brand-500/25 bg-brand-50 px-2 py-1 text-[10px] text-brand-300"
+        >
+          编辑中：{{ editLock.user_name }}
+        </div>
         <p class="text-xs text-ink-muted mb-0.5">
           {{ SHOT_TYPE_LABELS[shot.shot_type] || shot.shot_type }}
           <span v-if="shot.description" class="text-ink-secondary"> — {{ shot.description }}</span>
@@ -160,7 +166,7 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useTaskBadge } from '@/composables/useTaskBadge'
 import { SHOT_TYPE_LABELS } from '@/types'
-import type { Shot, ShotVersion } from '@/types'
+import type { Shot, ShotEditLock, ShotVersion } from '@/types'
 
 const props = withDefaults(defineProps<{
   shot: Shot
@@ -168,10 +174,12 @@ const props = withDefaults(defineProps<{
   canReview?: boolean
   canDelete?: boolean
   canEdit?: boolean
+  editLock?: ShotEditLock
 }>(), {
   canReview: true,
   canDelete: true,
   canEdit: true,
+  editLock: undefined,
 })
 defineEmits<{ delete: []; preview: []; approve: []; requestChanges: [] }>()
 

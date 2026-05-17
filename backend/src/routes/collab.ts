@@ -1,12 +1,18 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { broadcast } from '../services/sse.js'
+import { requireAuthUser } from '../services/authRequest.js'
 import {
+  acquireEditLock,
   createComment,
   findUser,
+  getEditLock,
   getShotState,
+  listEditLocks,
   listComments,
   listUsers,
   loginUser,
+  refreshEditLock,
+  releaseEditLock,
   updateShotState,
   type ReviewStatus,
   type UserRole,
@@ -34,6 +40,90 @@ export async function collabRoutes(fastify: FastifyInstance) {
     }
     return loginUser(name, role)
   })
+
+  fastify.get<{ Params: { projectId: string } }>(
+    '/collab/projects/:projectId/locks',
+    async (request) => {
+      return { locks: listEditLocks(request.params.projectId) }
+    }
+  )
+
+  fastify.get<{ Params: { projectId: string; shotId: string } }>(
+    '/collab/projects/:projectId/shots/:shotId/lock',
+    async (request) => {
+      return { lock: getEditLock(request.params.projectId, request.params.shotId) }
+    }
+  )
+
+  fastify.post<{ Params: { projectId: string; shotId: string }; Body: { ttl_ms?: number } }>(
+    '/collab/projects/:projectId/shots/:shotId/lock',
+    async (request, reply) => {
+      const user = requireAuthUser(request, reply)
+      if (!user) return reply
+
+      const result = acquireEditLock({
+        projectId: request.params.projectId,
+        shotId: request.params.shotId,
+        user,
+        ttlMs: request.body.ttl_ms,
+      })
+      broadcast('shot:lock-updated', {
+        project_id: request.params.projectId,
+        shot_id: request.params.shotId,
+        lock: result.lock,
+      })
+      if (!result.ok) {
+        return reply.code(409).send({
+          error: 'SHOT_LOCKED',
+          message: `这个镜头正在由 ${result.lock.user_name} 编辑`,
+          lock: result.lock,
+        })
+      }
+      return { lock: result.lock }
+    }
+  )
+
+  fastify.patch<{ Params: { projectId: string; shotId: string }; Body: { ttl_ms?: number } }>(
+    '/collab/projects/:projectId/shots/:shotId/lock',
+    async (request, reply) => {
+      const user = requireAuthUser(request, reply)
+      if (!user) return reply
+      const lock = refreshEditLock({
+        projectId: request.params.projectId,
+        shotId: request.params.shotId,
+        userId: user.id,
+        ttlMs: request.body.ttl_ms,
+      })
+      if (!lock) {
+        return reply.code(409).send({ error: 'LOCK_LOST', message: '编辑锁已失效，请刷新页面后重试' })
+      }
+      broadcast('shot:lock-updated', {
+        project_id: request.params.projectId,
+        shot_id: request.params.shotId,
+        lock,
+      })
+      return { lock }
+    }
+  )
+
+  fastify.delete<{ Params: { projectId: string; shotId: string }; Querystring: { force?: string } }>(
+    '/collab/projects/:projectId/shots/:shotId/lock',
+    async (request, reply) => {
+      const user = requireAuthUser(request, reply)
+      if (!user) return reply
+      const force = user.role === 'admin' && request.query.force === 'true'
+      const lock = releaseEditLock(request.params.projectId, request.params.shotId, user.id, force)
+      if (lock) {
+        return reply.code(403).send({ error: 'LOCK_OWNED_BY_OTHER', message: `这个镜头正在由 ${lock.user_name} 编辑`, lock })
+      }
+      broadcast('shot:lock-updated', {
+        project_id: request.params.projectId,
+        shot_id: request.params.shotId,
+        lock: null,
+      })
+      return { ok: true }
+    }
+  )
 
   fastify.get<{ Params: { projectId: string; shotId: string } }>(
     '/collab/projects/:projectId/shots/:shotId/state',

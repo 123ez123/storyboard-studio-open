@@ -41,6 +41,17 @@ export interface ShotComment {
   updated_at: string
 }
 
+export interface ShotEditLock {
+  project_id: string
+  shot_id: string
+  user_id: string
+  user_name: string
+  user_role: UserRole
+  locked_at: string
+  heartbeat_at: string
+  expires_at: string
+}
+
 const dbDir = path.join(config.projectsDir.replace(/\//g, path.sep), '.collab')
 const dbPath = path.join(dbDir, 'storyboard-collab.sqlite')
 
@@ -48,6 +59,10 @@ let db: Database.Database | null = null
 
 function nowIso() {
   return new Date().toISOString()
+}
+
+function futureIso(ms: number) {
+  return new Date(Date.now() + ms).toISOString()
 }
 
 function getDb() {
@@ -98,7 +113,26 @@ function migrate(database: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_shot_comments_lookup
       ON shot_comments(project_id, shot_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS shot_edit_locks (
+      project_id TEXT NOT NULL,
+      shot_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_role TEXT NOT NULL CHECK(user_role IN ('director', 'artist', 'admin')),
+      locked_at TEXT NOT NULL,
+      heartbeat_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      PRIMARY KEY(project_id, shot_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_shot_edit_locks_project
+      ON shot_edit_locks(project_id, expires_at);
   `)
+}
+
+function cleanupExpiredLocks() {
+  getDb().prepare('DELETE FROM shot_edit_locks WHERE expires_at <= ?').run(nowIso())
 }
 
 export function listUsers(): CollabUser[] {
@@ -245,6 +279,100 @@ export function createComment(input: {
     created_at: timestamp,
     updated_at: timestamp,
   }
+}
+
+export function listEditLocks(projectId: string): ShotEditLock[] {
+  cleanupExpiredLocks()
+  return getDb()
+    .prepare(`
+      SELECT project_id, shot_id, user_id, user_name, user_role, locked_at, heartbeat_at, expires_at
+      FROM shot_edit_locks
+      WHERE project_id = ?
+      ORDER BY locked_at ASC
+    `)
+    .all(projectId) as ShotEditLock[]
+}
+
+export function getEditLock(projectId: string, shotId: string): ShotEditLock | null {
+  cleanupExpiredLocks()
+  return (getDb()
+    .prepare(`
+      SELECT project_id, shot_id, user_id, user_name, user_role, locked_at, heartbeat_at, expires_at
+      FROM shot_edit_locks
+      WHERE project_id = ? AND shot_id = ?
+    `)
+    .get(projectId, shotId) as ShotEditLock | undefined) ?? null
+}
+
+export function acquireEditLock(input: {
+  projectId: string
+  shotId: string
+  user: { id: string; name: string; role: UserRole }
+  ttlMs?: number
+}): { ok: true; lock: ShotEditLock } | { ok: false; lock: ShotEditLock } {
+  cleanupExpiredLocks()
+  const current = getEditLock(input.projectId, input.shotId)
+  if (current && current.user_id !== input.user.id) {
+    return { ok: false, lock: current }
+  }
+
+  const timestamp = nowIso()
+  const ttl = Math.max(15000, input.ttlMs ?? 45000)
+  const lock: ShotEditLock = {
+    project_id: input.projectId,
+    shot_id: input.shotId,
+    user_id: input.user.id,
+    user_name: input.user.name,
+    user_role: input.user.role,
+    locked_at: current?.locked_at ?? timestamp,
+    heartbeat_at: timestamp,
+    expires_at: futureIso(ttl),
+  }
+  getDb()
+    .prepare(`
+      INSERT INTO shot_edit_locks (project_id, shot_id, user_id, user_name, user_role, locked_at, heartbeat_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, shot_id) DO UPDATE SET
+        user_id = excluded.user_id,
+        user_name = excluded.user_name,
+        user_role = excluded.user_role,
+        heartbeat_at = excluded.heartbeat_at,
+        expires_at = excluded.expires_at
+    `)
+    .run(lock.project_id, lock.shot_id, lock.user_id, lock.user_name, lock.user_role, lock.locked_at, lock.heartbeat_at, lock.expires_at)
+  return { ok: true, lock }
+}
+
+export function refreshEditLock(input: {
+  projectId: string
+  shotId: string
+  userId: string
+  ttlMs?: number
+}): ShotEditLock | null {
+  cleanupExpiredLocks()
+  const current = getEditLock(input.projectId, input.shotId)
+  if (!current || current.user_id !== input.userId) return null
+  const timestamp = nowIso()
+  const expiresAt = futureIso(Math.max(15000, input.ttlMs ?? 45000))
+  getDb()
+    .prepare(`
+      UPDATE shot_edit_locks
+      SET heartbeat_at = ?, expires_at = ?
+      WHERE project_id = ? AND shot_id = ? AND user_id = ?
+    `)
+    .run(timestamp, expiresAt, input.projectId, input.shotId, input.userId)
+  return { ...current, heartbeat_at: timestamp, expires_at: expiresAt }
+}
+
+export function releaseEditLock(projectId: string, shotId: string, userId: string, force = false) {
+  cleanupExpiredLocks()
+  const current = getEditLock(projectId, shotId)
+  if (!current) return null
+  if (!force && current.user_id !== userId) return current
+  getDb()
+    .prepare('DELETE FROM shot_edit_locks WHERE project_id = ? AND shot_id = ?')
+    .run(projectId, shotId)
+  return null
 }
 
 export function getCollabDbPath() {
