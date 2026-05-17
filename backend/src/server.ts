@@ -18,6 +18,7 @@ import { assetsRoutes } from './routes/assets.js'
 import { entitiesRoutes } from './routes/entities.js'
 import { collabRoutes } from './routes/collab.js'
 import { authRoutes } from './routes/auth.js'
+import { systemLogsRoutes } from './routes/systemLogs.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
@@ -27,6 +28,7 @@ import { migrateToGlobalPool } from './services/migrationService.js'
 import { broadcastLog, addLogClient } from './services/logStream.js'
 import { initializeAuthDb } from './services/authDb.js'
 import type { LogEntry } from './services/logStream.js'
+import { recordSystemLog } from './services/systemLog.js'
 
 // 捕获应用级 console 日志并广播到 SSE
 const _log = console.log.bind(console)
@@ -93,6 +95,15 @@ fastify.addHook('onError', (_request, _reply, error, done) => {
     level: 'error',
     message: error.message,
   })
+  recordSystemLog({
+    request: _request,
+    level: 'error',
+    category: 'system',
+    action: 'api_error',
+    result: 'failed',
+    message: '接口执行异常',
+    raw_error: error,
+  })
   done()
 })
 
@@ -155,6 +166,7 @@ await fastify.register(
     await app.register(entitiesRoutes)
     await app.register(collabRoutes)
     await app.register(authRoutes)
+    await app.register(systemLogsRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {

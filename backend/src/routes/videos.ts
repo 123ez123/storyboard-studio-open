@@ -4,6 +4,7 @@ import { enqueueTask } from '../queue/queue.js'
 import type { MaterialSource } from '../types/index.js'
 import type { VideoAspectRatio, VideoGenerateMode, VideoModel } from '../services/videoGenerator.js'
 import { ensureShotEditLock } from '../services/shotLockGuard.js'
+import { recordSystemLog } from '../services/systemLog.js'
 
 export async function videosRoutes(fastify: FastifyInstance) {
   fastify.post<{
@@ -25,6 +26,17 @@ export async function videosRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId/videos/generate',
     async (request, reply) => {
       if (!config.video.enabled) {
+        recordSystemLog({
+          request,
+          level: 'warn',
+          category: 'generation',
+          action: 'enqueue_video',
+          result: 'blocked',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '视频生成被阻止',
+          cn_message: '视频生成功能当前未启用，需要在后端配置中打开。',
+        })
         return reply.code(503).send({ error: 'VIDEO_DISABLED', message: '视频生成功能未启用' })
       }
 
@@ -42,9 +54,34 @@ export async function videosRoutes(fastify: FastifyInstance) {
           },
         })
 
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'generation',
+          action: 'enqueue_video',
+          result: 'running',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          task_id: task.id,
+          message: '视频生成任务已提交',
+          cn_message: '制作人员提交了视频生成任务，任务已进入队列。',
+          detail: { model: request.body.model, mode: request.body.mode },
+        })
         return reply.code(202).send({ taskId: task.id, status: task.status, video_enabled: config.video.enabled })
       } catch (err) {
         const msg = err instanceof Error ? err.message : '视频生成失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'generation',
+          action: 'enqueue_video',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '视频生成任务提交失败',
+          raw_error: err,
+        })
         return reply.code(500).send({ error: 'VIDEO_GENERATE_FAILED', message: msg })
       }
     }

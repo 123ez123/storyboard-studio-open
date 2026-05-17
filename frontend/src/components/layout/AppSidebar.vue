@@ -81,6 +81,19 @@
       </svg>
     </router-link>
 
+    <!-- 运行日志（管理员） -->
+    <router-link
+      v-if="auth.isAdmin"
+      to="/admin/logs"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.path === '/admin/logs' }"
+      title="运行日志"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 5h16M4 12h16M4 19h10"/>
+      </svg>
+    </router-link>
+
     <div class="relative">
       <button
         class="sidebar-btn"

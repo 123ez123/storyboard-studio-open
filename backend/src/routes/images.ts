@@ -4,6 +4,7 @@ import { broadcast } from '../services/sse.js'
 import type { GenerateImageBody } from '../types/index.js'
 import { enqueueTask } from '../queue/queue.js'
 import { ensureShotEditLock, requireReviewer } from '../services/shotLockGuard.js'
+import { recordSystemLog } from '../services/systemLog.js'
 
 export async function imagesRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string; shotId: string }; Body: GenerateImageBody }>(
@@ -23,9 +24,33 @@ export async function imagesRoutes(fastify: FastifyInstance) {
           },
         })
 
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'generation',
+          action: 'enqueue_image',
+          result: 'running',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          task_id: task.id,
+          message: '图片生成任务已提交',
+          cn_message: '制作人员提交了图片生成任务，任务已进入队列。',
+        })
         return reply.code(202).send({ taskId: task.id, status: task.status })
       } catch (err) {
         const msg = err instanceof Error ? err.message : '生成失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'generation',
+          action: 'enqueue_image',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '图片生成任务提交失败',
+          raw_error: err,
+        })
         return reply.code(500).send({ error: 'GENERATE_FAILED', message: msg })
       }
     }
@@ -56,9 +81,32 @@ export async function imagesRoutes(fastify: FastifyInstance) {
         )
 
         const updatedShot = await fsService.readShot(request.params.id, request.params.shotId)
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'generation',
+          action: 'upload_image',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '上传图片版本成功',
+          cn_message: `上传了镜头图片版本 v${version}。`,
+        })
         return { version, shot: updatedShot }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '上传失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'generation',
+          action: 'upload_image',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '上传图片版本失败',
+          raw_error: err,
+        })
         return reply.code(500).send({ error: 'UPLOAD_FAILED', message: msg })
       }
     }
@@ -105,9 +153,33 @@ export async function imagesRoutes(fastify: FastifyInstance) {
           },
         })
 
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'generation',
+          action: 'enqueue_inpaint',
+          result: 'running',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          task_id: task.id,
+          message: '局部重绘任务已提交',
+          cn_message: '制作人员提交了局部重绘任务，任务已进入队列。',
+        })
         return reply.code(202).send({ taskId: task.id, status: task.status })
       } catch (err) {
         const msg = err instanceof Error ? err.message : '局部重绘失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'generation',
+          action: 'enqueue_inpaint',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '局部重绘任务提交失败',
+          raw_error: err,
+        })
         return reply.code(500).send({ error: 'INPAINT_FAILED', message: msg })
       }
     }
@@ -138,9 +210,32 @@ export async function imagesRoutes(fastify: FastifyInstance) {
         )
 
         const updatedShot = await fsService.readShot(request.params.id, request.params.shotId)
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'generation',
+          action: 'save_sketch',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '保存草图版本成功',
+          cn_message: `保存了草图版本 v${version}。`,
+        })
         return { version, shot: updatedShot }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '草图保存失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'generation',
+          action: 'save_sketch',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '保存草图版本失败',
+          raw_error: err,
+        })
         return reply.code(500).send({ error: 'SKETCH_FAILED', message: msg })
       }
     }
@@ -160,8 +255,31 @@ export async function imagesRoutes(fastify: FastifyInstance) {
           task_status: 'done',
         })
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
+        recordSystemLog({
+          request,
+          user: reviewer,
+          level: 'info',
+          category: 'review',
+          action: 'approve_shot',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '导演审核通过',
+          cn_message: `导演确认通过镜头版本 v${version}。`,
+        })
         return shot
-      } catch {
+      } catch (err) {
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'review',
+          action: 'approve_shot',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '导演审核失败',
+          raw_error: err,
+        })
         return reply.code(404).send({ error: 'NOT_FOUND', message: '镜头不存在' })
       }
     }

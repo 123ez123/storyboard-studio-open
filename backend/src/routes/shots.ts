@@ -3,6 +3,7 @@ import * as fs from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
 import { requireAdmin, validateShotPatch } from '../services/shotLockGuard.js'
 import type { CreateShotBody, UpdateShotBody } from '../types/index.js'
+import { recordSystemLog } from '../services/systemLog.js'
 
 export async function shotsRoutes(fastify: FastifyInstance) {
   // 获取项目所有镜头
@@ -25,9 +26,31 @@ export async function shotsRoutes(fastify: FastifyInstance) {
         const { after_shot_id, ...overrides } = request.body
         const shot = await fs.createShot(request.params.id, after_shot_id, overrides)
         broadcast('shot:created', { project_id: request.params.id, shot_id: shot.id })
+        recordSystemLog({
+          request,
+          user: admin,
+          level: 'info',
+          category: 'shot',
+          action: 'create_shot',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: shot.id,
+          message: '新建镜头成功',
+          cn_message: `新建镜头 ${shot.shot_code || shot.id}。`,
+        })
         return reply.code(201).send(shot)
       } catch (err) {
         const msg = err instanceof Error ? err.message : '创建失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'shot',
+          action: 'create_shot',
+          result: 'failed',
+          project_id: request.params.id,
+          message: '新建镜头失败',
+          raw_error: err,
+        })
         if (msg === 'NO_SHOT_CODE_GAP') {
           return reply.code(409).send({ error: 'NO_SHOT_CODE_GAP', message: '当前两个镜头编号之间没有可用编号，请自定义镜头号' })
         }
@@ -61,8 +84,32 @@ export async function shotsRoutes(fastify: FastifyInstance) {
         if (!user) return reply
         const shot = await fs.updateShot(request.params.id, request.params.shotId, request.body)
         broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'shot',
+          action: 'update_shot',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '更新镜头成功',
+          cn_message: `更新镜头 ${shot.shot_code || shot.id}。`,
+          detail: { fields: Object.keys(request.body ?? {}) },
+        })
         return shot
-      } catch {
+      } catch (err) {
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'shot',
+          action: 'update_shot',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '更新镜头失败',
+          raw_error: err,
+        })
         return reply.code(404).send({ error: 'NOT_FOUND', message: '镜头不存在' })
       }
     }
@@ -77,8 +124,31 @@ export async function shotsRoutes(fastify: FastifyInstance) {
         if (!admin) return reply
         await fs.deleteShot(request.params.id, request.params.shotId)
         broadcast('shot:deleted', { project_id: request.params.id, shot_id: request.params.shotId })
+        recordSystemLog({
+          request,
+          user: admin,
+          level: 'warn',
+          category: 'shot',
+          action: 'delete_shot',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '删除镜头成功',
+          cn_message: `删除镜头 ${request.params.shotId}。`,
+        })
         return reply.code(204).send()
-      } catch {
+      } catch (err) {
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'shot',
+          action: 'delete_shot',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '删除镜头失败',
+          raw_error: err,
+        })
         return reply.code(404).send({ error: 'NOT_FOUND', message: '镜头不存在' })
       }
     }

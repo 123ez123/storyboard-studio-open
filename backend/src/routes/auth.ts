@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { config } from '../config.js'
 import * as authDb from '../services/authDb.js'
 import type { AuthUser, UserRole } from '../services/authDb.js'
+import { recordSystemLog } from '../services/systemLog.js'
 
 type AuthRequest = FastifyRequest & { currentUser?: AuthUser }
 
@@ -58,18 +59,59 @@ export async function authRoutes(fastify: FastifyInstance) {
     const username = request.body?.username?.trim()
     const password = request.body?.password ?? ''
     if (!username || !password) {
+      recordSystemLog({
+        request,
+        level: 'warn',
+        category: 'auth',
+        action: 'login',
+        result: 'failed',
+        message: '登录失败：缺少账号或密码',
+        cn_message: '用户登录时没有填写账号或密码。',
+        detail: { username },
+      })
       return reply.code(400).send({ error: 'MISSING_LOGIN', message: '请输入账号和密码' })
     }
 
     const result = authDb.login(username, password)
     if (!result) {
+      recordSystemLog({
+        request,
+        level: 'warn',
+        category: 'auth',
+        action: 'login',
+        result: 'failed',
+        message: '登录失败：账号或密码错误',
+        cn_message: '有人尝试登录，但账号或密码不正确。',
+        detail: { username },
+      })
       return reply.code(401).send({ error: 'LOGIN_FAILED', message: '账号或密码错误' })
     }
+    recordSystemLog({
+      request,
+      user: result.user,
+      level: 'info',
+      category: 'auth',
+      action: 'login',
+      result: 'success',
+      message: '用户登录成功',
+      cn_message: `${result.user.name} 登录了系统。`,
+    })
     return result
   })
 
   fastify.post('/auth/logout', async (request) => {
+    const user = currentUser(request)
     authDb.logout(bearerToken(request))
+    recordSystemLog({
+      request,
+      user,
+      level: 'info',
+      category: 'auth',
+      action: 'logout',
+      result: 'success',
+      message: '用户退出登录',
+      cn_message: `${user?.name ?? '未知用户'} 退出了系统。`,
+    })
     return { ok: true }
   })
 
@@ -93,11 +135,31 @@ export async function authRoutes(fastify: FastifyInstance) {
 
     try {
       const user = authDb.createUser({ name, username, password, role, active: request.body.active })
+      recordSystemLog({
+        request,
+        level: 'info',
+        category: 'user',
+        action: 'create_user',
+        result: 'success',
+        message: '新增用户成功',
+        cn_message: `管理员新增了用户 ${user.name}（${user.username}）。`,
+        detail: { user_id: user.id, role: user.role, active: user.active },
+      })
       return { user }
     } catch (err) {
       const message = err instanceof Error && err.message.includes('UNIQUE')
         ? '账号已存在'
         : err instanceof Error ? err.message : '创建用户失败'
+      recordSystemLog({
+        request,
+        level: 'error',
+        category: 'user',
+        action: 'create_user',
+        result: 'failed',
+        message: '新增用户失败',
+        raw_error: err,
+        detail: { username, role },
+      })
       return reply.code(400).send({ error: 'CREATE_USER_FAILED', message })
     }
   })
@@ -125,11 +187,31 @@ export async function authRoutes(fastify: FastifyInstance) {
         active: request.body.active,
       })
       if (!user) return reply.code(404).send({ error: 'USER_NOT_FOUND', message: '用户不存在' })
+      recordSystemLog({
+        request,
+        level: 'info',
+        category: 'user',
+        action: 'update_user',
+        result: 'success',
+        message: '更新用户成功',
+        cn_message: `管理员更新了用户 ${user.name}（${user.username}）。`,
+        detail: { user_id: user.id, role: user.role, active: user.active },
+      })
       return { user }
     } catch (err) {
       const message = err instanceof Error && err.message.includes('UNIQUE')
         ? '账号已存在'
         : err instanceof Error ? err.message : '更新用户失败'
+      recordSystemLog({
+        request,
+        level: 'error',
+        category: 'user',
+        action: 'update_user',
+        result: 'failed',
+        message: '更新用户失败',
+        raw_error: err,
+        detail: { target_user_id: request.params.id },
+      })
       return reply.code(400).send({ error: 'UPDATE_USER_FAILED', message })
     }
   })

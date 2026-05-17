@@ -17,6 +17,31 @@ export interface TaskRecord {
 }
 
 export type UserRole = 'admin' | 'director' | 'artist'
+export type SystemLogLevel = 'info' | 'warn' | 'error'
+export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'system'
+export type SystemLogResult = 'success' | 'failed' | 'blocked' | 'running'
+
+export interface SystemLogRecord {
+  id: string
+  created_at: string
+  level: SystemLogLevel
+  category: SystemLogCategory
+  action: string
+  result: SystemLogResult
+  message: string
+  cn_message: string
+  raw_error?: string
+  user_id?: string
+  user_name?: string
+  user_role?: UserRole
+  project_id?: string
+  shot_id?: string
+  task_id?: string
+  method?: string
+  url?: string
+  status_code?: number
+  detail?: Record<string, unknown>
+}
 
 export interface AuthUser {
   id: string

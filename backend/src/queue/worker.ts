@@ -6,6 +6,7 @@ import {
 } from './queue.js'
 import { broadcast, broadcastTask } from '../services/sse.js'
 import type { TaskRecord } from './types.js'
+import { recordSystemLog } from '../services/systemLog.js'
 
 export interface TaskWorkerHandlerContext {
   task: TaskRecord
@@ -91,6 +92,17 @@ async function runTask(task: TaskRecord) {
       return
     }
     emitTaskEvent(runningTask)
+    recordSystemLog({
+      level: 'info',
+      category: runningTask.type.startsWith('video') ? 'generation' : 'task',
+      action: 'task_started',
+      result: 'running',
+      project_id: runningTask.projectId,
+      shot_id: runningTask.shotId,
+      task_id: runningTask.id,
+      message: `任务开始执行：${runningTask.type}`,
+      cn_message: '任务队列开始执行这个任务。',
+    })
 
     const handler = handlers.get(task.type)
     if (!handler) {
@@ -125,6 +137,17 @@ async function runTask(task: TaskRecord) {
     })
     if (finishedTask) {
       emitTaskEvent(finishedTask)
+      recordSystemLog({
+        level: 'info',
+        category: finishedTask.type.startsWith('video') || finishedTask.type.startsWith('image') ? 'generation' : 'task',
+        action: 'task_done',
+        result: 'success',
+        project_id: finishedTask.projectId,
+        shot_id: finishedTask.shotId,
+        task_id: finishedTask.id,
+        message: `任务执行完成：${finishedTask.type}`,
+        cn_message: '任务已经成功完成，相关镜头结果已保存。',
+      })
       if (finishedTask.shotId) {
         broadcast('shot:updated', { project_id: finishedTask.projectId, shot_id: finishedTask.shotId })
       }
@@ -141,6 +164,17 @@ async function runTask(task: TaskRecord) {
       })
       if (cancelledTask) {
         emitTaskEvent(cancelledTask)
+        recordSystemLog({
+          level: 'warn',
+          category: 'task',
+          action: 'task_cancelled',
+          result: 'blocked',
+          project_id: cancelledTask.projectId,
+          shot_id: cancelledTask.shotId,
+          task_id: cancelledTask.id,
+          message: `任务已取消：${cancelledTask.type}`,
+          raw_error: message,
+        })
       }
       return
     }
@@ -155,6 +189,17 @@ async function runTask(task: TaskRecord) {
       })
       if (retriedTask) {
         emitTaskEvent(retriedTask)
+        recordSystemLog({
+          level: 'warn',
+          category: 'task',
+          action: 'task_retry_wait',
+          result: 'running',
+          project_id: retriedTask.projectId,
+          shot_id: retriedTask.shotId,
+          task_id: retriedTask.id,
+          message: `任务失败，准备重试：${retriedTask.type}`,
+          raw_error: message,
+        })
       }
       return
     }
@@ -166,6 +211,17 @@ async function runTask(task: TaskRecord) {
     })
     if (failedTask) {
       emitTaskEvent(failedTask)
+      recordSystemLog({
+        level: 'error',
+        category: failedTask.type.startsWith('video') || failedTask.type.startsWith('image') ? 'generation' : 'task',
+        action: 'task_failed',
+        result: 'failed',
+        project_id: failedTask.projectId,
+        shot_id: failedTask.shotId,
+        task_id: failedTask.id,
+        message: `任务执行失败：${failedTask.type}`,
+        raw_error: message,
+      })
     }
   } finally {
     runningControllers.delete(task.id)

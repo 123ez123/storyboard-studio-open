@@ -21,6 +21,12 @@ const routes: RouteRecordRaw[] = [
     meta: { admin: true },
   },
   {
+    path: '/admin/logs',
+    name: 'SystemLogs',
+    component: () => import('@/views/SystemLogsView.vue'),
+    meta: { admin: true },
+  },
+  {
     path: '/project/:id',
     name: 'Storyboard',
     component: () => import('@/views/StoryboardView.vue'),
