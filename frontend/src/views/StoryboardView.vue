@@ -18,6 +18,16 @@
       <template #actions>
         <TogglePromptBar />
         <button
+          v-if="store.orderedShots.length > 0"
+          class="btn-secondary flex items-center gap-1.5 text-xs px-3 py-1.5"
+          @click="openTaskOverview"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 5h16M4 12h10M4 19h7"/>
+          </svg>
+          任务概览
+        </button>
+        <button
           v-if="canManageShots"
           class="btn-secondary flex items-center gap-1.5 text-xs px-3 py-1.5"
           @click="openAssignmentDialog"
@@ -158,12 +168,20 @@
                 v-for="option in filterOptions"
                 :key="option.value"
                 class="px-3 py-1.5 rounded-full text-xs border transition-colors"
-                :class="shotFilter === option.value
+                :class="!focusedAssigneeId && shotFilter === option.value
                   ? 'bg-brand-50 text-brand-400 border-brand-500/30'
                   : 'bg-bg-elevated text-ink-secondary border-line hover:text-ink-primary hover:border-line-hover'"
-                @click="shotFilter = option.value"
+                @click="applyShotFilter(option.value)"
               >
                 {{ option.label }}
+              </button>
+              <button
+                v-if="focusedAssigneeName"
+                class="px-3 py-1.5 rounded-full text-xs border border-warning/30 bg-warning-bg text-warning hover:border-warning/60 transition-colors"
+                title="清除负责人筛选"
+                @click="clearAssigneeFocus"
+              >
+                负责人：{{ focusedAssigneeName }} ×
               </button>
             </div>
             <div class="text-xs text-ink-muted">
@@ -331,6 +349,99 @@
             :style="{ transform: `translate3d(${viewerPanX}px, ${viewerPanY}px, 0) scale(${viewerZoom})` }"
             draggable="false"
           />
+        </div>
+      </div>
+    </Transition>
+
+    <!-- 任务概览：只读取现有镜头、负责人和占用状态，不额外写入数据 -->
+    <Transition name="fade">
+      <div
+        v-if="taskOverviewOpen"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+        @click.self="taskOverviewOpen = false"
+      >
+        <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-5xl max-h-[86vh] overflow-hidden flex flex-col">
+          <div class="flex items-start justify-between gap-4 px-6 py-5 border-b border-line">
+            <div>
+              <h3 class="font-semibold text-ink-primary">任务概览</h3>
+              <p class="text-sm text-ink-muted mt-1">快速查看镜头状态、人员工作量和当前编辑占用。</p>
+            </div>
+            <button
+              class="w-8 h-8 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
+              title="关闭"
+              @click="taskOverviewOpen = false"
+            >
+              <svg class="w-4 h-4 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="overflow-y-auto px-6 py-5 space-y-5">
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <button
+                v-for="item in taskSummaryCards"
+                :key="item.key"
+                class="rounded-lg border border-line bg-bg-elevated p-4 text-left hover:border-brand-500/40 hover:bg-brand-50/20 transition-colors"
+                @click="applyOverviewFilter(item.filter)"
+              >
+                <div class="text-xs text-ink-muted">{{ item.label }}</div>
+                <div class="mt-2 text-2xl font-semibold text-ink-primary">{{ item.count }}</div>
+                <div class="mt-1 text-xs text-ink-muted">{{ item.hint }}</div>
+              </button>
+            </div>
+
+            <div class="rounded-lg border border-line bg-bg-elevated overflow-hidden">
+              <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-line">
+                <div>
+                  <h4 class="text-sm font-medium text-ink-primary">人员工作量</h4>
+                  <p class="text-xs text-ink-muted mt-0.5">点击负责人可以只看他的镜头。</p>
+                </div>
+                <button class="text-xs text-brand-400 hover:text-brand-300" @click="applyOverviewFilter('all')">
+                  查看全部
+                </button>
+              </div>
+
+              <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                  <thead class="bg-bg-panel/80 text-xs text-ink-muted">
+                    <tr>
+                      <th class="text-left font-medium px-4 py-3">负责人</th>
+                      <th class="text-right font-medium px-3 py-3">总数</th>
+                      <th class="text-right font-medium px-3 py-3">待制作</th>
+                      <th class="text-right font-medium px-3 py-3">制作中</th>
+                      <th class="text-right font-medium px-3 py-3">已提交</th>
+                      <th class="text-right font-medium px-3 py-3">待审核</th>
+                      <th class="text-right font-medium px-3 py-3">待修改</th>
+                      <th class="text-right font-medium px-3 py-3">已完成</th>
+                      <th class="text-right font-medium px-3 py-3">编辑中</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="row in assigneeOverviewRows"
+                      :key="row.id"
+                      class="border-t border-line hover:bg-bg-panel/70 transition-colors cursor-pointer"
+                      @click="focusAssignee(row.id)"
+                    >
+                      <td class="px-4 py-3">
+                        <div class="font-medium text-ink-primary">{{ row.name }}</div>
+                        <div class="text-xs text-ink-muted font-mono">{{ row.username }}</div>
+                      </td>
+                      <td class="px-3 py-3 text-right text-ink-primary font-medium">{{ row.total }}</td>
+                      <td class="px-3 py-3 text-right text-ink-secondary">{{ row.todo }}</td>
+                      <td class="px-3 py-3 text-right text-ink-secondary">{{ row.doing }}</td>
+                      <td class="px-3 py-3 text-right text-ink-secondary">{{ row.submitted }}</td>
+                      <td class="px-3 py-3 text-right text-ink-secondary">{{ row.review }}</td>
+                      <td class="px-3 py-3 text-right text-warning">{{ row.changesRequested }}</td>
+                      <td class="px-3 py-3 text-right text-success">{{ row.done }}</td>
+                      <td class="px-3 py-3 text-right text-brand-400">{{ row.locked }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </Transition>
@@ -577,7 +688,7 @@ const auth = useAuthStore()
 const projectId = computed(() => String(route.params.id ?? ''))
 const canReviewShots = computed(() => auth.canReviewShots)
 const canManageShots = computed(() => auth.canManageShots)
-type ShotFilter = 'all' | 'mine' | 'unassigned' | 'doing' | 'submitted' | 'done' | 'review' | 'changes_requested'
+type ShotFilter = 'all' | 'mine' | 'unassigned' | 'doing' | 'submitted' | 'done' | 'review' | 'changes_requested' | 'locked'
 const shotFilter = ref<ShotFilter>('all')
 const filterOptions = computed(() => [
   { value: 'all' as ShotFilter, label: '全部' },
@@ -588,6 +699,7 @@ const filterOptions = computed(() => [
   { value: 'done' as ShotFilter, label: '已完成' },
   { value: 'review' as ShotFilter, label: '待审核' },
   { value: 'changes_requested' as ShotFilter, label: '待修改' },
+  { value: 'locked' as ShotFilter, label: '编辑中' },
 ])
 
 useProjectSync(projectId.value)
@@ -608,6 +720,7 @@ const viewerPanY = ref(0)
 const viewerDragging = ref(false)
 const viewerDragStart = ref({ x: 0, y: 0, panX: 0, panY: 0 })
 const assignmentDialogOpen = ref(false)
+const taskOverviewOpen = ref(false)
 const assigning = ref(false)
 const assignmentError = ref('')
 const artists = ref<AuthUser[]>([])
@@ -615,6 +728,7 @@ const selectedArtistIds = ref<string[]>([])
 const editLocks = ref<ShotEditLock[]>([])
 const reassignDialogShot = ref<Shot | null>(null)
 const reassignArtistId = ref('')
+const focusedAssigneeId = ref<string | null>(null)
 let lockPollTimer: ReturnType<typeof setInterval> | null = null
 
 const selectedArtists = computed(() => (
@@ -673,7 +787,106 @@ const activePreviewPosterUrl = computed(() => (
 const canPreviewPrev = computed(() => activePreviewIndex.value > 0)
 const canPreviewNext = computed(() => activePreviewIndex.value >= 0 && activePreviewIndex.value < previewShots.value.length - 1)
 
+const editLockMap = computed(() => new Map(editLocks.value.map((lock) => [lock.shot_id, lock])))
+
+const focusedAssigneeName = computed(() => {
+  if (!focusedAssigneeId.value) return ''
+  if (focusedAssigneeId.value === 'unassigned') return '未分配'
+  const shot = store.orderedShots.find((item) => item.assignee_id === focusedAssigneeId.value)
+  return shot?.assignee_name ?? artists.value.find((artist) => artist.id === focusedAssigneeId.value)?.name ?? '未知人员'
+})
+
+const taskOverview = computed(() => {
+  const shots = store.orderedShots
+  return {
+    total: shots.length,
+    unassigned: shots.filter((shot) => !shot.assignee_id).length,
+    todo: shots.filter((shot) => (shot.task_status ?? 'todo') === 'todo').length,
+    doing: shots.filter((shot) => shot.task_status === 'doing').length,
+    submitted: shots.filter((shot) => shot.task_status === 'submitted').length,
+    done: shots.filter((shot) => shot.task_status === 'done').length,
+    review: shots.filter((shot) => shot.review_status === 'review').length,
+    changesRequested: shots.filter((shot) => shot.review_status === 'changes_requested').length,
+    locked: shots.filter((shot) => editLockMap.value.has(shot.id)).length,
+  }
+})
+
+const taskSummaryCards = computed(() => [
+  { key: 'total', label: '总镜头', count: taskOverview.value.total, hint: '查看全部镜头', filter: 'all' as ShotFilter },
+  { key: 'unassigned', label: '未分配', count: taskOverview.value.unassigned, hint: '还没有负责人', filter: 'unassigned' as ShotFilter },
+  { key: 'doing', label: '制作中', count: taskOverview.value.doing, hint: '正在精修的镜头', filter: 'doing' as ShotFilter },
+  { key: 'submitted', label: '已提交', count: taskOverview.value.submitted, hint: '等待导演确认', filter: 'submitted' as ShotFilter },
+  { key: 'review', label: '待审核', count: taskOverview.value.review, hint: '导演需要处理', filter: 'review' as ShotFilter },
+  { key: 'changes', label: '待修改', count: taskOverview.value.changesRequested, hint: '导演退回返修', filter: 'changes_requested' as ShotFilter },
+  { key: 'done', label: '已完成', count: taskOverview.value.done, hint: '制作流程完成', filter: 'done' as ShotFilter },
+  { key: 'locked', label: '编辑中', count: taskOverview.value.locked, hint: '当前被占用', filter: 'locked' as ShotFilter },
+])
+
+const assigneeOverviewRows = computed(() => {
+  const rows = new Map<string, {
+    id: string
+    name: string
+    username: string
+    total: number
+    todo: number
+    doing: number
+    submitted: number
+    done: number
+    review: number
+    changesRequested: number
+    locked: number
+  }>()
+
+  function ensureRow(id: string, name: string, username = '') {
+    if (!rows.has(id)) {
+      rows.set(id, {
+        id,
+        name,
+        username,
+        total: 0,
+        todo: 0,
+        doing: 0,
+        submitted: 0,
+        done: 0,
+        review: 0,
+        changesRequested: 0,
+        locked: 0,
+      })
+    }
+    return rows.get(id)!
+  }
+
+  artists.value.forEach((artist) => ensureRow(artist.id, artist.name, artist.username))
+
+  store.orderedShots.forEach((shot) => {
+    const id = shot.assignee_id || 'unassigned'
+    const row = ensureRow(id, shot.assignee_name || '未分配', id === 'unassigned' ? 'unassigned' : '')
+    row.total += 1
+    const taskStatus = shot.task_status ?? 'todo'
+    if (taskStatus === 'todo') row.todo += 1
+    if (taskStatus === 'doing') row.doing += 1
+    if (taskStatus === 'submitted') row.submitted += 1
+    if (taskStatus === 'done') row.done += 1
+    if (shot.review_status === 'review') row.review += 1
+    if (shot.review_status === 'changes_requested') row.changesRequested += 1
+    if (editLockMap.value.has(shot.id)) row.locked += 1
+  })
+
+  // 有任务的人排在前面，未分配行也保留，方便快速发现漏分配的镜头。
+  return Array.from(rows.values()).sort((a, b) => {
+    if (a.id === 'unassigned') return -1
+    if (b.id === 'unassigned') return 1
+    return b.total - a.total || a.name.localeCompare(b.name)
+  })
+})
+
 const visibleShots = computed(() => {
+  if (focusedAssigneeId.value) {
+    if (focusedAssigneeId.value === 'unassigned') {
+      return store.orderedShots.filter((shot) => !shot.assignee_id)
+    }
+    return store.orderedShots.filter((shot) => shot.assignee_id === focusedAssigneeId.value)
+  }
   if (shotFilter.value === 'mine') {
     return store.orderedShots.filter((shot) => shot.assignee_id && shot.assignee_id === auth.user?.id)
   }
@@ -695,10 +908,11 @@ const visibleShots = computed(() => {
   if (shotFilter.value === 'changes_requested') {
     return store.orderedShots.filter((shot) => shot.review_status === 'changes_requested')
   }
+  if (shotFilter.value === 'locked') {
+    return store.orderedShots.filter((shot) => editLockMap.value.has(shot.id))
+  }
   return store.orderedShots
 })
-
-const editLockMap = computed(() => new Map(editLocks.value.map((lock) => [lock.shot_id, lock])))
 
 watch(
   () => auth.user?.role,
@@ -711,6 +925,37 @@ watch(
   },
   { immediate: true }
 )
+
+function applyShotFilter(filter: ShotFilter) {
+  focusedAssigneeId.value = null
+  shotFilter.value = filter
+}
+
+function applyOverviewFilter(filter: ShotFilter) {
+  applyShotFilter(filter)
+  taskOverviewOpen.value = false
+}
+
+async function openTaskOverview() {
+  taskOverviewOpen.value = true
+  if (artists.value.length > 0 || (!canManageShots.value && !auth.isDirector)) return
+  try {
+    await loadArtists()
+  } catch {
+    // 概览不依赖完整用户表；加载失败时仍然用镜头里保存的负责人姓名展示。
+  }
+}
+
+function focusAssignee(assigneeId: string) {
+  focusedAssigneeId.value = assigneeId
+  shotFilter.value = 'all'
+  taskOverviewOpen.value = false
+}
+
+function clearAssigneeFocus() {
+  focusedAssigneeId.value = null
+  shotFilter.value = 'all'
+}
 
 function isShotApproved(shot: Shot) {
   return shot.approved_version > 0 && shot.approved_version === shot.current_version
