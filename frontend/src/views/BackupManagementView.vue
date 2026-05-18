@@ -91,7 +91,7 @@
               <button
                 class="btn-secondary text-xs px-3 py-1.5"
                 :disabled="restoringId === backup.id || !backup.restorable"
-                @click="restoreBackup(backup)"
+                @click="openRestoreDialog(backup)"
               >
                 {{ restoringId === backup.id ? '恢复中...' : '恢复' }}
               </button>
@@ -124,6 +124,91 @@
         <div v-if="error" class="px-5 py-3 border-t border-line text-sm text-danger">{{ error }}</div>
       </section>
     </main>
+
+    <Transition name="fade">
+      <div
+        v-if="restoreTarget"
+        class="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        @click.self="closeRestoreDialog"
+      >
+        <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-xl p-6">
+          <div class="flex items-start justify-between gap-4 mb-5">
+            <div>
+              <h3 class="font-semibold text-ink-primary">确认恢复数据</h3>
+              <p class="text-sm text-ink-muted mt-1">恢复会覆盖结构数据，请确认这是你想要回到的恢复点。</p>
+            </div>
+            <button class="modal-close" title="关闭" @click="closeRestoreDialog">×</button>
+          </div>
+
+          <div class="rounded-lg border border-warning/25 bg-warning-bg p-4 text-sm text-warning mb-4">
+            恢复前系统会自动保存当前状态，生成一个新的“恢复前保护”恢复点。
+          </div>
+
+          <div class="grid gap-3 text-sm">
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs text-ink-muted">恢复项目</div>
+              <div class="mt-1 text-ink-primary">{{ restoreTarget.project_title || restoreTarget.project_id || '全局用户数据' }}</div>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="rounded-lg border border-line bg-bg-elevated p-3">
+                <div class="text-xs text-ink-muted">恢复点时间</div>
+                <div class="mt-1 text-ink-primary">{{ formatTime(restoreTarget.created_at) }}</div>
+              </div>
+              <div class="rounded-lg border border-line bg-bg-elevated p-3">
+                <div class="text-xs text-ink-muted">恢复原因</div>
+                <div class="mt-1 text-ink-primary">{{ reasonLabel(restoreTarget.reason) }}</div>
+              </div>
+            </div>
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs text-ink-muted">恢复说明</div>
+              <div class="mt-1 text-ink-primary">{{ restoreTarget.note }}</div>
+            </div>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2 mt-4">
+            <div class="rounded-lg border border-success/25 bg-success/10 p-3">
+              <div class="text-xs font-medium text-success mb-2">会覆盖</div>
+              <ul class="space-y-1 text-sm text-ink-secondary">
+                <li v-if="restoreTarget.includes_project">项目结构数据</li>
+                <li v-if="restoreTarget.includes_project">镜头信息和审核状态</li>
+                <li v-if="restoreTarget.includes_auth">用户账号数据库</li>
+              </ul>
+            </div>
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs font-medium text-ink-muted mb-2">不会覆盖</div>
+              <ul class="space-y-1 text-sm text-ink-secondary">
+                <li>图片文件本体</li>
+                <li>视频文件本体</li>
+                <li>素材库原始文件</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mt-5">
+            <label class="label">请输入“确认恢复”</label>
+            <input
+              v-model="restoreConfirmText"
+              class="input"
+              placeholder="确认恢复"
+              @keyup.enter="confirmRestore"
+            >
+          </div>
+
+          <div v-if="restoreError" class="mt-3 text-xs text-danger">{{ restoreError }}</div>
+
+          <div class="flex justify-end gap-3 mt-5">
+            <button class="btn-secondary" :disabled="Boolean(restoringId)" @click="closeRestoreDialog">取消</button>
+            <button
+              class="btn-primary"
+              :disabled="restoreConfirmText.trim() !== RESTORE_CONFIRM_TEXT || Boolean(restoringId)"
+              @click="confirmRestore"
+            >
+              {{ restoringId ? '恢复中...' : '确认恢复' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -139,6 +224,9 @@ const creating = ref(false)
 const restoringId = ref('')
 const error = ref('')
 const message = ref('')
+const restoreTarget = ref<BackupMeta | null>(null)
+const restoreConfirmText = ref('')
+const restoreError = ref('')
 const filters = reactive({
   projectId: '',
 })
@@ -160,6 +248,7 @@ const REASON_LABELS: Record<BackupReason, string> = {
   shot_review: '导演审核',
   user_management: '用户管理',
 }
+const RESTORE_CONFIRM_TEXT = '确认恢复'
 
 function reasonLabel(reason: BackupReason) {
   return REASON_LABELS[reason] ?? reason
@@ -203,18 +292,40 @@ async function createManualBackup() {
   }
 }
 
-async function restoreBackup(backup: BackupMeta) {
-  const ok = window.confirm(`确定恢复这个恢复点吗？\n\n${backup.note}\n${formatTime(backup.created_at)}\n\n恢复前系统会自动保存当前状态。`)
-  if (!ok) return
+function openRestoreDialog(backup: BackupMeta) {
+  restoreTarget.value = backup
+  restoreConfirmText.value = ''
+  restoreError.value = ''
+  error.value = ''
+  message.value = ''
+}
+
+function closeRestoreDialog() {
+  if (restoringId.value) return
+  restoreTarget.value = null
+  restoreConfirmText.value = ''
+  restoreError.value = ''
+}
+
+async function confirmRestore() {
+  if (!restoreTarget.value) return
+  if (restoreConfirmText.value.trim() !== RESTORE_CONFIRM_TEXT) {
+    restoreError.value = '请输入“确认恢复”后再继续'
+    return
+  }
+  const backup = restoreTarget.value
   restoringId.value = backup.id
   error.value = ''
   message.value = ''
+  restoreError.value = ''
   try {
     const result = await backupsApi.restore(backup.id)
     message.value = `恢复完成，恢复前状态已保存为：${result.safety_backup.id}`
+    restoreTarget.value = null
+    restoreConfirmText.value = ''
     await loadBackups()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '恢复失败'
+    restoreError.value = err instanceof Error ? err.message : '恢复失败'
   } finally {
     restoringId.value = ''
   }
@@ -222,3 +333,9 @@ async function restoreBackup(backup: BackupMeta) {
 
 onMounted(loadBackups)
 </script>
+
+<style scoped>
+.modal-close {
+  @apply w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors;
+}
+</style>
