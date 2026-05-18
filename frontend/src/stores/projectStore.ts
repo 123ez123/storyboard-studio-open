@@ -7,6 +7,20 @@ import { entitiesApi } from '@/api/entities'
 import { useTaskStore } from '@/stores/taskStore'
 import type { MaterialSource, Project, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop, ReferenceMode } from '@/types'
 
+function uniqueMaterialSources(materials: MaterialSource[]) {
+  const seen = new Set<string>()
+  return materials.filter((item) => {
+    const key = item.kind === 'asset'
+      ? `asset:${item.asset_id}`
+      : item.kind === 'asset-catalog-file'
+        ? `catalog:${item.file_id}`
+        : `version:${item.version}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export const useProjectStore = defineStore('project', () => {
   const taskStore = useTaskStore()
   const projects = ref<ProjectSummary[]>([])
@@ -271,6 +285,10 @@ export const useProjectStore = defineStore('project', () => {
     const ids: string[] = []
     const materials: MaterialSource[] = []
 
+    for (const fileId of shot.asset_catalog_file_ids ?? []) {
+      materials.push({ kind: 'asset-catalog-file', file_id: fileId })
+    }
+
     if (shot.scene_id) {
       const scene = scenes.find((s) => s.id === shot.scene_id)
       if (scene?.asset_ids?.length) {
@@ -306,11 +324,12 @@ export const useProjectStore = defineStore('project', () => {
       }
     }
 
-    const referenceMode: ReferenceMode = materials.length > 3 ? 'light' : 'full'
+    const uniqueMaterials = uniqueMaterialSources(materials)
+    const referenceMode: ReferenceMode = uniqueMaterials.length > 3 ? 'light' : 'full'
 
     return {
       referenceIds: ids.length > 0 ? ids : undefined,
-      materials: materials.length > 0 ? materials : undefined,
+      materials: uniqueMaterials.length > 0 ? uniqueMaterials : undefined,
       referenceMode,
     }
   }

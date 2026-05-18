@@ -23,11 +23,53 @@ function contextText(row: ShotTableRow) {
   return normalizeName(`${row.description} ${row.dialogue} ${row.prompt}`)
 }
 
+function explicitCharacterText(row: ShotTableRow) {
+  return normalizeName(`${row.description} ${row.dialogue}`)
+}
+
 function entityNames(entity: AssetEntityDetail) {
   return [
     entity.display_name,
     ...entity.aliases.map((alias) => alias.alias),
   ].map(normalizeName).filter(Boolean)
+}
+
+function characterNames(character: Character) {
+  return [character.name].map(normalizeName).filter(Boolean)
+}
+
+function findExplicitCharacters(row: ShotTableRow, characters: Character[]) {
+  const text = explicitCharacterText(row)
+  if (!text) return []
+  return characters.filter((character) => (
+    characterNames(character).some((name) => name.length >= 2 && text.includes(name))
+  ))
+}
+
+function defaultVariantId(character: Character) {
+  return character.default_variant_id
+    ?? character.variants.find((variant) => variant.id === character.default_variant_id)?.id
+    ?? character.variants[0]?.id
+}
+
+function syncExplicitCharacterBindings(row: ShotTableRow, characters: Character[]) {
+  const explicitCharacters = findExplicitCharacters(row, characters)
+  if (explicitCharacters.length === 0) return
+
+  const explicitIds = new Set(explicitCharacters.map((character) => character.id))
+
+  // 中文说明：LLM 有时会把“贵影操控的剪纸精灵”误写成贵影。
+  // 如果镜头描述/对白已经明确出现了角色名，就以明写的角色为准，减少自动绑定串角色。
+  row.character_bindings = row.character_bindings.filter((binding) => explicitIds.has(binding.character_id))
+
+  const existingIds = new Set(row.character_bindings.map((binding) => binding.character_id))
+  for (const character of explicitCharacters) {
+    if (existingIds.has(character.id)) continue
+    row.character_bindings.push({
+      character_id: character.id,
+      variant_id: defaultVariantId(character),
+    })
+  }
 }
 
 function matchEntity(sourceName: string | undefined, rowContext: string, candidates: AssetEntityDetail[]) {
@@ -106,6 +148,7 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
       prop_asset_bindings: { ...(row.prop_asset_bindings ?? {}) },
       asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
     }
+    syncExplicitCharacterBindings(next, projectEntities.characters)
     const ctx = contextText(next)
     let rowBoundCount = 0
 

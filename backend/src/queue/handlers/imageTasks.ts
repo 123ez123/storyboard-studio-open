@@ -142,6 +142,20 @@ function uniqueAssetIds(ids: string[]) {
   return Array.from(new Set(ids))
 }
 
+function uniqueMaterials(materials: MaterialSource[]) {
+  const seen = new Set<string>()
+  return materials.filter((item) => {
+    const key = item.kind === 'asset'
+      ? `asset:${item.asset_id}`
+      : item.kind === 'asset-catalog-file'
+        ? `catalog:${item.file_id}`
+        : `version:${item.version}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 function findFallbackRefsByEntity(refs: RefAsset[], type: RefAsset['type'], entityKeys: string[]) {
   if (!entityKeys.length) return []
   const keySet = new Set(entityKeys.filter(Boolean).map((key) => key.trim().toLowerCase()))
@@ -227,6 +241,10 @@ function deriveMaterialsFromShot(
 ): MaterialSource[] | undefined {
   const materials: MaterialSource[] = []
 
+  for (const fileId of shot.asset_catalog_file_ids ?? []) {
+    materials.push({ kind: 'asset-catalog-file', file_id: fileId })
+  }
+
   for (const assetId of resolveSceneAssetIds(shot, globalEntities, refs)) {
     materials.push({ kind: 'asset', asset_id: assetId })
   }
@@ -247,13 +265,8 @@ function deriveMaterialsFromShot(
     }
   }
 
-  const uniqueMaterials = uniqueAssetIds(
-    materials
-      .filter((item): item is Extract<MaterialSource, { kind: 'asset' }> => item.kind === 'asset')
-      .map((item) => item.asset_id)
-  ).map((assetId) => ({ kind: 'asset', asset_id: assetId } satisfies MaterialSource))
-
-  return uniqueMaterials.length > 0 ? uniqueMaterials : undefined
+  const unique = uniqueMaterials(materials)
+  return unique.length > 0 ? unique : undefined
 }
 
 interface ImageGenerateTaskPayload {

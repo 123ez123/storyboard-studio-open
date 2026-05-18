@@ -197,7 +197,14 @@
                   :readonly="!canEditShot"
                   @assign="handleAssignMaterial"
                 />
-                <PromptEditor :shot="shot" :readonly="!canEditShot"/>
+                <PromptEditor
+                  :shot="shot"
+                  :assets="projectAssets"
+                  :catalog-assets="catalogAssets"
+                  :image-materials="shot.generation_context?.image.materials ?? []"
+                  :readonly="!canEditShot"
+                  @update-image-materials="updateImageMaterials"
+                />
                 <GenerateControls
                   :shot="shot"
                   :assets="projectAssets"
