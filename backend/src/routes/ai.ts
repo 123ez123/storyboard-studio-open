@@ -212,6 +212,8 @@ export async function aiRoutes(fastify: FastifyInstance) {
           prop_asset_bindings: row.prop_asset_bindings,
           reference_ids: row.reference_asset_ids,
           asset_catalog_file_ids: row.asset_catalog_file_ids,
+          asset_binding_status: row.asset_binding_status,
+          asset_binding_note: row.asset_binding_note,
         })
         createdShotIds.push(shot.id)
         createdShots.push(shot)

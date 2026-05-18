@@ -1,4 +1,5 @@
 export type AssetType = 'character' | 'scene' | 'prop'
+export type AssetBindingStatus = 'unbound' | 'auto' | 'confirmed' | 'needs_review'
 
 export interface RefAsset {
   id: string
@@ -66,6 +67,8 @@ export interface ShotTableRow {
   prompt: string
   reference_asset_ids: string[]
   asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
   level: string
   confirmed: boolean
 }
@@ -150,6 +153,8 @@ export interface Shot {
     asset_variant_id?: string
   }>
   asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
   created_at: string
   updated_at: string
 }

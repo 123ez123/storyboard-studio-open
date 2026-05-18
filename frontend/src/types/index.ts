@@ -85,6 +85,7 @@ export type AssetCatalogType = 'character' | 'scene' | 'prop' | 'costume' | 'eff
 export type AssetVariantType = 'costume' | 'state' | 'time' | 'damage' | 'transformation' | 'weather' | 'style' | 'default'
 export type AssetFileType = 'image' | 'video' | 'model' | 'texture' | 'reference' | 'other'
 export type AssetFileStatus = 'draft' | 'approved' | 'deprecated'
+export type AssetBindingStatus = 'unbound' | 'auto' | 'confirmed' | 'needs_review'
 
 export interface AssetCatalogAlias {
   id: string
@@ -233,6 +234,8 @@ export interface ShotTableRow {
   prompt: string
   reference_asset_ids: string[]
   asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
   level: string
   confirmed: boolean
 }
@@ -331,6 +334,8 @@ export interface Shot {
     asset_variant_id?: string
   }>
   asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
   created_at: string
   updated_at: string
 }

@@ -138,6 +138,8 @@ function normalizeShot(raw: unknown): Shot {
     prop_ids: s.prop_ids ?? [],
     prop_asset_bindings: s.prop_asset_bindings ?? {},
     asset_catalog_file_ids: s.asset_catalog_file_ids ?? [],
+    asset_binding_status: s.asset_binding_status ?? 'unbound',
+    asset_binding_note: s.asset_binding_note ?? '',
     created_at: s.created_at ?? new Date().toISOString(),
     updated_at: s.updated_at ?? new Date().toISOString(),
   }
@@ -347,6 +349,8 @@ export async function writeNewShot(
     prop_ids: overrides.prop_ids ?? [],
     prop_asset_bindings: overrides.prop_asset_bindings ?? {},
     asset_catalog_file_ids: overrides.asset_catalog_file_ids ?? [],
+    asset_binding_status: overrides.asset_binding_status ?? 'unbound',
+    asset_binding_note: overrides.asset_binding_note ?? '',
     created_at: now,
     updated_at: now,
   }

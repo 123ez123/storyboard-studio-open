@@ -5,8 +5,14 @@
         <div class="label mb-0">本镜头资产</div>
         <p class="mt-1 text-xs text-ink-muted">来自分镜表格的资产库绑定，可一键加入当前生成槽位</p>
       </div>
-      <span class="text-xs text-ink-muted">{{ boundItems.length }} 个</span>
+      <div class="flex items-center gap-2">
+        <span class="rounded-full px-2 py-0.5 text-[10px]" :class="assetBindingStatusClass(shot.asset_binding_status)">
+          {{ assetBindingStatusLabel(shot.asset_binding_status) }}
+        </span>
+        <span class="text-xs text-ink-muted">{{ boundItems.length }} 个</span>
+      </div>
     </div>
+    <p v-if="shot.asset_binding_note" class="text-xs text-ink-muted">{{ shot.asset_binding_note }}</p>
 
     <div v-if="boundItems.length" class="space-y-2">
       <button
@@ -102,6 +108,20 @@ function typeLabel(type: AssetCatalogType) {
 
 function fileTypeLabel(type: AssetFileType) {
   return FILE_TYPE_LABELS[type]
+}
+
+function assetBindingStatusLabel(status?: Shot['asset_binding_status']) {
+  if (status === 'confirmed') return '人工确认'
+  if (status === 'auto') return '自动匹配'
+  if (status === 'needs_review') return '需要检查'
+  return '未绑定'
+}
+
+function assetBindingStatusClass(status?: Shot['asset_binding_status']) {
+  if (status === 'confirmed') return 'bg-success-bg text-success border border-success/25'
+  if (status === 'auto') return 'bg-brand-50 text-brand-300 border border-brand-500/25'
+  if (status === 'needs_review') return 'bg-warning-bg text-warning border border-warning/25'
+  return 'bg-bg-elevated text-ink-muted border border-line'
 }
 
 function toMaterial(fileId: string): MaterialSource {

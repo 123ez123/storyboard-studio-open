@@ -107,6 +107,7 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
       asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
     }
     const ctx = contextText(next)
+    let rowBoundCount = 0
 
     // 这里做的是“预绑定”：自动填一个最可能的资产，后续在分镜表格里仍然可以人工修改。
     const scene = projectEntities.scenes.find((item) => item.id === next.scene_id)
@@ -115,6 +116,7 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
       next.scene_asset_entity_id = matchedScene.id
       next.scene_asset_variant_id = chooseVariant(matchedScene, ctx)
       boundCount++
+      rowBoundCount++
     }
 
     for (const binding of next.character_bindings) {
@@ -124,6 +126,7 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
         binding.asset_entity_id = matchedCharacter.id
         binding.asset_variant_id = chooseVariant(matchedCharacter, ctx)
         boundCount++
+        rowBoundCount++
       }
     }
 
@@ -136,6 +139,7 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
           asset_variant_id: chooseVariant(matchedProp, ctx),
         }
         boundCount++
+        rowBoundCount++
       }
     }
 
@@ -149,6 +153,10 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
       addFileId(fileIds, catalog.find((entity) => entity.id === binding?.asset_entity_id), binding?.asset_variant_id)
     }
     next.asset_catalog_file_ids = Array.from(fileIds)
+    next.asset_binding_status = rowBoundCount > 0 || next.asset_catalog_file_ids.length > 0 ? 'auto' : 'unbound'
+    next.asset_binding_note = next.asset_binding_status === 'auto'
+      ? '系统根据资产名称、别名和变体自动预绑定，请人工确认。'
+      : '未匹配到资产库绑定。'
 
     return next
   })

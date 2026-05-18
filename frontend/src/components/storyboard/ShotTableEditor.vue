@@ -245,7 +245,12 @@
               <template v-if="!readonly">
                 <div class="space-y-2 min-w-64">
                   <div class="rounded border border-line/70 bg-bg-card/60 p-2">
-                    <div class="mb-1 text-[11px] text-ink-muted">场景资产</div>
+                    <div class="mb-1 flex items-center justify-between gap-2">
+                      <span class="text-[11px] text-ink-muted">场景资产</span>
+                      <span class="rounded-full px-2 py-0.5 text-[10px]" :class="assetBindingStatusClass(row.asset_binding_status)">
+                        {{ assetBindingStatusLabel(row.asset_binding_status) }}
+                      </span>
+                    </div>
                     <div class="grid grid-cols-2 gap-1.5">
                       <select
                         v-model="row.scene_asset_entity_id"
@@ -337,9 +342,25 @@
 
                   <div v-if="assetLoadError" class="text-[11px] text-danger">{{ assetLoadError }}</div>
                   <div v-else-if="assetLoading" class="text-[11px] text-ink-muted">正在读取资产库...</div>
+                  <div v-if="row.asset_binding_note" class="text-[11px] text-ink-muted">
+                    {{ row.asset_binding_note }}
+                  </div>
+                  <button
+                    class="btn-secondary text-xs px-2.5 py-1.5"
+                    :disabled="!hasCatalogBinding(row)"
+                    @click="confirmAssetBinding(row)"
+                  >
+                    确认绑定
+                  </button>
                 </div>
               </template>
               <div v-else class="space-y-1 text-xs text-ink-secondary">
+                <div>
+                  状态：
+                  <span class="rounded-full px-2 py-0.5 text-[10px]" :class="assetBindingStatusClass(row.asset_binding_status)">
+                    {{ assetBindingStatusLabel(row.asset_binding_status) }}
+                  </span>
+                </div>
                 <div>场景：{{ getAssetEntityName(row.scene_asset_entity_id) }}</div>
                 <div v-if="row.character_bindings.length">
                   人物：{{ row.character_bindings.map((b) => `${getCharacterName(b.character_id)}=${getAssetEntityName(b.asset_entity_id)}`).join('、') }}
@@ -502,6 +523,8 @@ function cloneRows(rows: ShotTableRow[]): ShotTableRow[] {
     prop_asset_bindings: { ...(row.prop_asset_bindings ?? {}) },
     reference_asset_ids: [...(row.reference_asset_ids ?? [])],
     asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
+    asset_binding_status: row.asset_binding_status ?? inferAssetBindingStatus(row),
+    asset_binding_note: row.asset_binding_note ?? '',
   }))
 }
 
@@ -510,7 +533,7 @@ async function loadAssetCatalog() {
   assetLoadError.value = ''
   try {
     assetEntities.value = await assetCatalogApi.listEntities()
-    localRows.value.forEach(syncAssetCatalogFileIds)
+    localRows.value.forEach((row) => syncAssetCatalogFileIds(row, false))
   } catch {
     assetLoadError.value = '资产库读取失败，稍后再试'
   } finally {
@@ -586,8 +609,9 @@ function addAssetFiles(ids: Set<string>, entityId?: string, variantId?: string) 
   if (preferred) ids.add(preferred.id)
 }
 
-function syncAssetCatalogFileIds(row: ShotTableRow) {
+function syncAssetCatalogFileIds(row: ShotTableRow, markDirty = true) {
   row.asset_catalog_file_ids = collectAssetFileIds(row)
+  if (markDirty) refreshAssetBindingStatus(row)
 }
 
 function handleSceneAssetChange(row: ShotTableRow) {
@@ -623,6 +647,48 @@ function handlePropVariantChange(row: ShotTableRow, propId: string, variantId: s
   const binding = getPropAssetBinding(row, propId)
   binding.asset_variant_id = variantId || undefined
   syncAssetCatalogFileIds(row)
+}
+
+function hasCatalogBinding(row: ShotTableRow) {
+  return Boolean(
+    row.scene_asset_entity_id
+      || row.character_bindings.some((binding) => binding.asset_entity_id)
+      || row.prop_ids.some((propId) => row.prop_asset_bindings?.[propId]?.asset_entity_id)
+  )
+}
+
+function inferAssetBindingStatus(row: ShotTableRow) {
+  return hasCatalogBinding(row) || (row.asset_catalog_file_ids?.length ?? 0) > 0 ? 'auto' : 'unbound'
+}
+
+function refreshAssetBindingStatus(row: ShotTableRow) {
+  if (!hasCatalogBinding(row)) {
+    row.asset_binding_status = 'unbound'
+    row.asset_binding_note = '当前镜头还没有绑定资产库。'
+    return
+  }
+  row.asset_binding_status = 'auto'
+  row.asset_binding_note = '绑定内容发生变化，请人工确认。'
+}
+
+function confirmAssetBinding(row: ShotTableRow) {
+  if (!hasCatalogBinding(row)) return
+  row.asset_binding_status = 'confirmed'
+  row.asset_binding_note = '已人工确认资产绑定。'
+}
+
+function assetBindingStatusLabel(status?: ShotTableRow['asset_binding_status']) {
+  if (status === 'confirmed') return '人工确认'
+  if (status === 'auto') return '自动匹配'
+  if (status === 'needs_review') return '需要检查'
+  return '未绑定'
+}
+
+function assetBindingStatusClass(status?: ShotTableRow['asset_binding_status']) {
+  if (status === 'confirmed') return 'bg-success-bg text-success border border-success/25'
+  if (status === 'auto') return 'bg-brand-50 text-brand-300 border border-brand-500/25'
+  if (status === 'needs_review') return 'bg-warning-bg text-warning border border-warning/25'
+  return 'bg-bg-elevated text-ink-muted border border-line'
 }
 
 function levelClass(level: string) {
