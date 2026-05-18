@@ -114,6 +114,43 @@
           <button class="ml-2 underline opacity-70 hover:opacity-100" @click="error=''">关闭</button>
         </div>
 
+        <div
+          v-if="assetBindingTotal > 0"
+          class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3 space-y-3"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-sm font-semibold text-ink-primary">资产绑定检查</div>
+              <p class="mt-0.5 text-xs text-ink-muted">
+                快速查看哪些镜头还没绑定资产，哪些是系统自动匹配，哪些已经人工确认。
+              </p>
+            </div>
+            <button
+              v-if="assetBindingFilter !== 'all'"
+              class="btn-secondary text-xs px-3 py-1.5"
+              @click="applyAssetBindingFilter('all')"
+            >
+              查看全部
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 md:grid-cols-5 gap-2">
+            <button
+              v-for="item in assetBindingSummaryCards"
+              :key="item.value"
+              class="rounded-lg border px-3 py-2 text-left transition-colors"
+              :class="assetBindingFilter === item.value
+                ? 'border-brand-500/50 bg-brand-50 text-brand-300'
+                : 'border-line bg-bg-elevated/70 text-ink-secondary hover:border-line-hover hover:text-ink-primary'"
+              @click="applyAssetBindingFilter(item.value)"
+            >
+              <div class="text-[11px]">{{ item.label }}</div>
+              <div class="mt-1 text-lg font-semibold">{{ item.count }}</div>
+              <div class="mt-0.5 text-[10px] text-ink-muted">{{ item.hint }}</div>
+            </button>
+          </div>
+        </div>
+
         <!-- 分镜表格（草稿模式 - 强制显示，不可切换） -->
         <div v-if="store.hasShotTableDraft && !store.tableCommitted" class="mb-6">
           <ShotTableEditor
@@ -135,7 +172,7 @@
             </div>
           </div>
           <ShotTableEditor
-            :rows="store.shotTableDraft ?? []"
+            :rows="visibleShotTableRows"
             :characters="store.effectiveCharacters"
             :scenes="store.effectiveScenes"
             :props="store.effectiveProps"
@@ -744,7 +781,9 @@ const projectId = computed(() => String(route.params.id ?? ''))
 const canReviewShots = computed(() => auth.canReviewShots)
 const canManageShots = computed(() => auth.canManageShots)
 type ShotFilter = 'all' | 'mine' | 'unassigned' | 'doing' | 'submitted' | 'done' | 'review' | 'changes_requested' | 'locked'
+type AssetBindingFilter = 'all' | 'unbound' | 'auto' | 'confirmed' | 'needs_review'
 const shotFilter = ref<ShotFilter>('all')
+const assetBindingFilter = ref<AssetBindingFilter>('all')
 const filterOptions = computed(() => [
   { value: 'all' as ShotFilter, label: '全部' },
   { value: 'mine' as ShotFilter, label: '我的镜头' },
@@ -889,6 +928,54 @@ const taskSummaryCards = computed(() => [
   { key: 'locked', label: '编辑中', count: taskOverview.value.locked, hint: '当前被占用', filter: 'locked' as ShotFilter },
 ])
 
+function getAssetBindingStatus(item: Shot | ShotTableRow): AssetBindingFilter {
+  const status = item.asset_binding_status
+  if (status === 'confirmed' || status === 'auto' || status === 'needs_review') return status
+  const hasCatalogFile = (item.asset_catalog_file_ids?.length ?? 0) > 0
+  const hasCatalogBinding = Boolean(
+    item.scene_asset_entity_id
+      || item.character_bindings?.some((binding) => binding.asset_entity_id)
+      || item.prop_ids?.some((propId) => item.prop_asset_bindings?.[propId]?.asset_entity_id)
+  )
+  return hasCatalogFile || hasCatalogBinding ? 'auto' : 'unbound'
+}
+
+function matchesAssetBindingFilter(item: Shot | ShotTableRow) {
+  if (assetBindingFilter.value === 'all') return true
+  return getAssetBindingStatus(item) === assetBindingFilter.value
+}
+
+const assetBindingSourceItems = computed<Array<Shot | ShotTableRow>>(() => (
+  store.orderedShots.length > 0 ? store.orderedShots : store.shotTableDraft ?? []
+))
+
+const assetBindingOverview = computed(() => {
+  const items = assetBindingSourceItems.value
+  return {
+    total: items.length,
+    unbound: items.filter((item) => getAssetBindingStatus(item) === 'unbound').length,
+    auto: items.filter((item) => getAssetBindingStatus(item) === 'auto').length,
+    confirmed: items.filter((item) => getAssetBindingStatus(item) === 'confirmed').length,
+    needsReview: items.filter((item) => getAssetBindingStatus(item) === 'needs_review').length,
+  }
+})
+
+const assetBindingTotal = computed(() => assetBindingOverview.value.total)
+
+const assetBindingSummaryCards = computed(() => [
+  { value: 'all' as AssetBindingFilter, label: '全部', count: assetBindingOverview.value.total, hint: '查看所有镜头' },
+  { value: 'unbound' as AssetBindingFilter, label: '未绑定', count: assetBindingOverview.value.unbound, hint: '需要补资产' },
+  { value: 'auto' as AssetBindingFilter, label: '自动匹配', count: assetBindingOverview.value.auto, hint: '等待人工确认' },
+  { value: 'confirmed' as AssetBindingFilter, label: '人工确认', count: assetBindingOverview.value.confirmed, hint: '可放心制作' },
+  { value: 'needs_review' as AssetBindingFilter, label: '需要检查', count: assetBindingOverview.value.needsReview, hint: '疑似错绑' },
+])
+
+const visibleShotTableRows = computed(() => {
+  const rows = store.shotTableDraft ?? []
+  if (!store.tableCommitted) return rows
+  return rows.filter(matchesAssetBindingFilter)
+})
+
 const assigneeOverviewRows = computed(() => {
   const rows = new Map<string, {
     id: string
@@ -948,37 +1035,48 @@ const assigneeOverviewRows = computed(() => {
 })
 
 const visibleShots = computed(() => {
+  let shots = store.orderedShots
   if (focusedAssigneeId.value) {
     if (focusedAssigneeId.value === 'unassigned') {
-      return store.orderedShots.filter((shot) => !shot.assignee_id)
+      shots = store.orderedShots.filter((shot) => !shot.assignee_id)
+      return shots.filter(matchesAssetBindingFilter)
     }
-    return store.orderedShots.filter((shot) => shot.assignee_id === focusedAssigneeId.value)
+    shots = store.orderedShots.filter((shot) => shot.assignee_id === focusedAssigneeId.value)
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'mine') {
-    return store.orderedShots.filter((shot) => shot.assignee_id && shot.assignee_id === auth.user?.id)
+    shots = store.orderedShots.filter((shot) => shot.assignee_id && shot.assignee_id === auth.user?.id)
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'unassigned') {
-    return store.orderedShots.filter((shot) => !shot.assignee_id)
+    shots = store.orderedShots.filter((shot) => !shot.assignee_id)
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'doing') {
-    return store.orderedShots.filter((shot) => shot.task_status === 'doing')
+    shots = store.orderedShots.filter((shot) => shot.task_status === 'doing')
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'submitted') {
-    return store.orderedShots.filter((shot) => shot.task_status === 'submitted')
+    shots = store.orderedShots.filter((shot) => shot.task_status === 'submitted')
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'done') {
-    return store.orderedShots.filter((shot) => shot.task_status === 'done')
+    shots = store.orderedShots.filter((shot) => shot.task_status === 'done')
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'review') {
-    return store.orderedShots.filter((shot) => shot.review_status === 'review')
+    shots = store.orderedShots.filter((shot) => shot.review_status === 'review')
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'changes_requested') {
-    return store.orderedShots.filter((shot) => shot.review_status === 'changes_requested')
+    shots = store.orderedShots.filter((shot) => shot.review_status === 'changes_requested')
+    return shots.filter(matchesAssetBindingFilter)
   }
   if (shotFilter.value === 'locked') {
-    return store.orderedShots.filter((shot) => editLockMap.value.has(shot.id))
+    shots = store.orderedShots.filter((shot) => editLockMap.value.has(shot.id))
+    return shots.filter(matchesAssetBindingFilter)
   }
-  return store.orderedShots
+  return shots.filter(matchesAssetBindingFilter)
 })
 
 watch(
@@ -996,6 +1094,10 @@ watch(
 function applyShotFilter(filter: ShotFilter) {
   focusedAssigneeId.value = null
   shotFilter.value = filter
+}
+
+function applyAssetBindingFilter(filter: AssetBindingFilter) {
+  assetBindingFilter.value = filter
 }
 
 function applyOverviewFilter(filter: ShotFilter) {
