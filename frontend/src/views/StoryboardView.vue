@@ -95,8 +95,8 @@
       </div>
 
       <template v-else-if="store.currentProject">
-        <!-- 剧本输入 -->
-        <ScriptInput v-if="canManageShots" />
+        <!-- 已经生成故事版后，剧本拆分入口就不是高频操作，避免继续占用审核第一屏。 -->
+        <ScriptInput v-if="canManageShots && store.orderedShots.length === 0" />
 
         <!-- 解析中 -->
         <div v-if="store.parsingScript"
@@ -120,25 +120,42 @@
 
         <div
           v-if="assetBindingTotal > 0"
-          class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3 space-y-3"
+          class="rounded-xl border border-line bg-bg-panel/70 px-3 py-2 space-y-2"
         >
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
               <div class="text-sm font-semibold text-ink-primary">资产绑定检查</div>
-              <p class="mt-0.5 text-xs text-ink-muted">
-                快速查看哪些镜头还没绑定资产，哪些是系统自动匹配，哪些已经人工确认。
-              </p>
+              <button
+                v-for="item in assetBindingSummaryCards"
+                :key="`mini-${item.value}`"
+                class="rounded-full border px-2.5 py-1 text-[11px] transition-colors"
+                :class="assetBindingFilter === item.value
+                  ? 'border-brand-500/50 bg-brand-50 text-brand-300'
+                  : 'border-line bg-bg-elevated/70 text-ink-secondary hover:border-line-hover hover:text-ink-primary'"
+                :title="item.hint"
+                @click="applyAssetBindingFilter(item.value)"
+              >
+                {{ item.label }} {{ item.count }}
+              </button>
             </div>
-            <button
-              v-if="assetBindingFilter !== 'all'"
-              class="btn-secondary text-xs px-3 py-1.5"
-              @click="applyAssetBindingFilter('all')"
-            >
-              查看全部
-            </button>
+            <div class="flex items-center gap-2">
+              <button
+                v-if="assetBindingFilter !== 'all'"
+                class="text-xs text-brand-400 hover:text-brand-300"
+                @click="applyAssetBindingFilter('all')"
+              >
+                查看全部
+              </button>
+              <button
+                class="btn-secondary text-xs px-2.5 py-1"
+                @click="assetBindingExpanded = !assetBindingExpanded"
+              >
+                {{ assetBindingExpanded ? '收起' : '展开' }}
+              </button>
+            </div>
           </div>
 
-          <div class="grid grid-cols-2 md:grid-cols-5 gap-2">
+          <div v-if="assetBindingExpanded" class="grid grid-cols-2 md:grid-cols-5 gap-2">
             <button
               v-for="item in assetBindingSummaryCards"
               :key="item.value"
@@ -789,6 +806,7 @@ type ShotFilter = 'all' | 'mine' | 'unassigned' | 'doing' | 'submitted' | 'done'
 type AssetBindingFilter = 'all' | 'unbound' | 'auto' | 'confirmed' | 'needs_review'
 const shotFilter = ref<ShotFilter>('all')
 const assetBindingFilter = ref<AssetBindingFilter>('all')
+const assetBindingExpanded = ref(false)
 const filterOptions = computed(() => [
   { value: 'all' as ShotFilter, label: '全部' },
   { value: 'mine' as ShotFilter, label: '我的镜头' },

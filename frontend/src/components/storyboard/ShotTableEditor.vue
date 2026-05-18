@@ -73,10 +73,11 @@
 
     <!-- 表格 -->
     <div class="overflow-x-auto rounded-card border border-line bg-bg-panel">
-      <table class="w-full text-sm">
+      <!-- 表格内容很多时不能强行压缩列宽，否则中文会被挤成竖排；用最小宽度换横向滚动。 -->
+      <table class="min-w-[1680px] table-fixed text-xs">
         <thead>
           <tr class="border-b border-line bg-bg-elevated text-ink-muted text-xs">
-            <th v-if="!readonly" class="px-3 py-2 w-10">
+            <th v-if="!readonly" class="px-2 py-2 w-10">
               <input
                 type="checkbox"
                 :checked="allSelected"
@@ -85,16 +86,16 @@
                 @change="toggleSelectAll"
               />
             </th>
-            <th class="px-3 py-2 text-left font-medium w-12">序号</th>
-            <th class="px-3 py-2 text-left font-medium w-36">镜头描述</th>
-            <th class="px-3 py-2 text-left font-medium w-36">台词</th>
-            <th class="px-3 py-2 text-left font-medium w-28">场景</th>
-            <th class="px-3 py-2 text-left font-medium w-36">人物</th>
-            <th class="px-3 py-2 text-left font-medium w-20">状态</th>
-            <th class="px-3 py-2 text-left font-medium w-28">道具</th>
-            <th class="px-3 py-2 text-left font-medium w-72">资产库绑定</th>
-            <th class="px-3 py-2 text-left font-medium w-14">分级</th>
-            <th class="px-3 py-2 text-left font-medium">提示词</th>
+            <th class="px-2 py-2 text-left font-medium w-14">序号</th>
+            <th class="px-2 py-2 text-left font-medium w-52">镜头描述</th>
+            <th class="px-2 py-2 text-left font-medium w-44">台词</th>
+            <th class="px-2 py-2 text-left font-medium w-32">场景</th>
+            <th class="px-2 py-2 text-left font-medium w-40">人物</th>
+            <th class="px-2 py-2 text-left font-medium w-28">状态</th>
+            <th class="px-2 py-2 text-left font-medium w-36">道具</th>
+            <th class="px-2 py-2 text-left font-medium w-72">资产库绑定</th>
+            <th class="px-2 py-2 text-center font-medium w-14">分级</th>
+            <th class="px-2 py-2 text-left font-medium w-[28rem]">提示词</th>
           </tr>
         </thead>
         <tbody>
@@ -104,7 +105,7 @@
             class="border-b border-line/50 hover:bg-bg-elevated/50 transition-colors"
           >
             <!-- 勾选 -->
-            <td v-if="!readonly" class="px-3 py-2">
+            <td v-if="!readonly" class="px-2 py-1.5 align-top">
               <input
                 type="checkbox"
                 :checked="selectedIds.has(row.id)"
@@ -114,36 +115,36 @@
             </td>
 
             <!-- 序号 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <span class="font-mono text-xs text-ink-muted">
                 {{ String(row.index).padStart(3, '0') }}
               </span>
             </td>
 
             <!-- 镜头描述 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <input
                 v-if="!readonly"
                 v-model="row.description"
                 class="input text-xs w-full"
                 placeholder="镜头描述"
               />
-              <span v-else class="text-xs text-ink-primary">{{ row.description }}</span>
+              <span v-else class="compact-table-cell text-ink-primary" :title="row.description">{{ row.description }}</span>
             </td>
 
             <!-- 台词 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <input
                 v-if="!readonly"
                 v-model="row.dialogue"
                 class="input text-xs w-full"
                 placeholder="台词"
               />
-              <span v-else class="text-xs text-ink-primary">{{ row.dialogue || '-' }}</span>
+              <span v-else class="compact-table-cell text-ink-primary" :title="row.dialogue || '-'">{{ row.dialogue || '-' }}</span>
             </td>
 
             <!-- 场景 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <template v-if="!readonly">
                 <select v-model="row.scene_id" class="input text-xs w-full" @change="recalcReferenceIds(row)">
                   <option :value="undefined">-- 选择场景 --</option>
@@ -152,11 +153,11 @@
                   </option>
                 </select>
               </template>
-              <span v-else class="text-xs text-ink-secondary">{{ getSceneName(row.scene_id) }}</span>
+              <span v-else class="compact-table-cell text-ink-secondary" :title="getSceneName(row.scene_id)">{{ getSceneName(row.scene_id) }}</span>
             </td>
 
             <!-- 人物 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <template v-if="!readonly">
                 <div class="flex flex-wrap gap-1">
                   <select
@@ -183,13 +184,13 @@
                   </div>
                 </div>
               </template>
-              <span v-else class="text-xs text-ink-secondary">
+              <span v-else class="compact-table-cell text-ink-secondary" :title="row.character_bindings.map((b) => getCharacterName(b.character_id)).join('、') || '-'">
                 {{ row.character_bindings.map((b) => getCharacterName(b.character_id)).join('、') || '-' }}
               </span>
             </td>
 
             <!-- 人物状态 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <template v-if="!readonly">
                 <div class="space-y-1">
                   <select
@@ -206,13 +207,13 @@
                   </select>
                 </div>
               </template>
-              <span v-else class="text-xs text-ink-muted">
+              <span v-else class="compact-table-cell text-ink-muted" :title="row.character_bindings.map((b) => b.variant_id ? getVariantName(b.character_id, b.variant_id) : '默认').join('、') || '-'">
                 {{ row.character_bindings.map((b) => b.variant_id ? getVariantName(b.character_id, b.variant_id) : '默认').join('、') || '-' }}
               </span>
             </td>
 
             <!-- 道具 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <template v-if="!readonly">
                 <div class="flex flex-wrap gap-1">
                   <select class="input text-xs w-full" @change="(e) => addPropToRow(row, (e.target as HTMLSelectElement).value)">
@@ -235,13 +236,13 @@
                   </div>
                 </div>
               </template>
-              <span v-else class="text-xs text-ink-secondary">
+              <span v-else class="compact-table-cell text-ink-secondary" :title="row.prop_ids.map((id) => getPropName(id)).join('、') || '-'">
                 {{ row.prop_ids.map((id) => getPropName(id)).join('、') || '-' }}
               </span>
             </td>
 
             <!-- 资产库绑定 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <template v-if="!readonly">
                 <div class="space-y-2 min-w-64">
                   <div class="rounded border border-line/70 bg-bg-card/60 p-2">
@@ -354,7 +355,7 @@
                   </button>
                 </div>
               </template>
-              <div v-else class="space-y-1 text-xs text-ink-secondary">
+              <div v-else class="compact-asset-cell space-y-0.5 text-xs text-ink-secondary">
                 <div>
                   状态：
                   <span class="rounded-full px-2 py-0.5 text-[10px]" :class="assetBindingStatusClass(row.asset_binding_status)">
@@ -372,7 +373,7 @@
             </td>
 
             <!-- 分级 -->
-            <td class="px-3 py-2 text-center">
+            <td class="px-2 py-1.5 text-center align-top">
               <span
                 v-if="row.level"
                 class="inline-flex items-center justify-center w-6 h-6 rounded text-xs font-bold"
@@ -382,7 +383,7 @@
             </td>
 
             <!-- 提示词 -->
-            <td class="px-3 py-2">
+            <td class="px-2 py-1.5 align-top">
               <textarea
                 v-if="!readonly"
                 v-model="row.prompt"
@@ -390,7 +391,7 @@
                 rows="2"
                 placeholder="提示词"
               />
-              <span v-else class="text-xs text-ink-muted font-mono">{{ row.prompt }}</span>
+              <span v-else class="compact-prompt-cell text-ink-muted font-mono" :title="row.prompt">{{ row.prompt }}</span>
             </td>
           </tr>
         </tbody>
@@ -776,3 +777,27 @@ async function handleCommit() {
   }
 }
 </script>
+
+<style scoped>
+.compact-table-cell,
+.compact-prompt-cell {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+}
+
+.compact-table-cell {
+  -webkit-line-clamp: 2;
+}
+
+.compact-prompt-cell,
+.compact-asset-cell {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+</style>

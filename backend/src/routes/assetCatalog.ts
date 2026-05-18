@@ -11,6 +11,7 @@ import {
   createAssetEntity,
   createAssetFileRecord,
   createAssetVariant,
+  deleteAssetEntity,
   getAssetEntity,
   listAssetEntities,
   updateAssetEntity,
@@ -196,6 +197,27 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
       detail: { entity_id: entity.id, type: entity.type },
     })
     return { entity }
+  })
+
+  fastify.delete<{
+    Params: { id: string }
+  }>('/asset-catalog/entities/:id', async (request, reply) => {
+    const user = requireAssetManager(request, reply)
+    if (!user) return reply
+    const deleted = deleteAssetEntity(request.params.id)
+    if (!deleted) return reply.code(404).send({ error: 'ASSET_NOT_FOUND', message: '资产不存在' })
+    recordSystemLog({
+      request,
+      user,
+      level: 'info',
+      category: 'asset',
+      action: 'delete_asset_entity',
+      result: 'success',
+      message: '删除资产实体成功',
+      cn_message: `${user.name} 删除了资产实体 ${deleted.display_name}。`,
+      detail: { entity_id: deleted.id, type: deleted.type },
+    })
+    return { ok: true }
   })
 
   fastify.post<{

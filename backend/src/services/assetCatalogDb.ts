@@ -274,6 +274,19 @@ export function updateAssetEntity(entityId: string, patch: {
   return getAssetEntity(entityId)
 }
 
+export function deleteAssetEntity(entityId: string) {
+  const current = getAssetEntity(entityId)
+  if (!current) return null
+  const database = db()
+  database.transaction(() => {
+    database.prepare('DELETE FROM asset_aliases WHERE entity_id = ?').run(entityId)
+    database.prepare('DELETE FROM asset_variants WHERE entity_id = ?').run(entityId)
+    database.prepare('DELETE FROM asset_files WHERE entity_id = ?').run(entityId)
+    database.prepare('DELETE FROM asset_entities WHERE id = ?').run(entityId)
+  })()
+  return current
+}
+
 export function createAssetAlias(input: { entity_id: string; alias: string; created_by?: string }) {
   const timestamp = nowIso()
   const row: AssetAlias = {

@@ -19,6 +19,9 @@ export const assetCatalogApi = {
   updateEntity: (id: string, data: { type?: AssetCatalogType; display_name?: string; description?: string; archived?: boolean }) =>
     client.patch<{ entity: AssetCatalogEntity }>(`/asset-catalog/entities/${id}`, data).then((res) => res.data.entity),
 
+  deleteEntity: (id: string) =>
+    client.delete<{ ok: boolean }>(`/asset-catalog/entities/${id}`).then((res) => res.data),
+
   createAlias: (entityId: string, alias: string) =>
     client.post<{ alias: AssetCatalogAlias }>(`/asset-catalog/entities/${entityId}/aliases`, { alias }).then((res) => res.data.alias),
 

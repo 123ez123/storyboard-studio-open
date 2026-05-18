@@ -1,5 +1,51 @@
 <template>
-  <div class="card p-4 space-y-3">
+  <div v-if="compact" class="rounded-xl border border-line bg-bg-elevated/70 px-3 py-2">
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-xs font-medium text-ink-primary">本镜头资产</span>
+        <span class="rounded-full px-2 py-0.5 text-[10px]" :class="assetBindingStatusClass(shot.asset_binding_status)">
+          {{ assetBindingStatusLabel(shot.asset_binding_status) }}
+        </span>
+        <span class="text-[11px] text-ink-muted">{{ boundItems.length }} 个</span>
+      </div>
+      <span class="text-[11px] text-ink-muted">单击投放</span>
+    </div>
+
+    <div v-if="boundItems.length" class="mt-2 flex gap-2 overflow-x-auto pb-1">
+      <button
+        v-for="item in boundItems"
+        :key="item.file.id"
+        class="group shrink-0 w-24 rounded-lg border border-line bg-bg-base p-1.5 text-left transition-colors"
+        :class="readonly ? 'opacity-70 cursor-default' : 'hover:border-brand-500/50 hover:bg-brand-50/50'"
+        :disabled="readonly"
+        draggable="true"
+        :title="`${item.entity.display_name} · ${item.variantName}`"
+        @click="assign(item.file.id)"
+        @dragstart="handleDragStart($event, item.file.id)"
+      >
+        <div class="overflow-hidden rounded-md border border-line bg-bg-elevated" style="aspect-ratio: 1/1;">
+          <img
+            v-if="item.file.public_url && item.file.file_type === 'image'"
+            :src="item.file.public_url"
+            :alt="item.file.display_name"
+            class="w-full h-full object-cover"
+            loading="lazy"
+            decoding="async"
+          />
+          <div v-else class="w-full h-full flex items-center justify-center text-[10px] text-ink-muted">
+            {{ fileTypeLabel(item.file.file_type) }}
+          </div>
+        </div>
+        <div class="mt-1 text-[11px] text-ink-primary truncate">{{ item.entity.display_name }}</div>
+      </button>
+    </div>
+
+    <div v-else class="mt-2 text-xs text-ink-muted">
+      当前镜头暂无绑定资产，可直接从左侧生产资产库投放。
+    </div>
+  </div>
+
+  <div v-else class="card p-4 space-y-3">
     <div class="flex items-center justify-between gap-3">
       <div>
         <div class="label mb-0">本镜头资产</div>
@@ -79,6 +125,7 @@ const props = defineProps<{
   shot: Shot
   catalogAssets: AssetCatalogEntity[]
   readonly?: boolean
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{

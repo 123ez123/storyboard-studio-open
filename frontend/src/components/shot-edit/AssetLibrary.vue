@@ -1,18 +1,11 @@
 <template>
-  <div class="space-y-4">
-    <div class="flex items-center justify-between gap-3">
-      <div>
-        <div class="label mb-0">生产资产库</div>
-        <p class="mt-1 text-xs text-ink-muted">全局资产，支持单击或拖拽投放到素材卡槽</p>
-      </div>
-      <span class="text-xs text-ink-muted">{{ assignableFiles.length }} 个可用文件</span>
-    </div>
-
-    <div class="grid grid-cols-3 gap-1 p-1 bg-bg-elevated rounded-xl border border-line">
+  <div class="space-y-3">
+    <!-- 分类是资产库最高频操作，放在最上面，打开抽屉后可以马上切换资产类型。 -->
+    <div class="grid grid-cols-4 gap-1 p-1 bg-bg-elevated rounded-xl border border-line">
       <button
         v-for="tab in tabs"
         :key="tab.value"
-        class="px-2 py-2 text-xs rounded-lg transition-all"
+        class="px-2 py-1.5 text-xs rounded-lg transition-all"
         :class="activeType === tab.value
           ? 'bg-brand-50 text-brand-400 border border-brand-500/40'
           : 'text-ink-secondary hover:text-ink-primary hover:bg-bg-overlay border border-transparent'"
@@ -22,119 +15,150 @@
       </button>
     </div>
 
-    <input
-      v-model="keyword"
-      class="input text-sm"
-      placeholder="搜索资产、别名、变体、文件名"
-    />
-
-    <div
-      v-if="canManageAssets"
-      class="rounded-xl border border-dashed p-3 transition-all space-y-3"
-      :class="dragOver ? 'border-brand-500 bg-brand-50' : 'border-line hover:border-line-hover bg-bg-elevated'"
-      @dragover.prevent="dragOver = true"
-      @dragleave="dragOver = false"
-      @drop.prevent="handleDrop"
-    >
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <p class="text-xs font-medium text-ink-primary">上传到生产资产库</p>
-          <p class="mt-1 text-[11px] text-ink-muted">选择已有资产，或输入新资产名后拖拽/选择文件</p>
-        </div>
-        <button
-          class="w-7 h-7 rounded-full flex items-center justify-center text-white disabled:opacity-50"
-          style="background: linear-gradient(135deg, #b44fff, #7b2fff);"
-          :disabled="uploading"
-          title="选择文件上传"
-          @click="fileInput?.click()"
-        >
-          <svg v-if="uploading" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-          </svg>
-          <svg v-else class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
-          </svg>
-        </button>
-      </div>
-
-      <input ref="fileInput" type="file" multiple class="hidden" @change="handleFileSelect" />
-
-      <select v-model="uploadEntityId" class="input text-xs py-1.5">
-        <option value="">新建资产或先选择资产</option>
-        <option v-for="entity in entitiesByActiveType" :key="entity.id" :value="entity.id">
-          {{ entity.display_name }}
-        </option>
-      </select>
-      <input
-        v-model="newEntityName"
-        class="input text-xs py-1.5"
-        placeholder="新资产名，例如：小明 / 破坏后城门"
-      />
-      <p v-if="uploadError" class="text-xs text-danger">{{ uploadError }}</p>
-      <p v-else-if="uploadMessage" class="text-xs text-success">{{ uploadMessage }}</p>
-    </div>
-
     <div v-if="filteredEntities.length === 0" class="rounded-xl border border-dashed border-line p-4 text-sm text-ink-muted text-center">
       当前分类还没有生产资产
     </div>
 
-    <div v-else class="space-y-3 max-h-[32rem] overflow-y-auto pr-1">
-      <section
-        v-for="entity in filteredEntities"
-        :key="entity.id"
-        class="rounded-xl border border-line bg-bg-elevated/70 p-3"
-      >
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <p class="text-sm font-medium text-ink-primary truncate">{{ entity.display_name }}</p>
-            <p class="mt-0.5 text-[11px] text-ink-muted">
-              {{ typeLabel(entity.type) }} · {{ entity.variants.length }} 变体 · {{ visibleFiles(entity).length }} 文件
-            </p>
-          </div>
-          <span v-if="entity.aliases.length" class="shrink-0 rounded-full bg-bg-panel px-2 py-0.5 text-[10px] text-ink-muted">
-            {{ entity.aliases.length }} 别名
-          </span>
-        </div>
-
-        <div class="mt-3 grid grid-cols-3 gap-2">
-          <button
-            v-for="file in visibleFiles(entity)"
-            :key="file.id"
-            class="group relative overflow-hidden rounded-lg border bg-bg-base text-left transition-all"
-            :class="canAssignFile(file)
-              ? 'border-line hover:border-brand-500/60 cursor-pointer'
-              : 'border-line opacity-60 cursor-not-allowed'"
-            style="aspect-ratio: 1 / 1;"
-            :draggable="canAssignFile(file) && !readonly"
-            :title="canAssignFile(file) ? '单击或拖拽投放' : '当前只支持图片/参考图作为生成素材'"
-            @click="assignFile(file)"
-            @dragstart="handleDragStart($event, file)"
-          >
-            <img
-              v-if="file.public_url && canPreviewFile(file)"
-              :src="file.public_url"
-              :alt="file.display_name"
-              class="w-full h-full object-cover"
-              loading="lazy"
-              decoding="async"
-            />
-            <div v-else class="w-full h-full flex items-center justify-center px-2 text-center text-[11px] text-ink-muted">
-              {{ fileTypeLabel(file.file_type) }}
-            </div>
-            <div class="absolute inset-x-0 bottom-0 bg-black/65 px-1.5 py-1">
-              <span class="block truncate text-[10px] text-white/85">{{ file.display_name }}</span>
-            </div>
-            <div
-              v-if="canAssignFile(file)"
-              class="absolute inset-0 opacity-0 group-hover:opacity-100 bg-black/45 transition-opacity flex items-center justify-center"
-            >
-              <span class="px-2 py-1 rounded-full bg-white/10 text-[10px] text-white/90">投放</span>
-            </div>
-          </button>
-        </div>
-      </section>
+    <div v-else-if="visibleFileCards.length === 0" class="rounded-xl border border-dashed border-line p-4 text-sm text-ink-muted text-center">
+      当前分类还没有可投放图片文件
     </div>
+
+    <div v-else class="grid grid-cols-3 gap-2 max-h-[calc(100vh-12rem)] overflow-y-auto pr-1">
+      <button
+        v-for="item in visibleFileCards"
+        :key="item.file.id"
+        class="group relative overflow-hidden rounded-lg border bg-bg-base text-left transition-all"
+        :class="canAssignFile(item.file)
+          ? 'border-line hover:border-brand-500/60 cursor-pointer'
+          : 'border-line opacity-60 cursor-not-allowed'"
+        style="aspect-ratio: 1 / 1;"
+        :draggable="canAssignFile(item.file) && !readonly"
+        :title="canAssignFile(item.file) ? `${item.entity.display_name} · 单击或拖拽投放` : '当前只支持图片/参考图作为生成素材'"
+        @click="assignFile(item.file)"
+        @dragstart="handleDragStart($event, item.file)"
+      >
+        <img
+          v-if="item.file.public_url && canPreviewFile(item.file)"
+          :src="item.file.public_url"
+          :alt="item.file.display_name"
+          class="w-full h-full object-cover"
+          loading="lazy"
+          decoding="async"
+        />
+        <div v-else class="w-full h-full flex items-center justify-center px-2 text-center text-[11px] text-ink-muted">
+          {{ fileTypeLabel(item.file.file_type) }}
+        </div>
+        <div class="absolute inset-x-0 bottom-0 bg-black/70 px-1.5 py-1">
+          <span class="block truncate text-[10px] text-white/90">{{ item.entity.display_name }}</span>
+          <span class="block truncate text-[9px] text-white/60">{{ item.file.display_name }}</span>
+        </div>
+        <div
+          v-if="canAssignFile(item.file)"
+          class="absolute inset-0 opacity-0 group-hover:opacity-100 bg-black/45 transition-opacity flex items-center justify-center"
+        >
+          <span class="px-2 py-1 rounded-full bg-white/10 text-[10px] text-white/90">投放</span>
+        </div>
+      </button>
+    </div>
+
+    <details class="rounded-xl border border-line bg-bg-elevated/50 px-3 py-2">
+      <summary class="cursor-pointer text-xs text-ink-muted hover:text-ink-primary">
+        搜索和上传（{{ assignableFiles.length }} 个可用文件）
+      </summary>
+      <div class="mt-3 space-y-3">
+        <input
+          v-model="keyword"
+          class="input text-sm"
+          placeholder="搜索资产、别名、变体、文件名"
+        />
+
+        <button
+          v-if="canManageAssets"
+          class="w-full rounded-xl border border-dashed border-line bg-bg-elevated px-3 py-2 text-left hover:border-line-hover transition-colors"
+          @click="uploadOpen = !uploadOpen"
+        >
+          <span class="flex items-center justify-between gap-3">
+            <span>
+              <span class="block text-xs font-medium text-ink-primary">上传到生产资产库</span>
+              <span class="mt-0.5 block text-[11px] text-ink-muted">低频维护操作，展开后支持拖拽上传</span>
+            </span>
+            <span class="text-xs text-brand-400">{{ uploadOpen ? '收起' : '展开' }}</span>
+          </span>
+        </button>
+
+        <div
+          v-if="canManageAssets && uploadOpen"
+          class="rounded-xl border border-dashed p-3 transition-all space-y-3"
+          :class="dragOver ? 'border-brand-500 bg-brand-50' : 'border-line hover:border-line-hover bg-bg-elevated'"
+          @dragover.prevent="dragOver = true"
+          @dragleave="dragOver = false"
+          @drop.prevent="handleDrop"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-xs font-medium text-ink-primary">上传到生产资产库</p>
+              <p class="mt-1 text-[11px] text-ink-muted">选择已有资产，或输入新资产名后拖拽/选择文件</p>
+            </div>
+            <button
+              class="w-7 h-7 rounded-full flex items-center justify-center text-white disabled:opacity-50"
+              style="background: linear-gradient(135deg, #b44fff, #7b2fff);"
+              :disabled="uploading"
+              title="选择文件上传"
+              @click="fileInput?.click()"
+            >
+              <svg v-if="uploading" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+              </svg>
+              <svg v-else class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+              </svg>
+            </button>
+          </div>
+
+          <input ref="fileInput" type="file" multiple class="hidden" @change="handleFileSelect" />
+
+          <select v-model="uploadEntityId" class="input text-xs py-1.5">
+            <option value="">新建资产或先选择资产</option>
+            <option v-for="entity in entitiesByActiveType" :key="entity.id" :value="entity.id">
+              {{ entity.display_name }}
+            </option>
+          </select>
+          <input
+            v-model="newEntityName"
+            class="input text-xs py-1.5"
+            placeholder="新资产名，例如：小明 / 破坏后城门"
+          />
+          <p v-if="uploadError" class="text-xs text-danger">{{ uploadError }}</p>
+          <p v-else-if="uploadMessage" class="text-xs text-success">{{ uploadMessage }}</p>
+        </div>
+      </div>
+    </details>
+
+    <details v-if="filteredEntities.length > 0" class="rounded-xl border border-line bg-bg-elevated/50 px-3 py-2">
+      <summary class="cursor-pointer text-xs text-ink-muted hover:text-ink-primary">
+        查看资产实体明细（{{ filteredEntities.length }}）
+      </summary>
+      <div class="mt-2 space-y-2">
+        <section
+          v-for="entity in filteredEntities"
+          :key="entity.id"
+          class="rounded-lg border border-line bg-bg-base/60 p-2"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-medium text-ink-primary truncate">{{ entity.display_name }}</p>
+              <p class="mt-0.5 text-[11px] text-ink-muted">
+                {{ typeLabel(entity.type) }} · {{ entity.variants.length }} 变体 · {{ visibleFiles(entity).length }} 文件
+              </p>
+            </div>
+            <span v-if="entity.aliases.length" class="shrink-0 rounded-full bg-bg-panel px-2 py-0.5 text-[10px] text-ink-muted">
+              {{ entity.aliases.length }} 别名
+            </span>
+          </div>
+        </section>
+      </div>
+    </details>
   </div>
 </template>
 
@@ -191,6 +215,7 @@ const uploadError = ref('')
 const uploadMessage = ref('')
 const uploading = ref(false)
 const dragOver = ref(false)
+const uploadOpen = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const entitiesByActiveType = computed(() => props.catalogAssets.filter((entity) => entity.type === activeType.value))
@@ -210,6 +235,12 @@ const filteredEntities = computed(() => {
       ].some((value) => value.toLowerCase().includes(q))
     })
 })
+
+const visibleFileCards = computed(() => (
+  filteredEntities.value.flatMap((entity) => (
+    visibleFiles(entity).map((file) => ({ entity, file }))
+  ))
+))
 
 const assignableFiles = computed(() => props.catalogAssets.flatMap((entity) => entity.files).filter(canAssignFile))
 

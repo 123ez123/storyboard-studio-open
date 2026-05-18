@@ -67,17 +67,13 @@
     </AppHeader>
 
     <div class="flex min-h-[calc(100vh-2.75rem)]">
-      <!-- 左侧资产库抽屉：默认隐藏，需要时再打开，避免遮住单镜头精修主流程 -->
+      <!-- 左侧资产库改为覆盖式抽屉：打开时不再挤窄主工作区，保证画布和生成面板稳定。 -->
       <div
-        class="shrink-0 border-r border-line bg-bg-panel/50 backdrop-blur transition-all duration-300 overflow-hidden"
-        :class="showAssets ? 'w-80' : 'w-0'"
+        class="fixed left-12 top-11 bottom-0 z-40 w-[min(24rem,calc(100vw-4rem))] border-r border-line bg-bg-panel/95 backdrop-blur-xl shadow-2xl transition-transform duration-200 overflow-hidden"
+        :class="showAssets ? 'translate-x-0' : '-translate-x-full pointer-events-none'"
       >
-        <div v-show="showAssets" class="sticky top-14 w-80 p-4 space-y-3">
-          <div class="flex items-center justify-between">
-            <div>
-              <p class="text-sm font-medium text-ink-primary">生产资产库</p>
-              <p class="text-xs text-ink-muted mt-0.5">全局资产，点击或拖拽投放到当前镜头</p>
-            </div>
+        <div class="h-full overflow-y-auto p-4 space-y-3">
+          <div class="flex justify-end">
             <button
               class="w-7 h-7 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
               title="收起资产库"
@@ -108,49 +104,58 @@
 
       <div v-else-if="shot" class="space-y-5">
         <div
-          class="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          class="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2"
           :class="canEditShot
             ? 'border-success/25 bg-success-bg/60'
             : 'border-warning/25 bg-warning-bg/60'"
         >
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm font-medium text-ink-primary">
-                {{ canEditShot ? '当前可编辑' : '当前只读' }}
-              </span>
-              <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
-                负责人：{{ shot.assignee_name || '未分配' }}
-              </span>
-              <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
-                {{ shotTaskStatusLabel }}
-              </span>
-              <span class="rounded-full px-2 py-0.5 text-[11px] border border-line bg-bg-elevated text-ink-secondary">
-                {{ shotReviewStatusLabel }}
-              </span>
-              <span
-                v-if="activeEditLock"
-                class="rounded-full px-2 py-0.5 text-[11px] border border-brand-500/25 bg-brand-50 text-brand-300"
-              >
-                编辑中：{{ activeEditLock.user_name }}
-              </span>
-            </div>
-            <p class="mt-1 text-xs text-ink-muted">
-              {{ editPermissionMessage }}
-            </p>
-            <p v-if="lockError" class="mt-1 text-xs text-warning">
+          <div class="min-w-0 flex flex-wrap items-center gap-2">
+            <span
+              class="rounded-full px-2.5 py-1 text-xs font-medium"
+              :class="canEditShot ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'"
+            >
+              {{ canEditShot ? '可编辑' : '只读' }}
+            </span>
+            <span class="text-xs text-ink-muted">
+              负责人：{{ shot.assignee_name || '未分配' }}
+            </span>
+            <span class="text-xs text-ink-muted">{{ shotTaskStatusLabel }}</span>
+            <span class="text-xs text-ink-muted">{{ shotReviewStatusLabel }}</span>
+            <span v-if="activeEditLock" class="text-xs text-brand-300">
+              编辑中：{{ activeEditLock.user_name }}
+            </span>
+            <span v-if="lockError" class="text-xs text-warning">
               {{ lockError }}
-            </p>
+            </span>
           </div>
-          <button
-            v-if="canForceReleaseLock"
-            class="btn-secondary text-xs px-3 py-1.5"
-            @click="forceReleaseLock"
-          >
-            强制释放占用
-          </button>
+          <div class="flex items-center gap-2">
+            <div class="relative">
+              <button
+                class="text-xs text-ink-muted hover:text-ink-primary px-2 py-1 rounded-lg hover:bg-bg-elevated"
+                @click="permissionDetailsOpen = !permissionDetailsOpen"
+              >
+                详情
+              </button>
+              <div
+                v-if="permissionDetailsOpen"
+                class="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-bg-panel p-3 shadow-2xl z-20"
+              >
+                <p class="text-xs text-ink-muted leading-5">
+                  {{ editPermissionMessage }}
+                </p>
+              </div>
+            </div>
+            <button
+              v-if="canForceReleaseLock"
+              class="btn-secondary text-xs px-3 py-1.5"
+              @click="forceReleaseLock"
+            >
+              强制释放占用
+            </button>
+          </div>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-5 items-start">
+        <div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
           <div class="space-y-4 min-w-0">
             <div class="card p-3">
               <FabricCanvas :shot="shot" :readonly="!canEditShot" />
@@ -161,14 +166,7 @@
             </div>
           </div>
 
-          <div class="space-y-4 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto pr-0.5">
-            <BoundShotAssets
-              :shot="shot"
-              :catalog-assets="catalogAssets"
-              :readonly="!canEditShot"
-              @assign="handleAssignMaterial"
-            />
-
+          <div class="space-y-4 md:max-h-[calc(100vh-7rem)] md:overflow-y-auto pr-0.5">
             <div class="card p-4 space-y-3">
               <div class="grid grid-cols-2 gap-1 p-1 bg-bg-elevated rounded-xl border border-line w-full">
                 <button
@@ -192,6 +190,13 @@
               </div>
 
               <template v-if="generationPanel === 'image'">
+                <BoundShotAssets
+                  compact
+                  :shot="shot"
+                  :catalog-assets="catalogAssets"
+                  :readonly="!canEditShot"
+                  @assign="handleAssignMaterial"
+                />
                 <PromptEditor :shot="shot" :readonly="!canEditShot"/>
                 <GenerateControls
                   :shot="shot"
@@ -360,6 +365,7 @@ const projectAssets = ref<RefAsset[]>([])
 const catalogAssets = ref<AssetCatalogEntity[]>([])
 const showAssets = ref(false)
 const showShotNavigator = ref(false)
+const permissionDetailsOpen = ref(false)
 const activeEditLock = ref<ShotEditLock | null>(null)
 const lockError = ref('')
 const lockLoading = ref(false)

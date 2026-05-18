@@ -244,6 +244,7 @@ const viewerDragStart = ref({ x: 0, y: 0, panX: 0, panY: 0 })
 
 let fabricCanvas: any = null
 let Fabric: any = null
+let resizeObserver: ResizeObserver | null = null
 
 const containerStyle = computed(() => ({
   aspectRatio: '16/9',
@@ -274,6 +275,40 @@ const activeViewerUrl = computed(() => (
 const canViewerPrev = computed(() => activeViewerIndex.value > 0)
 const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < imageVersions.value.length - 1)
 
+function fitImageToCanvas(img: any, canvasWidth: number, canvasHeight: number) {
+  const imgWidth = img.width || canvasWidth
+  const imgHeight = img.height || canvasHeight
+  const scale = Math.min(canvasWidth / imgWidth, canvasHeight / imgHeight)
+  img.set({
+    scaleX: scale,
+    scaleY: scale,
+    left: (canvasWidth - imgWidth * scale) / 2,
+    top: (canvasHeight - imgHeight * scale) / 2,
+    selectable: false,
+    evented: false,
+  })
+}
+
+async function addCurrentImageToCanvas() {
+  if (!fabricCanvas || !Fabric || !imageUrl.value) return
+  const img = await Fabric.FabricImage.fromURL(imageUrl.value, { crossOrigin: 'anonymous' })
+  fitImageToCanvas(img, fabricCanvas.width, fabricCanvas.height)
+  fabricCanvas.add(img)
+  fabricCanvas.sendObjectToBack(img)
+}
+
+function resizeFabricCanvas() {
+  if (!fabricCanvas || !canvasContainer.value) return
+  const w = canvasContainer.value.clientWidth
+  const h = Math.round(w * 9 / 16)
+  if (!w || !h) return
+  fabricCanvas.setDimensions({ width: w, height: h })
+  const objects = fabricCanvas.getObjects()
+  const bg = objects.find((object: any) => !object.selectable && !object.evented && object.type === 'image')
+  if (bg) fitImageToCanvas(bg, w, h)
+  fabricCanvas.renderAll()
+}
+
 async function initFabric() {
   try {
     Fabric = await import('fabric')
@@ -293,9 +328,7 @@ async function initFabric() {
 
     if (imageUrl.value) {
       const img = await FabricImage.fromURL(imageUrl.value, { crossOrigin: 'anonymous' })
-      img.scaleToWidth(w)
-      img.scaleToHeight(h)
-      img.set({ left: 0, top: 0, selectable: false, evented: false })
+      fitImageToCanvas(img, w, h)
       fabricCanvas.add(img)
       fabricCanvas.sendObjectToBack(img)
     }
@@ -303,6 +336,8 @@ async function initFabric() {
     fabricCanvas.freeDrawingBrush = new PencilBrush(fabricCanvas)
     updateBrush()
     applyMode()
+    resizeObserver = new ResizeObserver(() => resizeFabricCanvas())
+    resizeObserver.observe(canvasContainer.value)
   } catch (e) {
     error.value = 'Fabric.js 加载失败：' + (e instanceof Error ? e.message : String(e))
   }
@@ -471,16 +506,7 @@ watch([imageUrl, isVideoCurrent], async () => {
   const objects = fabricCanvas.getObjects()
   const drawPaths = objects.filter((o: any) => o.selectable || o.evented || o.type === 'path')
   fabricCanvas.clear()
-  if (imageUrl.value) {
-    const img = await Fabric.FabricImage.fromURL(imageUrl.value, { crossOrigin: 'anonymous' })
-    const w = fabricCanvas.width
-    const h = fabricCanvas.height
-    img.scaleToWidth(w)
-    img.scaleToHeight(h)
-    img.set({ left: 0, top: 0, selectable: false, evented: false })
-    fabricCanvas.add(img)
-    fabricCanvas.sendObjectToBack(img)
-  }
+  await addCurrentImageToCanvas()
   drawPaths.forEach((p: any) => fabricCanvas.add(p))
   fabricCanvas.renderAll()
 })
@@ -526,6 +552,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
   fabricCanvas?.dispose()
   window.removeEventListener('keydown', handleViewerKeydown)
 })

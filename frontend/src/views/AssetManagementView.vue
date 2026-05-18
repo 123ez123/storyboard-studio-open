@@ -3,39 +3,34 @@
     <AppHeader title="资产管理" />
 
     <main class="px-6 py-6 max-w-7xl mx-auto space-y-5">
-      <section class="card p-5">
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-ink-primary">生产资产库</h2>
-            <p class="text-sm text-ink-muted mt-1">美术维护角色、场景、道具的别名、变体和文件版本，后续用于分镜自动绑定。</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
+      <section class="grid grid-cols-12 gap-4">
+        <aside class="col-span-12 lg:col-span-2 card p-3">
+          <div class="space-y-2">
             <button
-              class="btn-secondary text-sm"
+              v-for="type in assetTypes"
+              :key="type.value"
+              class="w-full flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors"
+              :class="selectedType === type.value ? 'bg-brand-50 text-brand-400' : 'text-ink-secondary hover:bg-bg-elevated hover:text-ink-primary'"
+              @click="selectedType = type.value"
+            >
+              <span>{{ type.label }}</span>
+              <span class="text-xs">{{ typeCount(type.value) }}</span>
+            </button>
+          </div>
+
+          <!-- 左侧分类是资产管理的固定操作区，新增和迁移放这里，主内容区只保留真正要维护的数据。 -->
+          <div class="mt-5 space-y-2 border-t border-line pt-4">
+            <button class="btn-primary w-full text-sm justify-center" @click="openCreateEntity">新增资产</button>
+            <button
+              class="btn-secondary w-full text-sm justify-center"
               :disabled="migratingLegacy"
               @click="migrateLegacyReferences"
             >
               {{ migratingLegacy ? '迁移中...' : '迁移旧素材' }}
             </button>
-            <button class="btn-primary text-sm" @click="openCreateEntity">新增资产</button>
+            <p v-if="migrationMessage" class="text-xs text-success leading-relaxed">{{ migrationMessage }}</p>
+            <p v-if="migrationError" class="text-xs text-danger leading-relaxed">{{ migrationError }}</p>
           </div>
-        </div>
-        <p v-if="migrationMessage" class="mt-3 text-xs text-success">{{ migrationMessage }}</p>
-        <p v-if="migrationError" class="mt-3 text-xs text-danger">{{ migrationError }}</p>
-      </section>
-
-      <section class="grid grid-cols-12 gap-4">
-        <aside class="col-span-12 lg:col-span-2 card p-3 space-y-2">
-          <button
-            v-for="type in assetTypes"
-            :key="type.value"
-            class="w-full flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors"
-            :class="selectedType === type.value ? 'bg-brand-50 text-brand-400' : 'text-ink-secondary hover:bg-bg-elevated hover:text-ink-primary'"
-            @click="selectedType = type.value"
-          >
-            <span>{{ type.label }}</span>
-            <span class="text-xs">{{ typeCount(type.value) }}</span>
-          </button>
         </aside>
 
         <section class="col-span-12 lg:col-span-4 card p-4">
@@ -53,22 +48,36 @@
           </div>
 
           <div v-else class="space-y-2 max-h-[640px] overflow-y-auto pr-1">
-            <button
+            <div
               v-for="entity in entities"
               :key="entity.id"
-              class="w-full text-left rounded-lg border p-3 transition-colors"
+              class="w-full rounded-lg border p-3 transition-colors"
               :class="selectedEntity?.id === entity.id ? 'border-brand-500/50 bg-brand-50/60' : 'border-line bg-bg-panel hover:bg-bg-elevated'"
-              @click="selectedEntityId = entity.id"
             >
               <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
+                <button class="min-w-0 flex-1 text-left" @click="selectedEntityId = entity.id">
                   <div class="font-medium text-ink-primary truncate">{{ entity.display_name }}</div>
-                  <div class="mt-1 text-xs text-ink-muted">{{ typeLabel(entity.type) }} · {{ entity.variants.length }} 个变体 · {{ entity.files.length }} 个文件</div>
+                </button>
+                <div class="shrink-0 flex items-center gap-1.5">
+                  <span class="rounded-full px-2 py-0.5 text-xs border border-line text-ink-secondary">{{ entity.aliases.length }} 别名</span>
+                  <button
+                    class="rounded-full border border-line px-2 py-0.5 text-xs text-ink-secondary hover:border-line-hover hover:text-ink-primary"
+                    title="编辑资料"
+                    @click="openEditEntity(entity)"
+                  >
+                    编辑
+                  </button>
+                  <button
+                    class="rounded-full border border-danger/30 px-2 py-0.5 text-xs text-danger hover:border-danger/60"
+                    title="删除资产"
+                    :disabled="deletingEntityId === entity.id"
+                    @click="deleteEntity(entity)"
+                  >
+                    {{ deletingEntityId === entity.id ? '删...' : '删' }}
+                  </button>
                 </div>
-                <span class="rounded-full px-2 py-0.5 text-xs border border-line text-ink-secondary">{{ entity.aliases.length }} 别名</span>
               </div>
-              <p v-if="entity.description" class="mt-2 text-xs text-ink-secondary line-clamp-2">{{ entity.description }}</p>
-            </button>
+            </div>
           </div>
         </section>
 
@@ -78,22 +87,61 @@
           </div>
 
           <div v-else class="space-y-5">
-            <div class="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <h3 class="text-lg font-semibold text-ink-primary truncate">{{ selectedEntity.display_name }}</h3>
-                  <span class="rounded-full px-2 py-0.5 text-xs bg-bg-elevated text-ink-secondary border border-line">{{ typeLabel(selectedEntity.type) }}</span>
+            <!-- 美术查看资产时最先关心图片/文件是否正确，所以文件版本放在详情顶部。 -->
+            <div
+              class="rounded-lg border p-4 transition-colors"
+              :class="fileDragOver ? 'border-brand-500 bg-brand-50/30' : 'border-line'"
+              @dragover.prevent="fileDragOver = true"
+              @dragleave="fileDragOver = false"
+              @drop.prevent="handleFileDrop"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h4 class="font-medium text-ink-primary">文件版本</h4>
+                  <p class="text-xs text-ink-muted mt-1">点击上传，或把文件直接拖到这里。</p>
                 </div>
-                <p class="mt-1 text-sm text-ink-muted">{{ selectedEntity.description || '暂无描述' }}</p>
+                <button
+                  class="btn-primary text-sm"
+                  :disabled="saving"
+                  title="点击选择文件，也可以把文件拖到文件版本区域"
+                  @click="openUploadDialog"
+                >
+                  {{ saving ? '上传中...' : '上传文件' }}
+                </button>
               </div>
-              <button class="btn-secondary text-sm" @click="openEditEntity">编辑资料</button>
+              <p v-if="fileUploadError" class="mb-3 text-xs text-danger">{{ fileUploadError }}</p>
+
+              <div v-if="selectedEntity.files.length === 0" class="rounded-lg bg-bg-elevated border border-line p-4 text-sm text-ink-muted">
+                暂无文件。可以点击上传，或直接拖拽文件到这里。
+              </div>
+
+              <div v-else class="grid grid-cols-2 md:grid-cols-3 gap-3">
+                <button
+                  v-for="file in selectedEntity.files"
+                  :key="file.id"
+                  class="group relative aspect-square overflow-hidden rounded-lg border border-line bg-bg-elevated text-left transition-colors hover:border-brand-500/60"
+                  :title="file.public_url && file.file_type === 'image' ? '点击放大查看' : file.display_name"
+                  @click="openFilePreview(file)"
+                >
+                  <div v-if="file.public_url && file.file_type === 'image'" class="h-full w-full bg-bg-panel">
+                    <img :src="file.public_url" class="w-full h-full object-cover" :alt="file.display_name" />
+                  </div>
+                  <div v-else class="h-full w-full bg-bg-panel" />
+                  <div
+                    v-if="file.public_url && file.file_type === 'image'"
+                    class="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"
+                  >
+                    <span class="rounded-full bg-black/50 px-3 py-1 text-xs text-white">放大查看</span>
+                  </div>
+                </button>
+              </div>
             </div>
 
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
               <div class="rounded-lg border border-line p-4">
                 <div class="flex items-center justify-between gap-3 mb-3">
                   <h4 class="font-medium text-ink-primary">别名</h4>
-                  <button class="btn-secondary text-xs px-3 py-1.5" @click="addAlias">添加</button>
+                  <button class="btn-secondary text-xs px-3 py-1.5" @click="openAliasDialog">添加</button>
                 </div>
                 <div class="flex flex-wrap gap-2">
                   <span
@@ -131,40 +179,6 @@
                 </div>
               </div>
             </div>
-
-            <div class="rounded-lg border border-line p-4">
-              <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div>
-                  <h4 class="font-medium text-ink-primary">文件版本</h4>
-                  <p class="text-xs text-ink-muted mt-1">这些文件可被分镜自动绑定，也可在精修页作为生成素材调用。</p>
-                </div>
-                <button class="btn-primary text-sm" @click="openUploadDialog">上传文件</button>
-              </div>
-
-              <div v-if="selectedEntity.files.length === 0" class="rounded-lg bg-bg-elevated border border-line p-4 text-sm text-ink-muted">
-                暂无文件。可以上传角色参考图、场景图、道具图、视频或模型文件。
-              </div>
-
-              <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div
-                  v-for="file in selectedEntity.files"
-                  :key="file.id"
-                  class="rounded-lg border border-line bg-bg-elevated p-3"
-                >
-                  <div v-if="file.public_url && file.file_type === 'image'" class="mb-3 aspect-video rounded-lg overflow-hidden bg-bg-panel">
-                    <img :src="file.public_url" class="w-full h-full object-cover" :alt="file.display_name" />
-                  </div>
-                  <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                      <div class="text-sm text-ink-primary truncate">{{ file.display_name }}</div>
-                      <div class="mt-1 text-xs text-ink-muted">v{{ file.version }} · {{ fileTypeLabel(file.file_type) }}</div>
-                    </div>
-                    <span class="text-xs text-ink-muted">{{ formatDate(file.uploaded_at) }}</span>
-                  </div>
-                  <p v-if="file.note" class="mt-2 text-xs text-ink-secondary line-clamp-2">{{ file.note }}</p>
-                </div>
-              </div>
-            </div>
           </div>
         </section>
       </section>
@@ -198,6 +212,51 @@
           <div class="flex justify-end gap-3 mt-5">
             <button class="btn-secondary" @click="closeEntityDialog">取消</button>
             <button class="btn-primary" :disabled="saving" @click="saveEntity">{{ saving ? '保存中...' : '保存' }}</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <Transition name="fade">
+      <div
+        v-if="previewFile"
+        class="fixed inset-0 z-[120] bg-black/85 backdrop-blur-sm flex items-center justify-center p-5"
+        @click.self="previewFile = null"
+      >
+        <button
+          class="absolute right-5 top-5 h-9 w-9 rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20"
+          title="关闭"
+          @click="previewFile = null"
+        >
+          ×
+        </button>
+        <img
+          :src="previewFile.public_url"
+          :alt="previewFile.display_name"
+          class="max-h-[88vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
+        />
+      </div>
+    </Transition>
+
+    <Transition name="fade">
+      <div
+        v-if="aliasDialogOpen"
+        class="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        @click.self="aliasDialogOpen = false"
+      >
+        <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-sm p-6">
+          <h3 class="font-semibold text-ink-primary mb-4">新增别名</h3>
+          <label class="label">别名</label>
+          <input
+            v-model="aliasForm.alias"
+            class="input"
+            placeholder="例如：小名、花名、旧称"
+            @keyup.enter="saveAlias"
+          />
+          <div v-if="dialogError" class="mt-3 text-xs text-danger">{{ dialogError }}</div>
+          <div class="flex justify-end gap-3 mt-5">
+            <button class="btn-secondary" @click="aliasDialogOpen = false">取消</button>
+            <button class="btn-primary" :disabled="saving" @click="saveAlias">{{ saving ? '保存中...' : '保存' }}</button>
           </div>
         </div>
       </div>
@@ -334,15 +393,24 @@ const dialogError = ref('')
 const migrationMessage = ref('')
 const migrationError = ref('')
 const entityDialogOpen = ref(false)
+const aliasDialogOpen = ref(false)
 const variantDialogOpen = ref(false)
 const uploadDialogOpen = ref(false)
 const editingEntity = ref<AssetCatalogEntity | null>(null)
+const deletingEntityId = ref('')
 const uploadFileRef = ref<File | null>(null)
+const fileDragOver = ref(false)
+const fileUploadError = ref('')
+const previewFile = ref<AssetCatalogEntity['files'][number] | null>(null)
 
 const entityForm = reactive({
   type: 'character' as AssetCatalogType,
   display_name: '',
   description: '',
+})
+
+const aliasForm = reactive({
+  alias: '',
 })
 
 const variantForm = reactive({
@@ -378,24 +446,8 @@ function variantTypeLabel(type: AssetVariantType) {
   return variantTypes.find((item) => item.value === type)?.label ?? type
 }
 
-function fileTypeLabel(type: AssetFileType) {
-  const labels: Record<AssetFileType, string> = {
-    image: '图片',
-    video: '视频',
-    model: '模型',
-    texture: '贴图',
-    reference: '参考',
-    other: '其他',
-  }
-  return labels[type]
-}
-
 function typeCount(type: AssetCatalogType) {
   return entities.value.filter((entity) => entity.type === type).length
-}
-
-function formatDate(value: string) {
-  return new Date(value).toLocaleDateString('zh-CN')
 }
 
 async function loadEntities() {
@@ -434,12 +486,13 @@ function openCreateEntity() {
   entityDialogOpen.value = true
 }
 
-function openEditEntity() {
-  if (!selectedEntity.value) return
-  editingEntity.value = selectedEntity.value
-  entityForm.type = selectedEntity.value.type
-  entityForm.display_name = selectedEntity.value.display_name
-  entityForm.description = selectedEntity.value.description
+function openEditEntity(entity = selectedEntity.value) {
+  if (!entity) return
+  selectedEntityId.value = entity.id
+  editingEntity.value = entity
+  entityForm.type = entity.type
+  entityForm.display_name = entity.display_name
+  entityForm.description = entity.description
   dialogError.value = ''
   entityDialogOpen.value = true
 }
@@ -480,12 +533,46 @@ async function saveEntity() {
   }
 }
 
-async function addAlias() {
+async function deleteEntity(entity: AssetCatalogEntity) {
+  const ok = window.confirm(`确定删除资产「${entity.display_name}」吗？删除后会同时移除它的别名、变体和文件记录。`)
+  if (!ok) return
+  deletingEntityId.value = entity.id
+  dialogError.value = ''
+  try {
+    await assetCatalogApi.deleteEntity(entity.id)
+    if (selectedEntityId.value === entity.id) selectedEntityId.value = ''
+    await loadEntities()
+  } catch (err) {
+    dialogError.value = err instanceof Error ? err.message : '删除资产失败'
+  } finally {
+    deletingEntityId.value = ''
+  }
+}
+
+function openAliasDialog() {
   if (!selectedEntity.value) return
-  const alias = window.prompt('请输入别名，例如：王小明、明明、北门')
-  if (!alias?.trim()) return
-  await assetCatalogApi.createAlias(selectedEntity.value.id, alias.trim())
-  await loadEntities()
+  aliasForm.alias = ''
+  dialogError.value = ''
+  aliasDialogOpen.value = true
+}
+
+async function saveAlias() {
+  if (!selectedEntity.value) return
+  if (!aliasForm.alias.trim()) {
+    dialogError.value = '别名不能为空'
+    return
+  }
+  saving.value = true
+  dialogError.value = ''
+  try {
+    await assetCatalogApi.createAlias(selectedEntity.value.id, aliasForm.alias.trim())
+    aliasDialogOpen.value = false
+    await loadEntities()
+  } catch (err) {
+    dialogError.value = err instanceof Error ? err.message : '新增别名失败'
+  } finally {
+    saving.value = false
+  }
 }
 
 function openVariantDialog() {
@@ -523,6 +610,7 @@ async function saveVariant() {
 
 function openUploadDialog() {
   uploadFileRef.value = null
+  fileUploadError.value = ''
   uploadForm.file_type = 'image'
   uploadForm.variant_id = ''
   uploadForm.display_name = ''
@@ -534,6 +622,42 @@ function openUploadDialog() {
 function handleFileChange(event: Event) {
   const target = event.target as HTMLInputElement
   uploadFileRef.value = target.files?.[0] ?? null
+}
+
+function openFilePreview(file: AssetCatalogEntity['files'][number]) {
+  if (file.file_type !== 'image' || !file.public_url) return
+  previewFile.value = file
+}
+
+function inferUploadFileType(file: File): AssetFileType {
+  if (file.type.startsWith('image/')) return 'image'
+  if (file.type.startsWith('video/')) return 'video'
+  return 'reference'
+}
+
+async function handleFileDrop(event: DragEvent) {
+  fileDragOver.value = false
+  if (!selectedEntity.value) return
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length === 0) return
+  saving.value = true
+  fileUploadError.value = ''
+  try {
+    for (const file of files) {
+      await assetCatalogApi.uploadFile({
+        entity_id: selectedEntity.value.id,
+        file_type: inferUploadFileType(file),
+        file,
+        display_name: file.name,
+        note: '拖拽上传到生产资产库。',
+      })
+    }
+    await loadEntities()
+  } catch (err) {
+    fileUploadError.value = err instanceof Error ? err.message : '拖拽上传失败'
+  } finally {
+    saving.value = false
+  }
 }
 
 async function uploadFile() {
