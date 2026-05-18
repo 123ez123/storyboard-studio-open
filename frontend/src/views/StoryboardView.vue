@@ -556,7 +556,7 @@
         class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
         @click.self="assignmentDialogOpen = false"
       >
-        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-2xl">
+        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-3xl">
           <div class="flex items-start justify-between gap-4 mb-4">
             <div>
               <h3 class="font-semibold text-ink-primary">任务分配</h3>
@@ -578,11 +578,37 @@
           </div>
 
           <div v-else class="space-y-4">
+            <div class="grid gap-3 sm:grid-cols-3">
+              <div class="rounded-lg border border-line bg-bg-elevated p-3">
+                <div class="text-xs text-ink-muted">本次参与</div>
+                <div class="mt-1 text-xl font-semibold text-ink-primary">{{ selectedArtists.length }} 人</div>
+              </div>
+              <div class="rounded-lg border border-warning/25 bg-warning-bg p-3">
+                <div class="text-xs text-warning/80">已排除</div>
+                <div class="mt-1 text-xl font-semibold text-warning">{{ excludedArtists.length }} 人</div>
+              </div>
+              <div class="rounded-lg border border-line bg-bg-elevated p-3">
+                <div class="text-xs text-ink-muted">待分配镜头</div>
+                <div class="mt-1 text-xl font-semibold text-ink-primary">{{ store.orderedShots.length }} 个</div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p class="text-xs text-ink-muted">取消勾选请假或暂不参与制作的人员，他们不会参与本次平均分配。</p>
+              <div class="flex gap-2">
+                <button class="btn-secondary text-xs px-3 py-1.5" @click="selectAllArtists">全选</button>
+                <button class="btn-secondary text-xs px-3 py-1.5" @click="clearSelectedArtists">清空</button>
+              </div>
+            </div>
+
             <div class="grid gap-3 sm:grid-cols-2">
               <label
                 v-for="artist in artists"
                 :key="artist.id"
                 class="flex items-center gap-3 rounded-lg border border-line bg-bg-elevated p-3 text-sm"
+                :class="selectedArtistIds.includes(artist.id)
+                  ? 'border-brand-500/40 bg-brand-50/30'
+                  : 'opacity-70'"
               >
                 <input
                   v-model="selectedArtistIds"
@@ -594,19 +620,48 @@
                   <span class="block text-ink-primary truncate">{{ artist.name }}</span>
                   <span class="block text-xs text-ink-muted font-mono truncate">{{ artist.username }}</span>
                 </span>
+                <span
+                  class="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10px]"
+                  :class="selectedArtistIds.includes(artist.id)
+                    ? 'bg-success/10 text-success border border-success/20'
+                    : 'bg-warning-bg text-warning border border-warning/20'"
+                >
+                  {{ selectedArtistIds.includes(artist.id) ? '参与' : '排除' }}
+                </span>
               </label>
             </div>
 
+            <div
+              v-if="excludedArtists.length > 0"
+              class="rounded-lg border border-warning/25 bg-warning-bg px-3 py-2 text-xs text-warning"
+            >
+              已排除：{{ excludedArtists.map((artist) => artist.name).join('、') }}
+            </div>
+
             <div class="rounded-lg border border-line bg-bg-elevated p-3">
-              <div class="text-xs text-ink-muted mb-2">分配预览</div>
-              <div class="space-y-1">
+              <div class="flex items-center justify-between gap-3 mb-2">
+                <div class="text-xs text-ink-muted">分配预览</div>
+                <div class="text-xs text-ink-muted">按当前故事板顺序连续分段</div>
+              </div>
+              <div v-if="assignmentPreview.length === 0" class="text-sm text-warning">
+                请至少选择 1 位制作人员。
+              </div>
+              <div v-else class="space-y-2">
                 <div
                   v-for="item in assignmentPreview"
                   :key="item.user.id"
-                  class="flex items-center justify-between gap-3 text-sm"
+                  class="rounded-lg border border-line bg-bg-panel/70 px-3 py-2"
                 >
-                  <span class="text-ink-primary">{{ item.user.name }}</span>
-                  <span class="text-ink-muted">{{ item.count }} 个镜头</span>
+                  <div class="flex items-center justify-between gap-3 text-sm">
+                    <span class="text-ink-primary">{{ item.user.name }}</span>
+                    <span class="text-ink-muted">{{ item.count }} 个镜头</span>
+                  </div>
+                  <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                    <span v-if="item.count > 0" class="font-mono text-ink-secondary">
+                      {{ item.rangeLabel }}
+                    </span>
+                    <span v-else>本次不会分到镜头</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -737,16 +792,28 @@ const selectedArtists = computed(() => (
     .filter((artist): artist is AuthUser => !!artist)
 ))
 
+const excludedArtists = computed(() => (
+  artists.value.filter((artist) => !selectedArtistIds.value.includes(artist.id))
+))
+
 const assignmentPreview = computed(() => {
   const users = selectedArtists.value
   if (users.length === 0) return []
   const total = store.orderedShots.length
   const base = Math.floor(total / users.length)
   const extra = total % users.length
-  return users.map((user, index) => ({
-    user,
-    count: base + (index < extra ? 1 : 0),
-  }))
+  let cursor = 0
+  return users.map((user, index) => {
+    const count = base + (index < extra ? 1 : 0)
+    const segment = store.orderedShots.slice(cursor, cursor + count)
+    cursor += count
+    const first = segment[0]
+    const last = segment[segment.length - 1]
+    const rangeLabel = first && last
+      ? `${formatShotCode(first)} - ${formatShotCode(last)}`
+      : ''
+    return { user, count, segment, rangeLabel }
+  })
 })
 
 const previewShots = computed(() => store.orderedShots.filter((shot) => {
@@ -1012,6 +1079,12 @@ function orderedShotIndex(shotId: string) {
   return idx >= 0 ? String(idx + 1).padStart(3, '0') : '-'
 }
 
+function formatShotCode(shot: Shot) {
+  const projectCode = store.currentProject?.settings.project_code
+  if (projectCode && shot.shot_code) return `${projectCode}__${shot.shot_code}`
+  return shot.shot_code || orderedShotIndex(shot.id)
+}
+
 function shotDisplayIndex(shotId: string) {
   if (!store.currentProject) return 0
   const index = store.currentProject.shot_order.indexOf(shotId)
@@ -1023,6 +1096,14 @@ async function loadArtists() {
   const users = await authApi.listUsers()
   artists.value = users.filter((user) => user.role === 'artist' && user.active)
   selectedArtistIds.value = artists.value.map((artist) => artist.id)
+}
+
+function selectAllArtists() {
+  selectedArtistIds.value = artists.value.map((artist) => artist.id)
+}
+
+function clearSelectedArtists() {
+  selectedArtistIds.value = []
 }
 
 async function openReassignDialog(shot: Shot) {
