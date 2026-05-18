@@ -157,6 +157,7 @@ const categoryOptions: { value: SystemLogCategory; label: string }[] = [
   { value: 'review', label: '审核' },
   { value: 'permission', label: '权限' },
   { value: 'backup', label: '备份' },
+  { value: 'asset', label: '资产' },
   { value: 'system', label: '系统' },
 ]
 
@@ -187,6 +188,7 @@ function roleLabel(role?: UserRole) {
   if (role === 'admin') return '管理员'
   if (role === 'director') return '导演'
   if (role === 'artist') return '制作人员'
+  if (role === 'asset_artist') return '美术'
   return '未知角色'
 }
 

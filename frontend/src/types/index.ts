@@ -16,9 +16,9 @@ export interface TaskRecord {
   cancelRequested: boolean
 }
 
-export type UserRole = 'admin' | 'director' | 'artist'
+export type UserRole = 'admin' | 'director' | 'artist' | 'asset_artist'
 export type SystemLogLevel = 'info' | 'warn' | 'error'
-export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'backup' | 'system'
+export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'backup' | 'asset' | 'system'
 export type SystemLogResult = 'success' | 'failed' | 'blocked' | 'running'
 
 export interface SystemLogRecord {
@@ -79,6 +79,65 @@ export interface AuthUser {
   active: boolean
   created_at: string
   updated_at: string
+}
+
+export type AssetCatalogType = 'character' | 'scene' | 'prop' | 'costume' | 'effect' | 'reference' | 'video'
+export type AssetVariantType = 'costume' | 'state' | 'time' | 'damage' | 'transformation' | 'weather' | 'style' | 'default'
+export type AssetFileType = 'image' | 'video' | 'model' | 'texture' | 'reference' | 'other'
+export type AssetFileStatus = 'draft' | 'approved' | 'deprecated'
+
+export interface AssetCatalogAlias {
+  id: string
+  entity_id: string
+  alias: string
+  source: 'manual' | 'script' | 'ai_suggested'
+  confidence: number
+  created_by?: string
+  created_at: string
+}
+
+export interface AssetCatalogVariant {
+  id: string
+  entity_id: string
+  name: string
+  variant_type: AssetVariantType
+  tags: string[]
+  description: string
+  is_default: boolean
+  created_by?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AssetCatalogFile {
+  id: string
+  entity_id: string
+  variant_id?: string
+  file_type: AssetFileType
+  file_path: string
+  public_url?: string
+  original_name: string
+  display_name: string
+  version: number
+  status: AssetFileStatus
+  uploaded_by?: string
+  uploaded_at: string
+  note: string
+}
+
+export interface AssetCatalogEntity {
+  id: string
+  type: AssetCatalogType
+  display_name: string
+  description: string
+  default_variant_id?: string
+  created_by?: string
+  created_at: string
+  updated_at: string
+  archived: boolean
+  aliases: AssetCatalogAlias[]
+  variants: AssetCatalogVariant[]
+  files: AssetCatalogFile[]
 }
 
 export interface ShotEditLock {

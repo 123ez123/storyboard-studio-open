@@ -5,7 +5,7 @@ import path from 'path'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
 
-export type UserRole = 'admin' | 'director' | 'artist'
+export type UserRole = 'admin' | 'director' | 'artist' | 'asset_artist'
 
 export interface AuthUser {
   id: string
@@ -85,7 +85,7 @@ function migrate(database: Database.Database) {
       name TEXT NOT NULL,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist')),
+      role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist', 'asset_artist')),
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -102,6 +102,51 @@ function migrate(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
   `)
+
+  const usersSchema = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql?: string } | undefined
+  if (usersSchema?.sql && !usersSchema.sql.includes('asset_artist')) {
+    // SQLite 不能直接修改 CHECK 约束，这里用重建表的方式加入“美术”角色。
+    database.pragma('foreign_keys = OFF')
+    const migrateUsers = database.transaction(() => {
+      database.exec(`
+        ALTER TABLE sessions RENAME TO sessions_role_migration_old;
+        ALTER TABLE users RENAME TO users_role_migration_old;
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          username TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist', 'asset_artist')),
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO users (id, name, username, password_hash, role, active, created_at, updated_at)
+        SELECT id, name, username, password_hash, role, active, created_at, updated_at
+        FROM users_role_migration_old;
+        CREATE TABLE sessions (
+          token TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        INSERT INTO sessions (token, user_id, expires_at, created_at)
+        SELECT token, user_id, expires_at, created_at
+        FROM sessions_role_migration_old;
+        DROP TABLE users_role_migration_old;
+        DROP TABLE sessions_role_migration_old;
+      `)
+    })
+    migrateUsers()
+    database.pragma('foreign_keys = ON')
+    database.exec(`
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+    `)
+  }
 }
 
 function seedAdmin(database: Database.Database) {
@@ -244,6 +289,10 @@ export function initializeAuthDb() {
 
 export function getAuthDbPath() {
   return dbPath
+}
+
+export function getAppDatabase() {
+  return getDb()
 }
 
 export function replaceAuthDbFromBackup(sourcePath: string) {

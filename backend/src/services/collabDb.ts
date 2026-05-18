@@ -4,7 +4,7 @@ import path from 'path'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
 
-export type UserRole = 'director' | 'artist' | 'admin'
+export type UserRole = 'director' | 'artist' | 'admin' | 'asset_artist'
 export type ReviewStatus = 'todo' | 'in_progress' | 'review' | 'changes_requested' | 'approved' | 'locked'
 
 export interface CollabUser {

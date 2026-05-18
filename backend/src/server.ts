@@ -20,6 +20,7 @@ import { collabRoutes } from './routes/collab.js'
 import { authRoutes } from './routes/auth.js'
 import { systemLogsRoutes } from './routes/systemLogs.js'
 import { backupsRoutes } from './routes/backups.js'
+import { assetCatalogRoutes, managedAssetPublicRoot } from './routes/assetCatalog.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
@@ -138,6 +139,15 @@ await fastify.register(staticPlugin, {
   decorateReply: false,
 })
 
+// 静态服务：美术资产管理上传的文件
+const managedAssetsDir = managedAssetPublicRoot()
+fs.mkdirSync(managedAssetsDir, { recursive: true })
+await fastify.register(staticPlugin, {
+  root: managedAssetsDir,
+  prefix: '/managed-assets/',
+  decorateReply: false,
+})
+
 // 静态服务：前端构建产物（生产模式）
 const frontendDist = path.join(__dirname, '../../frontend/dist')
 if (fs.existsSync(frontendDist)) {
@@ -169,6 +179,7 @@ await fastify.register(
     await app.register(authRoutes)
     await app.register(systemLogsRoutes)
     await app.register(backupsRoutes)
+    await app.register(assetCatalogRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {

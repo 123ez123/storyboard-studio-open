@@ -114,6 +114,11 @@ export async function ensureCanAcquireEditLock(
     reply.code(403).send({ error: 'FORBIDDEN', message: '导演只在故事板审核，不占用编辑权限' })
     return null
   }
+  if (user.role === 'asset_artist') {
+    recordPermissionBlock(request, user, projectId, shotId, '美术尝试占用镜头编辑权限；美术只维护资产库，不直接编辑镜头。')
+    reply.code(403).send({ error: 'FORBIDDEN', message: '美术只维护资产库，不直接编辑镜头' })
+    return null
+  }
   if (isApproved(shot) && user.role !== 'admin') {
     recordPermissionBlock(request, user, projectId, shotId, '制作人员尝试修改已通过镜头，系统已阻止。')
     reply.code(403).send({ error: 'SHOT_APPROVED_LOCKED', message: '这个镜头已经通过，制作人员不能继续修改' })
@@ -147,6 +152,11 @@ export async function ensureShotEditLock(
   if (user.role === 'director') {
     recordPermissionBlock(request, user, projectId, shotId, '导演尝试直接编辑镜头，系统已阻止。')
     reply.code(403).send({ error: 'FORBIDDEN', message: '导演只在故事板审核，不直接编辑镜头' })
+    return null
+  }
+  if (user.role === 'asset_artist') {
+    recordPermissionBlock(request, user, projectId, shotId, '美术尝试直接编辑镜头，系统已阻止。')
+    reply.code(403).send({ error: 'FORBIDDEN', message: '美术只维护资产库，不直接编辑镜头' })
     return null
   }
   if (isApproved(shot) && user.role !== 'admin') {

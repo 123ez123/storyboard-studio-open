@@ -19,7 +19,7 @@ import {
   type UserRole,
 } from '../services/collabDb.js'
 
-const userRoles = new Set<UserRole>(['director', 'artist', 'admin'])
+const userRoles = new Set<UserRole>(['director', 'artist', 'admin', 'asset_artist'])
 const reviewStatuses = new Set<ReviewStatus>(['todo', 'in_progress', 'review', 'changes_requested', 'approved', 'locked'])
 
 function requireUser(request: FastifyRequest) {

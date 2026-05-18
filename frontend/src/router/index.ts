@@ -33,6 +33,12 @@ const routes: RouteRecordRaw[] = [
     meta: { admin: true },
   },
   {
+    path: '/admin/assets',
+    name: 'AssetManagement',
+    component: () => import('@/views/AssetManagementView.vue'),
+    meta: { assetManager: true },
+  },
+  {
     path: '/project/:id',
     name: 'Storyboard',
     component: () => import('@/views/StoryboardView.vue'),
@@ -67,6 +73,10 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.admin && !auth.isAdmin) {
+    return '/'
+  }
+
+  if (to.meta.assetManager && !auth.canManageAssets) {
     return '/'
   }
 

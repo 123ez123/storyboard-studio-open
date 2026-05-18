@@ -108,6 +108,20 @@
       </svg>
     </router-link>
 
+    <!-- 资产管理（管理员/美术） -->
+    <router-link
+      v-if="auth.canManageAssets"
+      to="/admin/assets"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.path === '/admin/assets' }"
+      title="资产管理"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 7.5l8-4 8 4-8 4-8-4z"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 12l8 4 8-4M4 16.5l8 4 8-4"/>
+      </svg>
+    </router-link>
+
     <div class="relative">
       <button
         class="sidebar-btn"
@@ -191,6 +205,7 @@ const roleLabel = computed(() => {
   if (auth.user?.role === 'admin') return '管理员'
   if (auth.user?.role === 'director') return '导演'
   if (auth.user?.role === 'artist') return '制作人员'
+  if (auth.user?.role === 'asset_artist') return '美术'
   return '未登录'
 })
 
