@@ -211,6 +211,8 @@ export interface Prop {
 export interface CharacterBinding {
   character_id: string
   variant_id?: string
+  asset_entity_id?: string
+  asset_variant_id?: string
 }
 
 export interface ShotTableRow {
@@ -220,10 +222,17 @@ export interface ShotTableRow {
   dialogue: string
   shot_type: ShotType
   scene_id?: string
+  scene_asset_entity_id?: string
+  scene_asset_variant_id?: string
   character_bindings: CharacterBinding[]
   prop_ids: string[]
+  prop_asset_bindings?: Record<string, {
+    asset_entity_id?: string
+    asset_variant_id?: string
+  }>
   prompt: string
   reference_asset_ids: string[]
+  asset_catalog_file_ids?: string[]
   level: string
   confirmed: boolean
 }
@@ -312,8 +321,15 @@ export interface Shot {
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
   scene_id?: string
+  scene_asset_entity_id?: string
+  scene_asset_variant_id?: string
   character_bindings?: CharacterBinding[]
   prop_ids?: string[]
+  prop_asset_bindings?: Record<string, {
+    asset_entity_id?: string
+    asset_variant_id?: string
+  }>
+  asset_catalog_file_ids?: string[]
   created_at: string
   updated_at: string
 }

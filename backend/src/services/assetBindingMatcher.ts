@@ -1,0 +1,157 @@
+import { listAssetEntities, type AssetEntityDetail } from './assetCatalogDb.js'
+import type { Character, Prop, Scene, ShotTableRow } from '../types/index.js'
+
+interface ProjectEntities {
+  characters: Character[]
+  scenes: Scene[]
+  props: Prop[]
+}
+
+interface BindResult {
+  rows: ShotTableRow[]
+  boundCount: number
+}
+
+function normalizeName(value: string | undefined) {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/[\s"'“”‘’【】[\]{}()（）:：,，.。_\-—/\\|]+/g, '')
+    .trim()
+}
+
+function contextText(row: ShotTableRow) {
+  return normalizeName(`${row.description} ${row.dialogue} ${row.prompt}`)
+}
+
+function entityNames(entity: AssetEntityDetail) {
+  return [
+    entity.display_name,
+    ...entity.aliases.map((alias) => alias.alias),
+  ].map(normalizeName).filter(Boolean)
+}
+
+function matchEntity(sourceName: string | undefined, rowContext: string, candidates: AssetEntityDetail[]) {
+  const source = normalizeName(sourceName)
+  if (!source) return undefined
+
+  let best: { entity: AssetEntityDetail; score: number } | undefined
+  for (const entity of candidates) {
+    const names = entityNames(entity)
+    let score = 0
+
+    for (const name of names) {
+      if (!name) continue
+      if (name === source) score = Math.max(score, 100)
+      else if (source.includes(name) || name.includes(source)) score = Math.max(score, 86)
+      else if (rowContext.includes(name) && name.length >= 2) score = Math.max(score, 58)
+    }
+
+    if (!best || score > best.score) {
+      best = { entity, score }
+    }
+  }
+
+  return best && best.score >= 58 ? best.entity : undefined
+}
+
+function chooseVariant(entity: AssetEntityDetail | undefined, rowContext: string) {
+  if (!entity) return undefined
+
+  let best: { id: string; score: number } | undefined
+  for (const variant of entity.variants) {
+    const words = [
+      variant.name,
+      variant.description,
+      ...variant.tags,
+    ].map(normalizeName).filter((word) => word.length >= 2)
+
+    const score = words.some((word) => rowContext.includes(word)) ? 90 : 0
+    if (!best || score > best.score) {
+      best = { id: variant.id, score }
+    }
+  }
+
+  if (best && best.score > 0) return best.id
+  return entity.default_variant_id
+    ?? entity.variants.find((variant) => variant.is_default)?.id
+    ?? entity.variants[0]?.id
+}
+
+function collectPreferredFileId(entity: AssetEntityDetail | undefined, variantId: string | undefined) {
+  if (!entity) return undefined
+  const usableFiles = entity.files.filter((file) => {
+    if (file.status === 'deprecated') return false
+    if (!variantId) return !file.variant_id || file.variant_id === entity.default_variant_id
+    return file.variant_id === variantId || (!file.variant_id && variantId === entity.default_variant_id)
+  })
+  return (usableFiles.find((file) => file.status === 'approved') ?? usableFiles[0])?.id
+}
+
+function addFileId(ids: Set<string>, entity: AssetEntityDetail | undefined, variantId: string | undefined) {
+  const fileId = collectPreferredFileId(entity, variantId)
+  if (fileId) ids.add(fileId)
+}
+
+export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities: ProjectEntities): BindResult {
+  const catalog = listAssetEntities({ includeArchived: false })
+  const characterAssets = catalog.filter((entity) => entity.type === 'character')
+  const sceneAssets = catalog.filter((entity) => entity.type === 'scene')
+  const propAssets = catalog.filter((entity) => entity.type === 'prop')
+  let boundCount = 0
+
+  const boundRows = rows.map((row) => {
+    const next: ShotTableRow = {
+      ...row,
+      character_bindings: row.character_bindings.map((binding) => ({ ...binding })),
+      prop_asset_bindings: { ...(row.prop_asset_bindings ?? {}) },
+      asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
+    }
+    const ctx = contextText(next)
+
+    // 这里做的是“预绑定”：自动填一个最可能的资产，后续在分镜表格里仍然可以人工修改。
+    const scene = projectEntities.scenes.find((item) => item.id === next.scene_id)
+    const matchedScene = matchEntity(scene?.name, ctx, sceneAssets)
+    if (matchedScene) {
+      next.scene_asset_entity_id = matchedScene.id
+      next.scene_asset_variant_id = chooseVariant(matchedScene, ctx)
+      boundCount++
+    }
+
+    for (const binding of next.character_bindings) {
+      const character = projectEntities.characters.find((item) => item.id === binding.character_id)
+      const matchedCharacter = matchEntity(character?.name, ctx, characterAssets)
+      if (matchedCharacter) {
+        binding.asset_entity_id = matchedCharacter.id
+        binding.asset_variant_id = chooseVariant(matchedCharacter, ctx)
+        boundCount++
+      }
+    }
+
+    for (const propId of next.prop_ids) {
+      const prop = projectEntities.props.find((item) => item.id === propId)
+      const matchedProp = matchEntity(prop?.name, ctx, propAssets)
+      if (matchedProp) {
+        next.prop_asset_bindings![propId] = {
+          asset_entity_id: matchedProp.id,
+          asset_variant_id: chooseVariant(matchedProp, ctx),
+        }
+        boundCount++
+      }
+    }
+
+    const fileIds = new Set(next.asset_catalog_file_ids)
+    addFileId(fileIds, matchedScene, next.scene_asset_variant_id)
+    for (const binding of next.character_bindings) {
+      addFileId(fileIds, catalog.find((entity) => entity.id === binding.asset_entity_id), binding.asset_variant_id)
+    }
+    for (const propId of next.prop_ids) {
+      const binding = next.prop_asset_bindings?.[propId]
+      addFileId(fileIds, catalog.find((entity) => entity.id === binding?.asset_entity_id), binding?.asset_variant_id)
+    }
+    next.asset_catalog_file_ids = Array.from(fileIds)
+
+    return next
+  })
+
+  return { rows: boundRows, boundCount }
+}

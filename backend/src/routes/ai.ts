@@ -13,6 +13,7 @@ import {
 import type { ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
 import { currentAuthUser } from '../services/authRequest.js'
 import { createBackup } from '../services/backupService.js'
+import { bindShotRowsToAssetCatalog } from '../services/assetBindingMatcher.js'
 
 export async function aiRoutes(fastify: FastifyInstance) {
   // 剧本解析 → 自动创建镜头（兼容旧接口）
@@ -123,9 +124,15 @@ export async function aiRoutes(fastify: FastifyInstance) {
         await writeRefs(project_id, refs)
       }
 
-      const rows = analysis.rows.map((row) =>
+      const rawRows = analysis.rows.map((row) =>
         buildShotTableRow(row, mergedCharacters, mergedScenes, mergedProps)
       )
+      const assetBinding = bindShotRowsToAssetCatalog(rawRows, {
+        characters: mergedCharacters,
+        scenes: mergedScenes,
+        props: mergedProps,
+      })
+      const rows = assetBinding.rows
 
       // 写入全局实体
       await fsService.writeGlobalEntities({
@@ -150,7 +157,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
         props: mergedProps,
         rows,
         count: rows.length,
-        bound_count: boundCount,
+        bound_count: boundCount + assetBinding.boundCount,
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '分析失败'
@@ -198,9 +205,13 @@ export async function aiRoutes(fastify: FastifyInstance) {
           prompt: row.prompt,
           dialogue: row.dialogue,
           scene_id: row.scene_id,
+          scene_asset_entity_id: row.scene_asset_entity_id,
+          scene_asset_variant_id: row.scene_asset_variant_id,
           character_bindings: row.character_bindings,
           prop_ids: row.prop_ids,
+          prop_asset_bindings: row.prop_asset_bindings,
           reference_ids: row.reference_asset_ids,
+          asset_catalog_file_ids: row.asset_catalog_file_ids,
         })
         createdShotIds.push(shot.id)
         createdShots.push(shot)

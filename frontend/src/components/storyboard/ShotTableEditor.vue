@@ -62,7 +62,7 @@
         @change="(e) => batchAddProp((e.target as HTMLSelectElement).value)"
       >
         <option value="">加道具...</option>
-        <option v-for="prop in props" :key="prop.id" :value="prop.id">{{ prop.name }}</option>
+        <option v-for="propItem in propOptions" :key="propItem.id" :value="propItem.id">{{ propItem.name }}</option>
       </select>
 
       <div class="w-px h-4 bg-brand-500/20" />
@@ -92,6 +92,7 @@
             <th class="px-3 py-2 text-left font-medium w-36">人物</th>
             <th class="px-3 py-2 text-left font-medium w-20">状态</th>
             <th class="px-3 py-2 text-left font-medium w-28">道具</th>
+            <th class="px-3 py-2 text-left font-medium w-72">资产库绑定</th>
             <th class="px-3 py-2 text-left font-medium w-14">分级</th>
             <th class="px-3 py-2 text-left font-medium">提示词</th>
           </tr>
@@ -239,6 +240,116 @@
               </span>
             </td>
 
+            <!-- 资产库绑定 -->
+            <td class="px-3 py-2">
+              <template v-if="!readonly">
+                <div class="space-y-2 min-w-64">
+                  <div class="rounded border border-line/70 bg-bg-card/60 p-2">
+                    <div class="mb-1 text-[11px] text-ink-muted">场景资产</div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <select
+                        v-model="row.scene_asset_entity_id"
+                        class="input text-xs w-full"
+                        @change="handleSceneAssetChange(row)"
+                      >
+                        <option :value="undefined">未绑定</option>
+                        <option v-for="asset in sceneAssets" :key="asset.id" :value="asset.id">
+                          {{ asset.display_name }}
+                        </option>
+                      </select>
+                      <select
+                        v-model="row.scene_asset_variant_id"
+                        class="input text-xs w-full"
+                        :disabled="!row.scene_asset_entity_id"
+                        @change="syncAssetCatalogFileIds(row)"
+                      >
+                        <option :value="undefined">默认变体</option>
+                        <option v-for="variant in getAssetVariants(row.scene_asset_entity_id)" :key="variant.id" :value="variant.id">
+                          {{ variant.name }}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div v-if="row.character_bindings.length" class="rounded border border-line/70 bg-bg-card/60 p-2">
+                    <div class="mb-1 text-[11px] text-ink-muted">人物资产</div>
+                    <div
+                      v-for="(binding, bi) in row.character_bindings"
+                      :key="`${binding.character_id}-${bi}`"
+                      class="grid grid-cols-[4.5rem_1fr_1fr] items-center gap-1.5 mb-1 last:mb-0"
+                    >
+                      <span class="truncate text-[11px] text-ink-secondary">{{ getCharacterName(binding.character_id) }}</span>
+                      <select
+                        v-model="binding.asset_entity_id"
+                        class="input text-xs w-full"
+                        @change="handleCharacterAssetChange(row, binding)"
+                      >
+                        <option :value="undefined">未绑定</option>
+                        <option v-for="asset in characterAssets" :key="asset.id" :value="asset.id">
+                          {{ asset.display_name }}
+                        </option>
+                      </select>
+                      <select
+                        v-model="binding.asset_variant_id"
+                        class="input text-xs w-full"
+                        :disabled="!binding.asset_entity_id"
+                        @change="syncAssetCatalogFileIds(row)"
+                      >
+                        <option :value="undefined">默认变体</option>
+                        <option v-for="variant in getAssetVariants(binding.asset_entity_id)" :key="variant.id" :value="variant.id">
+                          {{ variant.name }}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div v-if="row.prop_ids.length" class="rounded border border-line/70 bg-bg-card/60 p-2">
+                    <div class="mb-1 text-[11px] text-ink-muted">道具资产</div>
+                    <div
+                      v-for="propId in row.prop_ids"
+                      :key="propId"
+                      class="grid grid-cols-[4.5rem_1fr_1fr] items-center gap-1.5 mb-1 last:mb-0"
+                    >
+                      <span class="truncate text-[11px] text-ink-secondary">{{ getPropName(propId) }}</span>
+                      <select
+                        :value="readPropAssetBinding(row, propId).asset_entity_id"
+                        class="input text-xs w-full"
+                        @change="(e) => handlePropAssetChange(row, propId, (e.target as HTMLSelectElement).value)"
+                      >
+                        <option value="">未绑定</option>
+                        <option v-for="asset in propAssets" :key="asset.id" :value="asset.id">
+                          {{ asset.display_name }}
+                        </option>
+                      </select>
+                      <select
+                        :value="readPropAssetBinding(row, propId).asset_variant_id"
+                        class="input text-xs w-full"
+                        :disabled="!readPropAssetBinding(row, propId).asset_entity_id"
+                        @change="(e) => handlePropVariantChange(row, propId, (e.target as HTMLSelectElement).value)"
+                      >
+                        <option value="">默认变体</option>
+                        <option v-for="variant in getAssetVariants(readPropAssetBinding(row, propId).asset_entity_id)" :key="variant.id" :value="variant.id">
+                          {{ variant.name }}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div v-if="assetLoadError" class="text-[11px] text-danger">{{ assetLoadError }}</div>
+                  <div v-else-if="assetLoading" class="text-[11px] text-ink-muted">正在读取资产库...</div>
+                </div>
+              </template>
+              <div v-else class="space-y-1 text-xs text-ink-secondary">
+                <div>场景：{{ getAssetEntityName(row.scene_asset_entity_id) }}</div>
+                <div v-if="row.character_bindings.length">
+                  人物：{{ row.character_bindings.map((b) => `${getCharacterName(b.character_id)}=${getAssetEntityName(b.asset_entity_id)}`).join('、') }}
+                </div>
+                <div v-if="row.prop_ids.length">
+                  道具：{{ row.prop_ids.map((id) => `${getPropName(id)}=${getAssetEntityName(row.prop_asset_bindings?.[id]?.asset_entity_id)}`).join('、') }}
+                </div>
+              </div>
+            </td>
+
             <!-- 分级 -->
             <td class="px-3 py-2 text-center">
               <span
@@ -289,8 +400,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, reactive } from 'vue'
-import type { ShotTableRow, Character, Scene, Prop } from '@/types'
+import { ref, watch, computed, reactive, onMounted } from 'vue'
+import { assetCatalogApi } from '@/api/assetCatalog'
+import type { ShotTableRow, Character, Scene, Prop, AssetCatalogEntity, CharacterBinding } from '@/types'
 
 const props = defineProps<{
   rows: ShotTableRow[]
@@ -305,9 +417,17 @@ const emit = defineEmits<{
   discard: []
 }>()
 
-const localRows = ref<ShotTableRow[]>(props.rows.map((r) => ({ ...r, dialogue: r.dialogue ?? '', level: r.level ?? '' })))
+const localRows = ref<ShotTableRow[]>(cloneRows(props.rows))
 const committing = ref(false)
 const selectedIds = reactive(new Set<string>())
+const propOptions = computed(() => props.props)
+const assetEntities = ref<AssetCatalogEntity[]>([])
+const assetLoading = ref(false)
+const assetLoadError = ref('')
+
+const sceneAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'scene'))
+const characterAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'character'))
+const propAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'prop'))
 
 const allSelected = computed(() => {
   if (localRows.value.length === 0) return false
@@ -365,8 +485,38 @@ function batchAddProp(propId: string) {
 }
 
 watch(() => props.rows, (newRows) => {
-  localRows.value = newRows.map((r) => ({ ...r, dialogue: r.dialogue ?? '', level: r.level ?? '' }))
+  localRows.value = cloneRows(newRows)
 }, { deep: true })
+
+onMounted(() => {
+  loadAssetCatalog()
+})
+
+function cloneRows(rows: ShotTableRow[]): ShotTableRow[] {
+  return rows.map((row) => ({
+    ...row,
+    dialogue: row.dialogue ?? '',
+    level: row.level ?? '',
+    character_bindings: (row.character_bindings ?? []).map((binding) => ({ ...binding })),
+    prop_ids: [...(row.prop_ids ?? [])],
+    prop_asset_bindings: { ...(row.prop_asset_bindings ?? {}) },
+    reference_asset_ids: [...(row.reference_asset_ids ?? [])],
+    asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
+  }))
+}
+
+async function loadAssetCatalog() {
+  assetLoading.value = true
+  assetLoadError.value = ''
+  try {
+    assetEntities.value = await assetCatalogApi.listEntities()
+    localRows.value.forEach(syncAssetCatalogFileIds)
+  } catch {
+    assetLoadError.value = '资产库读取失败，稍后再试'
+  } finally {
+    assetLoading.value = false
+  }
+}
 
 function getSceneName(sceneId?: string): string {
   if (!sceneId) return '-'
@@ -388,6 +538,91 @@ function getVariantName(characterId: string, variantId: string): string {
 
 function getPropName(propId: string): string {
   return props.props.find((p) => p.id === propId)?.name || '未知'
+}
+
+function getAssetEntity(assetId?: string): AssetCatalogEntity | undefined {
+  if (!assetId) return undefined
+  return assetEntities.value.find((asset) => asset.id === assetId)
+}
+
+function getAssetEntityName(assetId?: string): string {
+  return getAssetEntity(assetId)?.display_name || '未绑定'
+}
+
+function getAssetVariants(assetId?: string) {
+  return getAssetEntity(assetId)?.variants ?? []
+}
+
+function getDefaultAssetVariantId(assetId?: string): string | undefined {
+  const asset = getAssetEntity(assetId)
+  if (!asset) return undefined
+  return asset.default_variant_id ?? asset.variants.find((variant) => variant.is_default)?.id ?? asset.variants[0]?.id
+}
+
+function collectAssetFileIds(row: ShotTableRow): string[] {
+  const ids = new Set<string>()
+
+  // 资产库文件 ID 和旧 reference_asset_ids 不是同一套数据，先单独保存，后面生图链路再正式使用。
+  addAssetFiles(ids, row.scene_asset_entity_id, row.scene_asset_variant_id)
+  for (const binding of row.character_bindings) {
+    addAssetFiles(ids, binding.asset_entity_id, binding.asset_variant_id)
+  }
+  for (const propId of row.prop_ids) {
+    const binding = row.prop_asset_bindings?.[propId]
+    addAssetFiles(ids, binding?.asset_entity_id, binding?.asset_variant_id)
+  }
+  return Array.from(ids)
+}
+
+function addAssetFiles(ids: Set<string>, entityId?: string, variantId?: string) {
+  const entity = getAssetEntity(entityId)
+  if (!entity) return
+  const files = entity.files.filter((file) => {
+    if (file.status === 'deprecated') return false
+    if (!variantId) return !file.variant_id || file.variant_id === entity.default_variant_id
+    return file.variant_id === variantId || (!file.variant_id && variantId === entity.default_variant_id)
+  })
+  const preferred = files.find((file) => file.status === 'approved') ?? files[0]
+  if (preferred) ids.add(preferred.id)
+}
+
+function syncAssetCatalogFileIds(row: ShotTableRow) {
+  row.asset_catalog_file_ids = collectAssetFileIds(row)
+}
+
+function handleSceneAssetChange(row: ShotTableRow) {
+  row.scene_asset_variant_id = getDefaultAssetVariantId(row.scene_asset_entity_id)
+  syncAssetCatalogFileIds(row)
+}
+
+function handleCharacterAssetChange(row: ShotTableRow, binding: CharacterBinding) {
+  binding.asset_variant_id = getDefaultAssetVariantId(binding.asset_entity_id)
+  syncAssetCatalogFileIds(row)
+}
+
+function getPropAssetBinding(row: ShotTableRow, propId: string) {
+  if (!row.prop_asset_bindings) row.prop_asset_bindings = {}
+  if (!row.prop_asset_bindings[propId]) {
+    row.prop_asset_bindings[propId] = {}
+  }
+  return row.prop_asset_bindings[propId]
+}
+
+function readPropAssetBinding(row: ShotTableRow, propId: string) {
+  return row.prop_asset_bindings?.[propId] ?? {}
+}
+
+function handlePropAssetChange(row: ShotTableRow, propId: string, assetId: string) {
+  const binding = getPropAssetBinding(row, propId)
+  binding.asset_entity_id = assetId || undefined
+  binding.asset_variant_id = getDefaultAssetVariantId(binding.asset_entity_id)
+  syncAssetCatalogFileIds(row)
+}
+
+function handlePropVariantChange(row: ShotTableRow, propId: string, variantId: string) {
+  const binding = getPropAssetBinding(row, propId)
+  binding.asset_variant_id = variantId || undefined
+  syncAssetCatalogFileIds(row)
 }
 
 function levelClass(level: string) {
@@ -444,6 +679,7 @@ function addCharacterToRow(row: ShotTableRow, characterId: string) {
 
 function removeCharacterFromRow(row: ShotTableRow, index: number) {
   row.character_bindings.splice(index, 1)
+  syncAssetCatalogFileIds(row)
   recalcReferenceIds(row)
 }
 
@@ -456,7 +692,12 @@ function addPropToRow(row: ShotTableRow, propId: string) {
 }
 
 function removePropFromRow(row: ShotTableRow, index: number) {
+  const propId = row.prop_ids[index]
   row.prop_ids.splice(index, 1)
+  if (propId && row.prop_asset_bindings) {
+    delete row.prop_asset_bindings[propId]
+  }
+  syncAssetCatalogFileIds(row)
   recalcReferenceIds(row)
 }
 
