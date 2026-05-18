@@ -6,7 +6,11 @@
       :class="showAssets ? 'w-72' : 'w-0'"
     >
       <div v-show="showAssets" class="sticky top-14 p-2 w-72 space-y-3">
-        <AssetLibrary />
+        <AssetLibrary
+          :catalog-assets="catalogAssets"
+          :can-manage-assets="auth.canManageAssets"
+          @refresh="loadCatalogAssets"
+        />
         <TaskTray />
         <LogPanel />
       </div>
@@ -772,7 +776,8 @@ import { useProjectSync } from '@/composables/useProjectSync'
 import { assetsApi } from '@/api/assets'
 import { authApi } from '@/api/auth'
 import { collabApi } from '@/api/collab'
-import type { AuthUser, Shot, ShotEditLock, ShotTableRow } from '@/types'
+import { assetCatalogApi } from '@/api/assetCatalog'
+import type { AssetCatalogEntity, AuthUser, Shot, ShotEditLock, ShotTableRow } from '@/types'
 
 const route = useRoute()
 const store = useProjectStore()
@@ -799,6 +804,7 @@ const filterOptions = computed(() => [
 useProjectSync(projectId.value)
 
 const showAssets = ref(false)
+const catalogAssets = ref<AssetCatalogEntity[]>([])
 const syncingAssets = ref(false)
 const error = ref('')
 const deletingShot = ref<string | null>(null)
@@ -1379,8 +1385,15 @@ function onToggleAssetPanel() {
   showAssets.value = !showAssets.value
 }
 
+async function loadCatalogAssets() {
+  catalogAssets.value = await assetCatalogApi.listEntities()
+}
+
 onMounted(async () => {
-  await store.fetchProject(projectId.value)
+  await Promise.all([
+    store.fetchProject(projectId.value),
+    loadCatalogAssets(),
+  ])
   await refreshEditLocks()
   lockPollTimer = setInterval(refreshEditLocks, 15000)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)

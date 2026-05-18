@@ -2,7 +2,12 @@
 <template>
   <aside class="fixed left-0 top-0 h-full w-12 bg-bg-panel border-r border-line z-50 flex flex-col items-center py-3 gap-2">
     <!-- Logo -->
-    <router-link to="/" class="w-8 h-8 flex items-center justify-center mb-1" title="星卡分镜台">
+    <router-link
+      to="/"
+      class="sidebar-btn sidebar-logo mb-1"
+      aria-label="星卡分镜台"
+      data-tooltip="星卡分镜台"
+    >
       <div class="w-7 h-7 rounded-lg bg-brand-gradient flex items-center justify-center">
         <span class="text-white font-bold text-xs leading-none">星</span>
       </div>
@@ -15,7 +20,8 @@
       to="/"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.path === '/' }"
-      title="项目列表"
+      aria-label="项目列表"
+      data-tooltip="项目列表"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
@@ -28,7 +34,8 @@
       v-if="currentProjectId"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': isInProject && store.storyboardViewMode === 'cards' }"
-      title="故事板"
+      aria-label="故事板"
+      data-tooltip="故事板"
       @click="switchToCards"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -42,7 +49,8 @@
       v-if="currentProjectId"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': isInProject && store.storyboardViewMode === 'table' }"
-      title="分镜表格"
+      aria-label="分镜表格"
+      data-tooltip="分镜表格"
       @click="switchToTable"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -55,7 +63,8 @@
     <button
       v-if="currentProjectId"
       class="sidebar-btn"
-      title="资产库"
+      aria-label="项目资产库"
+      data-tooltip="项目资产库"
       @click="toggleAssetPanel"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -74,7 +83,8 @@
       to="/admin/users"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.path === '/admin/users' }"
-      title="用户管理"
+      aria-label="用户管理"
+      data-tooltip="用户管理"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 20h5v-2a4 4 0 00-4-4h-1M9 20H4v-2a4 4 0 014-4h1m4-5a4 4 0 11-8 0 4 4 0 018 0zm8 0a3 3 0 11-6 0 3 3 0 016 0z"/>
@@ -87,7 +97,8 @@
       to="/admin/logs"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.path === '/admin/logs' }"
-      title="运行日志"
+      aria-label="运行日志"
+      data-tooltip="运行日志"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 5h16M4 12h16M4 19h10"/>
@@ -100,7 +111,8 @@
       to="/admin/backups"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.path === '/admin/backups' }"
-      title="数据备份"
+      aria-label="数据备份"
+      data-tooltip="数据备份"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3v10m0 0l-4-4m4 4l4-4"/>
@@ -114,7 +126,8 @@
       to="/admin/assets"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.path === '/admin/assets' }"
-      title="资产管理"
+      aria-label="资产管理"
+      data-tooltip="资产管理"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 7.5l8-4 8 4-8 4-8-4z"/>
@@ -126,7 +139,8 @@
       <button
         class="sidebar-btn"
         :class="{ 'sidebar-btn-active': userMenuOpen }"
-        :title="auth.user ? `${auth.user.name} · 用户菜单` : '用户菜单'"
+        :aria-label="auth.user ? `${auth.user.name} · 用户菜单` : '用户菜单'"
+        :data-tooltip="auth.user ? `${auth.user.name} · 用户菜单` : '用户菜单'"
         @click="userMenuOpen = !userMenuOpen"
       >
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -176,7 +190,8 @@
     <button
       v-if="auth.canManageShots"
       class="sidebar-btn text-brand-400 hover:text-brand-300"
-      title="新建项目"
+      aria-label="新建项目"
+      data-tooltip="新建项目"
       @click="$emit('newProject')"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -231,11 +246,32 @@ async function handleLogout() {
 
 <style scoped>
 .sidebar-btn {
-  @apply w-8 h-8 rounded-lg flex items-center justify-center
+  @apply relative w-8 h-8 rounded-lg flex items-center justify-center
          text-ink-muted hover:text-ink-primary hover:bg-bg-elevated
          transition-all duration-150 cursor-pointer;
 }
+.sidebar-logo {
+  @apply text-ink-primary hover:bg-transparent;
+}
 .sidebar-btn-active {
   @apply text-brand-400 bg-brand-50;
+}
+.sidebar-btn::before,
+.sidebar-btn::after {
+  @apply pointer-events-none absolute opacity-0 transition-all duration-150;
+  content: '';
+}
+.sidebar-btn::before {
+  @apply left-[38px] top-1/2 -translate-y-1/2 border-y-[5px] border-r-[6px] border-y-transparent border-r-bg-elevated;
+}
+.sidebar-btn::after {
+  @apply left-[44px] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-line bg-bg-elevated px-2 py-1 text-xs font-medium text-ink-primary shadow-card;
+  content: attr(data-tooltip);
+}
+.sidebar-btn:hover::before,
+.sidebar-btn:focus-visible::before,
+.sidebar-btn:hover::after,
+.sidebar-btn:focus-visible::after {
+  @apply opacity-100;
 }
 </style>

@@ -354,7 +354,8 @@ export function createAssetFileRecord(input: {
     original_name: input.original_name,
     display_name: input.display_name?.trim() || input.original_name,
     version,
-    status: 'draft',
+    // 美术上传的是可直接用于生产的最终素材，所以新文件默认进入可用状态。
+    status: 'approved',
     uploaded_by: input.uploaded_by,
     uploaded_at: timestamp,
     note: input.note?.trim() ?? '',

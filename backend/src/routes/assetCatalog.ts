@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fs from 'fs/promises'
 import path from 'path'
 import { config } from '../config.js'
+import * as fsService from '../services/fileSystem.js'
 import { requireAuthUser } from '../services/authRequest.js'
 import type { AuthUser } from '../services/authDb.js'
 import { recordSystemLog } from '../services/systemLog.js'
@@ -17,6 +18,7 @@ import {
   type AssetFileType,
   type AssetVariantType,
 } from '../services/assetCatalogDb.js'
+import type { RefAsset } from '../types/index.js'
 
 function canManageAssetCatalog(user: AuthUser) {
   return user.role === 'admin' || user.role === 'asset_artist'
@@ -66,6 +68,48 @@ function managedAssetDir() {
 
 export function managedAssetPublicRoot() {
   return managedAssetDir()
+}
+
+function assetTypeFromLegacy(type: RefAsset['type']): AssetCatalogType {
+  if (type === 'character' || type === 'scene' || type === 'prop') return type
+  return 'reference'
+}
+
+function cleanDisplayName(value: string | undefined, fallback: string) {
+  const parsed = path.parse(value || fallback)
+  return (parsed.name || value || fallback).trim()
+}
+
+function findEntityByName(type: AssetCatalogType, displayName: string) {
+  const normalized = displayName.trim().toLowerCase()
+  return listAssetEntities({ type }).find((item) => item.display_name.trim().toLowerCase() === normalized) ?? null
+}
+
+function findMigratedLegacyRef(refId: string) {
+  return listAssetEntities({ includeArchived: true })
+    .flatMap((entity) => entity.files)
+    .find((file) => file.note.includes(`legacy_ref:${refId}`))
+}
+
+function inferFileType(filename: string): AssetFileType {
+  const ext = path.extname(filename).toLowerCase()
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) return 'image'
+  if (['.mp4', '.mov', '.webm'].includes(ext)) return 'video'
+  return 'reference'
+}
+
+async function copyLegacyRefToManaged(ref: RefAsset, entityId: string, entityType: AssetCatalogType) {
+  const sourcePath = path.join(fsService.globalRefsDir(), ref.filename)
+  const fileId = `legacy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const targetFileName = `${fileId}_${safeFileName(ref.filename)}`
+  const targetDir = path.join(managedAssetDir(), entityType, entityId)
+  await fs.mkdir(targetDir, { recursive: true })
+  const targetPath = path.join(targetDir, targetFileName)
+  await fs.copyFile(sourcePath, targetPath)
+  return {
+    filePath: targetPath,
+    publicUrl: `/managed-assets/${entityType}/${entityId}/${targetFileName}`,
+  }
 }
 
 export async function assetCatalogRoutes(fastify: FastifyInstance) {
@@ -268,5 +312,64 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
       detail: { entity_id: entity.id, file_id: file.id, file_type: file.file_type },
     })
     return reply.code(201).send({ file })
+  })
+
+  fastify.post('/asset-catalog/migrate-references', async (request, reply) => {
+    const user = requireAssetManager(request, reply)
+    if (!user) return reply
+
+    const refs = await fsService.readGlobalRefs()
+    const result = {
+      total: refs.length,
+      migrated: 0,
+      skipped: 0,
+      failed: 0,
+    }
+
+    for (const ref of refs) {
+      try {
+        if (findMigratedLegacyRef(ref.id)) {
+          result.skipped += 1
+          continue
+        }
+
+        const type = assetTypeFromLegacy(ref.type)
+        const displayName = cleanDisplayName(ref.entity_id || ref.name, ref.filename)
+        const entity = findEntityByName(type, displayName) ?? createAssetEntity({
+          type,
+          display_name: displayName,
+          description: '由旧项目资产库迁移到生产资产库。',
+          created_by: user.id,
+        })
+
+        const copied = await copyLegacyRefToManaged(ref, entity.id, entity.type)
+        createAssetFileRecord({
+          entity_id: entity.id,
+          file_type: inferFileType(ref.filename),
+          file_path: copied.filePath,
+          public_url: copied.publicUrl,
+          original_name: ref.name || ref.filename,
+          display_name: cleanDisplayName(ref.name, ref.filename),
+          note: `由旧项目资产库迁移。legacy_ref:${ref.id}`,
+          uploaded_by: user.id,
+        })
+        result.migrated += 1
+      } catch {
+        result.failed += 1
+      }
+    }
+
+    recordSystemLog({
+      request,
+      user,
+      level: result.failed > 0 ? 'warn' : 'info',
+      category: 'asset',
+      action: 'migrate_legacy_references',
+      result: result.failed > 0 ? 'blocked' : 'success',
+      message: '旧素材迁移完成',
+      cn_message: `${user.name} 将旧项目素材迁移到生产资产库：成功 ${result.migrated} 个，跳过 ${result.skipped} 个，失败 ${result.failed} 个。`,
+      detail: result,
+    })
+    return { result }
   })
 }

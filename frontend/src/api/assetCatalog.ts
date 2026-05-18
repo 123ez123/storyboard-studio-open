@@ -50,4 +50,8 @@ export const assetCatalogApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     }).then((res) => res.data.file)
   },
+
+  migrateLegacyReferences: () =>
+    client.post<{ result: { total: number; migrated: number; skipped: number; failed: number } }>('/asset-catalog/migrate-references')
+      .then((res) => res.data.result),
 }

@@ -9,8 +9,19 @@
             <h2 class="font-semibold text-ink-primary">生产资产库</h2>
             <p class="text-sm text-ink-muted mt-1">美术维护角色、场景、道具的别名、变体和文件版本，后续用于分镜自动绑定。</p>
           </div>
-          <button class="btn-primary text-sm" @click="openCreateEntity">新增资产</button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              class="btn-secondary text-sm"
+              :disabled="migratingLegacy"
+              @click="migrateLegacyReferences"
+            >
+              {{ migratingLegacy ? '迁移中...' : '迁移旧素材' }}
+            </button>
+            <button class="btn-primary text-sm" @click="openCreateEntity">新增资产</button>
+          </div>
         </div>
+        <p v-if="migrationMessage" class="mt-3 text-xs text-success">{{ migrationMessage }}</p>
+        <p v-if="migrationError" class="mt-3 text-xs text-danger">{{ migrationError }}</p>
       </section>
 
       <section class="grid grid-cols-12 gap-4">
@@ -125,7 +136,7 @@
               <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h4 class="font-medium text-ink-primary">文件版本</h4>
-                  <p class="text-xs text-ink-muted mt-1">第一版只记录资产文件和版本，后续再接分镜自动绑定。</p>
+                  <p class="text-xs text-ink-muted mt-1">这些文件可被分镜自动绑定，也可在精修页作为生成素材调用。</p>
                 </div>
                 <button class="btn-primary text-sm" @click="openUploadDialog">上传文件</button>
               </div>
@@ -318,7 +329,10 @@ const selectedType = ref<AssetCatalogType>('character')
 const keyword = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const migratingLegacy = ref(false)
 const dialogError = ref('')
+const migrationMessage = ref('')
+const migrationError = ref('')
 const entityDialogOpen = ref(false)
 const variantDialogOpen = ref(false)
 const uploadDialogOpen = ref(false)
@@ -393,6 +407,21 @@ async function loadEntities() {
     }
   } finally {
     loading.value = false
+  }
+}
+
+async function migrateLegacyReferences() {
+  migratingLegacy.value = true
+  migrationMessage.value = ''
+  migrationError.value = ''
+  try {
+    const result = await assetCatalogApi.migrateLegacyReferences()
+    migrationMessage.value = `迁移完成：共 ${result.total} 个，新增 ${result.migrated} 个，跳过 ${result.skipped} 个，失败 ${result.failed} 个。`
+    await loadEntities()
+  } catch (err) {
+    migrationError.value = err instanceof Error ? err.message : '迁移旧素材失败'
+  } finally {
+    migratingLegacy.value = false
   }
 }
 

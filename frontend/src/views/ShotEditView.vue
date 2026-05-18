@@ -75,8 +75,8 @@
         <div v-show="showAssets" class="sticky top-14 w-80 p-4 space-y-3">
           <div class="flex items-center justify-between">
             <div>
-              <p class="text-sm font-medium text-ink-primary">资产库</p>
-              <p class="text-xs text-ink-muted mt-0.5">点击素材投放到当前镜头</p>
+              <p class="text-sm font-medium text-ink-primary">生产资产库</p>
+              <p class="text-xs text-ink-muted mt-0.5">全局资产，点击或拖拽投放到当前镜头</p>
             </div>
             <button
               class="w-7 h-7 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
@@ -88,7 +88,13 @@
               </svg>
             </button>
           </div>
-          <AssetLibrary @assign="handleAssignMaterial" />
+          <AssetLibrary
+            :catalog-assets="catalogAssets"
+            :readonly="!canEditShot"
+            :can-manage-assets="auth.canManageAssets"
+            @assign="handleAssignMaterial"
+            @refresh="loadAssets"
+          />
           <TaskTray />
           <LogPanel />
         </div>
