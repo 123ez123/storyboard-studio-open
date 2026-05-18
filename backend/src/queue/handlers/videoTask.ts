@@ -14,6 +14,7 @@ import {
 import type { MaterialSource } from '../../types/index.js'
 import type { VideoProviderImageInput } from '../../services/video-providers/types.js'
 import type { TaskWorkerHandler } from '../worker.js'
+import { getAssetFile } from '../../services/assetCatalogDb.js'
 
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -141,9 +142,29 @@ async function loadReferenceAssetImage(_projectId: string, assetId: string): Pro
   }
 }
 
+async function loadAssetCatalogFileImage(fileId: string): Promise<VideoProviderImageInput> {
+  const target = getAssetFile(fileId)
+  if (!target) {
+    throw new Error('未找到资产库文件')
+  }
+
+  const buffer = await fs.readFile(target.file_path)
+  const ext = path.extname(target.original_name || target.file_path).toLowerCase()
+  const mime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+
+  return {
+    filename: target.original_name,
+    mime,
+    dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+  }
+}
+
 async function loadMaterialImage(projectId: string, shotId: string, material: MaterialSource) {
   if (material.kind === 'asset') {
     return loadReferenceAssetImage(projectId, material.asset_id)
+  }
+  if (material.kind === 'asset-catalog-file') {
+    return loadAssetCatalogFileImage(material.file_id)
   }
   return loadShotVersionImage(projectId, shotId, material.version)
 }

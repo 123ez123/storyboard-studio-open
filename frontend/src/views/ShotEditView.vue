@@ -156,6 +156,13 @@
           </div>
 
           <div class="space-y-4 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto pr-0.5">
+            <BoundShotAssets
+              :shot="shot"
+              :catalog-assets="catalogAssets"
+              :readonly="!canEditShot"
+              @assign="handleAssignMaterial"
+            />
+
             <div class="card p-4 space-y-3">
               <div class="grid grid-cols-2 gap-1 p-1 bg-bg-elevated rounded-xl border border-line w-full">
                 <button
@@ -183,6 +190,7 @@
                 <GenerateControls
                   :shot="shot"
                   :assets="projectAssets"
+                  :catalog-assets="catalogAssets"
                   :active-slot="activeSlot"
                   :readonly="!canEditShot"
                   @activate-slot="setActiveSlot"
@@ -193,6 +201,7 @@
                 v-else
                 :shot="shot"
                 :assets="projectAssets"
+                :catalog-assets="catalogAssets"
                 :active-slot="activeSlot"
                 :readonly="!canEditShot"
                 @activate-slot="setActiveSlot"
@@ -318,6 +327,7 @@ import VideoGenerateControls from '@/components/shot-edit/VideoGenerateControls.
 import UploadZone from '@/components/shot-edit/UploadZone.vue'
 import VersionHistory from '@/components/shot-edit/VersionHistory.vue'
 import AssetLibrary from '@/components/shot-edit/AssetLibrary.vue'
+import BoundShotAssets from '@/components/shot-edit/BoundShotAssets.vue'
 import TaskTray from '@/components/common/TaskTray.vue'
 import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
@@ -325,7 +335,8 @@ import { useAuthStore } from '@/stores/authStore'
 import { shotsApi } from '@/api/shots'
 import { refsApi } from '@/api/references'
 import { collabApi } from '@/api/collab'
-import type { MaterialSource, RefAsset, Shot, ShotEditLock } from '@/types'
+import { assetCatalogApi } from '@/api/assetCatalog'
+import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot, ShotEditLock } from '@/types'
 
 type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-materials' | null
 
@@ -340,6 +351,7 @@ const localShot = ref<Shot | null>(null)
 const generationPanel = ref<'image' | 'video'>('image')
 const activeSlot = ref<ActiveSlot>('image-materials')
 const projectAssets = ref<RefAsset[]>([])
+const catalogAssets = ref<AssetCatalogEntity[]>([])
 const showAssets = ref(false)
 const showShotNavigator = ref(false)
 const activeEditLock = ref<ShotEditLock | null>(null)
@@ -507,7 +519,12 @@ async function updateVideoMaterials(materials: MaterialSource[]) {
 }
 
 async function loadAssets() {
-  projectAssets.value = await refsApi.list()
+  const [refs, catalog] = await Promise.all([
+    refsApi.list(),
+    assetCatalogApi.listEntities(),
+  ])
+  projectAssets.value = refs
+  catalogAssets.value = catalog
 }
 
 function onRefUpdated() {

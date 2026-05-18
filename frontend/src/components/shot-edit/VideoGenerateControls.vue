@@ -218,7 +218,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
-import type { MaterialSource, RefAsset, Shot } from '@/types'
+import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot } from '@/types'
 import type { VideoAspectRatio, VideoGenerateMode, VideoGenerateModel } from '@/api/shots'
 
 type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-materials' | null
@@ -247,6 +247,7 @@ const DURATIONS = [3, 5, 8, 10]
 const props = defineProps<{
   shot: Shot
   assets: RefAsset[]
+  catalogAssets: AssetCatalogEntity[]
   activeSlot: ActiveSlot
   readonly?: boolean
 }>()
@@ -312,11 +313,22 @@ function setDuration(value: number) {
 }
 
 function buildMaterialKey(material: MaterialSource, index: number) {
-  return material.kind === 'asset' ? `asset-${material.asset_id}-${index}` : `version-${material.version}-${index}`
+  if (material.kind === 'asset') return `asset-${material.asset_id}-${index}`
+  if (material.kind === 'asset-catalog-file') return `catalog-${material.file_id}-${index}`
+  return `version-${material.version}-${index}`
 }
 
 function getAsset(material: MaterialSource) {
   return material.kind === 'asset' ? props.assets.find((item) => item.id === material.asset_id) ?? null : null
+}
+
+function getCatalogFile(material: MaterialSource) {
+  if (material.kind !== 'asset-catalog-file') return null
+  for (const entity of props.catalogAssets) {
+    const file = entity.files.find((item) => item.id === material.file_id)
+    if (file) return { entity, file }
+  }
+  return null
 }
 
 function getMaterialPreview(material: MaterialSource) {
@@ -324,16 +336,24 @@ function getMaterialPreview(material: MaterialSource) {
     const asset = getAsset(material)
     return asset ? `/images/refs/${asset.filename}` : null
   }
+  if (material.kind === 'asset-catalog-file') {
+    return getCatalogFile(material)?.file.public_url ?? null
+  }
   return store.getVersionAssetUrl(props.shot, material.version)
 }
 
 function getMaterialTitle(material: MaterialSource) {
   if (material.kind === 'asset') return getAsset(material)?.name ?? '项目资产'
+  if (material.kind === 'asset-catalog-file') {
+    const item = getCatalogFile(material)
+    return item ? `${item.entity.display_name} · ${item.file.display_name}` : '资产库文件'
+  }
   return `镜头版本 v${material.version}`
 }
 
 function getMaterialShortLabel(material: MaterialSource) {
   if (material.kind === 'asset') return `资产 · ${getAsset(material)?.name ?? material.asset_id}`
+  if (material.kind === 'asset-catalog-file') return `资产库 · ${getCatalogFile(material)?.entity.display_name ?? material.file_id}`
   return `版本 · v${material.version}`
 }
 
@@ -342,6 +362,7 @@ function getMaterialMeta(material: MaterialSource) {
     const asset = getAsset(material)
     return asset ? `资产 · ${asset.type === 'character' ? '人物' : asset.type === 'scene' ? '场景' : '道具'}` : '资产'
   }
+  if (material.kind === 'asset-catalog-file') return '资产库绑定'
   return '历史版本图片'
 }
 
@@ -353,6 +374,9 @@ function isSameMaterial(left: MaterialSource, right: MaterialSource) {
   if (left.kind === 'shot-version' && right.kind === 'shot-version') {
     return left.version === right.version
   }
+  if (left.kind === 'asset-catalog-file' && right.kind === 'asset-catalog-file') {
+    return left.file_id === right.file_id
+  }
   return false
 }
 
@@ -360,6 +384,7 @@ function normalizeMaterial(raw: string): MaterialSource | null {
   try {
     const parsed = JSON.parse(raw) as MaterialSource & { media_type?: string }
     if (parsed.kind === 'asset' && 'asset_id' in parsed) return { kind: 'asset', asset_id: parsed.asset_id }
+    if (parsed.kind === 'asset-catalog-file' && 'file_id' in parsed) return { kind: 'asset-catalog-file', file_id: parsed.file_id }
     if (parsed.kind === 'shot-version' && 'version' in parsed && parsed.media_type !== 'video') {
       return { kind: 'shot-version', version: parsed.version }
     }

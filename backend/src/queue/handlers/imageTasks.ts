@@ -6,6 +6,7 @@ import { generateImage, inpaintImage, type GenerateReferenceImage } from '../../
 import { config } from '../../config.js'
 import type { CharacterBinding, GenerateImageBody, MaterialSource, RefAsset } from '../../types/index.js'
 import type { TaskWorkerHandler } from '../worker.js'
+import { getAssetFile } from '../../services/assetCatalogDb.js'
 
 const REF_MAX_PX = 1536
 
@@ -78,6 +79,26 @@ async function loadReferenceAssetImage(_projectId: string, assetId: string): Pro
   }
 }
 
+async function loadAssetCatalogFileImage(fileId: string): Promise<GenerateReferenceImage> {
+  const target = getAssetFile(fileId)
+  if (!target) {
+    throw new Error('未找到资产库文件')
+  }
+
+  const rawBuffer = await fs.readFile(target.file_path)
+  const { buffer, mime } = await resizeReferenceImage(rawBuffer)
+
+  return {
+    id: target.id,
+    name: target.display_name || target.original_name,
+    type: 'asset-catalog-file',
+    mime,
+    filename: target.original_name,
+    buffer,
+    data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+  }
+}
+
 async function loadShotVersionMaterial(projectId: string, shotId: string, version: number): Promise<GenerateReferenceImage> {
   const shot = await fsService.readShot(projectId, shotId)
   const target = shot.versions.find((item) => item.version === version)
@@ -109,6 +130,9 @@ async function loadMaterialImages(projectId: string, shotId: string, materials: 
   return Promise.all(materials.map((material) => {
     if (material.kind === 'asset') {
       return loadReferenceAssetImage(projectId, material.asset_id)
+    }
+    if (material.kind === 'asset-catalog-file') {
+      return loadAssetCatalogFileImage(material.file_id)
     }
     return loadShotVersionMaterial(projectId, shotId, material.version)
   }))

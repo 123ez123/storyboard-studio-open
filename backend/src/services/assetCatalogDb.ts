@@ -222,6 +222,10 @@ export function getAssetEntity(entityId: string) {
   return row ? hydrateEntities([row])[0] : null
 }
 
+export function getAssetFile(fileId: string) {
+  return db().prepare('SELECT * FROM asset_files WHERE id = ?').get(fileId) as AssetFileRow | undefined
+}
+
 export function createAssetEntity(input: {
   type: AssetCatalogType
   display_name: string

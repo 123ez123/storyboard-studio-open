@@ -287,6 +287,7 @@ export type ShotType =
 
 export type MaterialSource =
   | { kind: 'asset'; asset_id: string }
+  | { kind: 'asset-catalog-file'; file_id: string }
   | { kind: 'shot-version'; version: number }
 
 export type ReferenceMode = 'full' | 'light' | 'none'
