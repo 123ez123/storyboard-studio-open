@@ -107,10 +107,15 @@ export const useProjectStore = defineStore('project', () => {
       ])
       currentProject.value = project
       shots.value = project.shots ?? []
-      // 恢复已提交的分镜表格（只读查阅）
-      if (project.shot_table_draft?.status === 'ready' && project.shot_table_draft.rows?.length > 0) {
-        shotTableDraft.value = project.shot_table_draft.rows
-        tableCommitted.value = true
+      // 中文说明：刷新页面后也要恢复草稿表格，否则用户校对到一半会看不到未提交内容。
+      const draft = project.shot_table_draft
+      if ((draft?.rows?.length ?? 0) > 0) {
+        shotTableDraft.value = draft?.rows ?? []
+        tableCommitted.value = draft?.status === 'ready'
+        storyboardViewMode.value = draft?.status === 'draft' ? 'table' : storyboardViewMode.value
+      } else {
+        shotTableDraft.value = null
+        tableCommitted.value = false
       }
     } finally {
       if (isInitial) loadingProject.value = false
@@ -350,19 +355,51 @@ export const useProjectStore = defineStore('project', () => {
     return { hasBindings: details.length > 0, details }
   }
 
+  function shotText(shot: Shot) {
+    return `${shot.description ?? ''} ${shot.dialogue ?? ''} ${shot.prompt ?? ''}`.toLowerCase()
+  }
+
+  function checkShotGenerationIssues(shot: Shot) {
+    const issues: string[] = []
+    const text = shotText(shot)
+    const mentionedCharacters = effectiveCharacters.value.filter((character) =>
+      character.name.trim() && text.includes(character.name.trim().toLowerCase())
+    )
+    const boundCharacterIds = new Set(shot.character_bindings?.map((binding) => binding.character_id) ?? [])
+    const missingCharacters = mentionedCharacters.filter((character) => !boundCharacterIds.has(character.id))
+    const hasCatalogBinding = Boolean(
+      shot.asset_catalog_file_ids?.length ||
+      shot.scene_asset_entity_id ||
+      shot.character_bindings?.some((binding) => binding.asset_entity_id) ||
+      shot.prop_ids?.some((propId) => shot.prop_asset_bindings?.[propId]?.asset_entity_id)
+    )
+
+    if (!shot.prompt.trim() || shot.prompt.trim().length < 12) issues.push('提示词过短')
+    if (!shot.scene_id) issues.push('缺场景')
+    if (mentionedCharacters.length > 0 && missingCharacters.length > 0) {
+      issues.push(`漏角色：${missingCharacters.map((item) => item.name).join('、')}`)
+    }
+    if ((shot.character_bindings?.length ?? 0) > 4) issues.push('单镜头角色较多')
+    if (!hasCatalogBinding) issues.push('缺资产绑定')
+    return issues
+  }
+
   function precheckBatchGenerate() {
-    if (!currentProject.value) return { total: 0, bound: [] as Shot[], unbound: [] as Shot[] }
+    if (!currentProject.value) return { total: 0, bound: [] as Shot[], unbound: [] as Shot[], risky: [] as Array<{ shot: Shot; issues: string[] }> }
     const pending = orderedShots.value.filter((s) => s.current_version === 0)
     const bound: Shot[] = []
     const unbound: Shot[] = []
+    const risky: Array<{ shot: Shot; issues: string[] }> = []
     for (const shot of pending) {
       if (checkShotBindings(shot).hasBindings) {
         bound.push(shot)
       } else {
         unbound.push(shot)
       }
+      const issues = checkShotGenerationIssues(shot)
+      if (issues.length > 0) risky.push({ shot, issues })
     }
-    return { total: pending.length, bound, unbound }
+    return { total: pending.length, bound, unbound, risky }
   }
 
   async function batchGenerateImages() {
@@ -631,6 +668,7 @@ export const useProjectStore = defineStore('project', () => {
     removeShotLocally,
     buildShotGenerateParams,
     checkShotBindings,
+    checkShotGenerationIssues,
     precheckBatchGenerate,
   }
 })

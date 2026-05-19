@@ -71,6 +71,44 @@
       </button>
     </div>
 
+    <!-- 生成前校对：只提示会影响后续生成和返工的关键问题，不把表格做成复杂后台。 -->
+    <div
+      v-if="!readonly && qualitySummary.total > 0"
+      class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3 space-y-3"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="text-sm font-semibold text-ink-primary">生成前校对</div>
+          <p class="mt-0.5 text-xs text-ink-muted">
+            {{ qualitySummary.clean }} 行可直接生成，{{ qualitySummary.warning }} 行建议检查，{{ qualitySummary.blocking }} 行缺少关键信息。
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="btn-secondary text-xs px-3 py-1.5" @click="autoAddMentionedCharactersForAll">
+            从文本补角色
+          </button>
+          <button class="btn-secondary text-xs px-3 py-1.5" :disabled="assetLoading" @click="autoBindCatalogForAll">
+            按名称补资产
+          </button>
+        </div>
+      </div>
+
+      <div class="grid gap-2 sm:grid-cols-3">
+        <div class="rounded-lg border border-success/20 bg-success-bg px-3 py-2">
+          <div class="text-[11px] text-success/80">可直接生成</div>
+          <div class="mt-1 text-lg font-semibold text-success">{{ qualitySummary.clean }}</div>
+        </div>
+        <div class="rounded-lg border border-warning/25 bg-warning-bg px-3 py-2">
+          <div class="text-[11px] text-warning/80">建议检查</div>
+          <div class="mt-1 text-lg font-semibold text-warning">{{ qualitySummary.warning }}</div>
+        </div>
+        <div class="rounded-lg border border-danger/25 bg-danger-bg px-3 py-2">
+          <div class="text-[11px] text-danger/80">缺关键信息</div>
+          <div class="mt-1 text-lg font-semibold text-danger">{{ qualitySummary.blocking }}</div>
+        </div>
+      </div>
+    </div>
+
     <!-- 表格 -->
     <div class="overflow-x-auto rounded-card border border-line bg-bg-panel">
       <!-- 表格内容很多时不能强行压缩列宽，否则中文会被挤成竖排；用最小宽度换横向滚动。 -->
@@ -119,6 +157,22 @@
               <span class="font-mono text-xs text-ink-muted">
                 {{ String(row.index).padStart(3, '0') }}
               </span>
+              <div
+                v-if="getRowQuality(row).issues.length > 0"
+                class="mt-1 flex flex-col gap-1"
+              >
+                <span
+                  v-for="issue in getRowQuality(row).issues.slice(0, 3)"
+                  :key="issue.code"
+                  class="rounded px-1.5 py-0.5 text-[10px] leading-tight"
+                  :class="issue.level === 'blocking'
+                    ? 'bg-danger-bg text-danger border border-danger/20'
+                    : 'bg-warning-bg text-warning border border-warning/20'"
+                  :title="issue.message"
+                >
+                  {{ issue.label }}
+                </span>
+              </div>
             </td>
 
             <!-- 镜头描述 -->
@@ -346,13 +400,21 @@
                   <div v-if="row.asset_binding_note" class="text-[11px] text-ink-muted">
                     {{ row.asset_binding_note }}
                   </div>
-                  <button
-                    class="btn-secondary text-xs px-2.5 py-1.5"
-                    :disabled="!hasCatalogBinding(row)"
-                    @click="confirmAssetBinding(row)"
-                  >
-                    确认绑定
-                  </button>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      class="btn-secondary text-xs px-2.5 py-1.5"
+                      @click="autoBindCatalogForRow(row)"
+                    >
+                      自动补资产
+                    </button>
+                    <button
+                      class="btn-secondary text-xs px-2.5 py-1.5"
+                      :disabled="!hasCatalogBinding(row)"
+                      @click="confirmAssetBinding(row)"
+                    >
+                      确认绑定
+                    </button>
+                  </div>
                 </div>
               </template>
               <div v-else class="compact-asset-cell space-y-0.5 text-xs text-ink-secondary">
@@ -451,6 +513,14 @@ const sceneAssets = computed(() => assetEntities.value.filter((asset) => asset.t
 const characterAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'character'))
 const propAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'prop'))
 
+type QualityIssueLevel = 'warning' | 'blocking'
+interface QualityIssue {
+  code: string
+  label: string
+  message: string
+  level: QualityIssueLevel
+}
+
 const allSelected = computed(() => {
   if (localRows.value.length === 0) return false
   return localRows.value.every((r) => selectedIds.has(r.id))
@@ -459,6 +529,86 @@ const allSelected = computed(() => {
 const indeterminate = computed(() => {
   return selectedIds.size > 0 && !allSelected.value
 })
+
+const rowQualityMap = computed(() => {
+  const map = new Map<string, { issues: QualityIssue[]; level: 'clean' | QualityIssueLevel }>()
+  for (const row of localRows.value) {
+    const issues = collectRowIssues(row)
+    map.set(row.id, {
+      issues,
+      level: issues.some((issue) => issue.level === 'blocking')
+        ? 'blocking'
+        : issues.length > 0 ? 'warning' : 'clean',
+    })
+  }
+  return map
+})
+
+const qualitySummary = computed(() => {
+  let clean = 0
+  let warning = 0
+  let blocking = 0
+  for (const item of rowQualityMap.value.values()) {
+    if (item.level === 'blocking') blocking += 1
+    else if (item.level === 'warning') warning += 1
+    else clean += 1
+  }
+  return {
+    total: localRows.value.length,
+    clean,
+    warning,
+    blocking,
+  }
+})
+
+function getRowQuality(row: ShotTableRow) {
+  return rowQualityMap.value.get(row.id) ?? { issues: [], level: 'clean' as const }
+}
+
+function rowText(row: ShotTableRow) {
+  return `${row.description ?? ''} ${row.dialogue ?? ''} ${row.prompt ?? ''}`
+}
+
+function hasTextName(text: string, name: string) {
+  const source = text.toLowerCase()
+  const target = name.trim().toLowerCase()
+  return target.length > 0 && source.includes(target)
+}
+
+function mentionedCharacters(row: ShotTableRow) {
+  const text = rowText(row)
+  return props.characters.filter((character) => hasTextName(text, character.name))
+}
+
+function collectRowIssues(row: ShotTableRow): QualityIssue[] {
+  const issues: QualityIssue[] = []
+  const prompt = row.prompt.trim()
+  const textMentionedCharacters = mentionedCharacters(row)
+  const boundCharacterIds = new Set(row.character_bindings.map((binding) => binding.character_id))
+  const missingCharacters = textMentionedCharacters.filter((character) => !boundCharacterIds.has(character.id))
+
+  if (!row.description.trim()) {
+    issues.push({ code: 'missing_description', label: '缺描述', message: '镜头描述为空，后续检索和审核会不清楚。', level: 'warning' })
+  }
+  if (!prompt || prompt.length < 12) {
+    issues.push({ code: 'short_prompt', label: '提示词短', message: '提示词太短，生成结果容易不稳定。', level: 'blocking' })
+  }
+  if (!row.scene_id) {
+    issues.push({ code: 'missing_scene', label: '缺场景', message: '没有选择场景，画面环境容易漂移。', level: 'warning' })
+  }
+  if (row.character_bindings.length === 0 && textMentionedCharacters.length > 0) {
+    issues.push({ code: 'characters_unbound', label: '角色未填', message: '文本里提到角色，但人物列还没有绑定。', level: 'blocking' })
+  } else if (missingCharacters.length > 0) {
+    issues.push({ code: 'mentioned_character_missing', label: '漏角色', message: `文本提到 ${missingCharacters.map((item) => item.name).join('、')}，但人物列未绑定。`, level: 'blocking' })
+  }
+  if (row.character_bindings.length > 4) {
+    issues.push({ code: 'too_many_characters', label: '角色多', message: '单镜头角色较多，建议确认每个角色都有清晰位置和参考图。', level: 'warning' })
+  }
+  if (getAssetBindingStatusForRow(row) === 'unbound') {
+    issues.push({ code: 'asset_unbound', label: '缺资产', message: '这个镜头还没有资产库绑定，批量生成前建议补上。', level: 'warning' })
+  }
+  return issues
+}
 
 function toggleSelectAll() {
   if (allSelected.value) {
@@ -583,6 +733,14 @@ function getDefaultAssetVariantId(assetId?: string): string | undefined {
   return asset.default_variant_id ?? asset.variants.find((variant) => variant.is_default)?.id ?? asset.variants[0]?.id
 }
 
+function namesForAsset(asset: AssetCatalogEntity) {
+  return [asset.display_name, ...(asset.aliases ?? []).map((alias) => alias.alias)]
+}
+
+function findAssetByName(text: string, assets: AssetCatalogEntity[]) {
+  return assets.find((asset) => namesForAsset(asset).some((name) => hasTextName(text, name)))
+}
+
 function collectAssetFileIds(row: ShotTableRow): string[] {
   const ids = new Set<string>()
 
@@ -662,6 +820,13 @@ function inferAssetBindingStatus(row: ShotTableRow) {
   return hasCatalogBinding(row) || (row.asset_catalog_file_ids?.length ?? 0) > 0 ? 'auto' : 'unbound'
 }
 
+function getAssetBindingStatusForRow(row: ShotTableRow) {
+  if (row.asset_binding_status === 'confirmed' || row.asset_binding_status === 'auto' || row.asset_binding_status === 'needs_review') {
+    return row.asset_binding_status
+  }
+  return inferAssetBindingStatus(row)
+}
+
 function refreshAssetBindingStatus(row: ShotTableRow) {
   if (!hasCatalogBinding(row)) {
     row.asset_binding_status = 'unbound'
@@ -676,6 +841,63 @@ function confirmAssetBinding(row: ShotTableRow) {
   if (!hasCatalogBinding(row)) return
   row.asset_binding_status = 'confirmed'
   row.asset_binding_note = '已人工确认资产绑定。'
+}
+
+function autoAddMentionedCharacters(row: ShotTableRow) {
+  for (const character of mentionedCharacters(row)) {
+    if (!row.character_bindings.some((binding) => binding.character_id === character.id)) {
+      addCharacterToRow(row, character.id)
+    }
+  }
+}
+
+function autoAddMentionedCharactersForAll() {
+  localRows.value.forEach(autoAddMentionedCharacters)
+}
+
+function autoBindCatalogForRow(row: ShotTableRow) {
+  const text = rowText(row)
+  if (!row.scene_asset_entity_id) {
+    const sceneAsset = findAssetByName(`${text} ${getSceneName(row.scene_id)}`, sceneAssets.value)
+    if (sceneAsset) {
+      row.scene_asset_entity_id = sceneAsset.id
+      row.scene_asset_variant_id = getDefaultAssetVariantId(sceneAsset.id)
+    }
+  }
+
+  for (const binding of row.character_bindings) {
+    if (binding.asset_entity_id) continue
+    const characterName = getCharacterName(binding.character_id)
+    const characterAsset = characterAssets.value.find((asset) =>
+      namesForAsset(asset).some((name) => hasTextName(characterName, name) || hasTextName(name, characterName))
+    )
+    if (characterAsset) {
+      binding.asset_entity_id = characterAsset.id
+      binding.asset_variant_id = getDefaultAssetVariantId(characterAsset.id)
+    }
+  }
+
+  for (const propId of row.prop_ids) {
+    const binding = getPropAssetBinding(row, propId)
+    if (binding.asset_entity_id) continue
+    const propName = getPropName(propId)
+    const propAsset = propAssets.value.find((asset) =>
+      namesForAsset(asset).some((name) => hasTextName(propName, name) || hasTextName(name, propName))
+    )
+    if (propAsset) {
+      binding.asset_entity_id = propAsset.id
+      binding.asset_variant_id = getDefaultAssetVariantId(propAsset.id)
+    }
+  }
+
+  syncAssetCatalogFileIds(row)
+}
+
+function autoBindCatalogForAll() {
+  localRows.value.forEach((row) => {
+    autoAddMentionedCharacters(row)
+    autoBindCatalogForRow(row)
+  })
 }
 
 function assetBindingStatusLabel(status?: ShotTableRow['asset_binding_status']) {

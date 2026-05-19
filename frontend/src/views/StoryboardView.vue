@@ -519,6 +519,24 @@
             共 <span class="font-medium text-ink-primary">{{ precheckDialog.total }}</span> 个待生成镜头
           </p>
 
+          <div v-if="precheckDialog.risky.length > 0" class="mb-4">
+            <div class="flex items-center gap-1.5 mb-2">
+              <span class="w-2 h-2 rounded-full bg-warning" />
+              <span class="text-xs font-medium text-ink-primary">
+                建议先校对 · {{ precheckDialog.risky.length }} 个镜头
+              </span>
+            </div>
+            <div class="max-h-36 overflow-y-auto space-y-1 rounded bg-warning-bg border border-warning/30 p-2">
+              <div v-for="item in precheckDialog.risky" :key="item.shot.id" class="text-xs text-ink-secondary grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+                <span class="text-ink-muted font-mono">#{{ orderedShotIndex(item.shot.id) }}</span>
+                <span class="truncate">{{ item.shot.description || '未命名镜头' }}</span>
+                <span></span>
+                <span class="text-[10px] text-warning truncate">{{ item.issues.join('、') }}</span>
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-warning">这些问题不一定阻止生成，但容易造成返工，建议先回分镜表格或镜头详情修正。</p>
+          </div>
+
           <div v-if="precheckDialog.bound.length > 0" class="mb-3">
             <div class="flex items-center gap-1.5 mb-2">
               <span class="w-2 h-2 rounded-full bg-success" />
@@ -831,7 +849,12 @@ const deletingShot = ref<string | null>(null)
 const addingAfter = ref<string | null | false>(false)
 const customCodeDialog = ref<{ afterShotId: string | null } | null>(null)
 const customShotCode = ref('')
-const precheckDialog = ref<{ total: number; bound: Shot[]; unbound: Shot[] } | null>(null)
+const precheckDialog = ref<{
+  total: number
+  bound: Shot[]
+  unbound: Shot[]
+  risky: Array<{ shot: Shot; issues: string[] }>
+} | null>(null)
 const viewerOpen = ref(false)
 const activePreviewShotId = ref<string | null>(null)
 const viewerZoom = ref(1)
@@ -1473,7 +1496,7 @@ async function handleBatchGenerate() {
     error.value = '没有待生成的镜头'
     return
   }
-  if (result.unbound.length > 0) {
+  if (result.unbound.length > 0 || result.risky.length > 0) {
     precheckDialog.value = result
     return
   }
