@@ -6,9 +6,59 @@ import { generateImage, inpaintImage, type GenerateReferenceImage } from '../../
 import { config } from '../../config.js'
 import type { CharacterBinding, GenerateImageBody, MaterialSource, RefAsset } from '../../types/index.js'
 import type { TaskWorkerHandler } from '../worker.js'
-import { getAssetFile } from '../../services/assetCatalogDb.js'
+import { getAssetEntity, getAssetFile } from '../../services/assetCatalogDb.js'
 
 const REF_MAX_PX = 1536
+
+interface ReferenceIdentity {
+  label: string
+  role: 'character' | 'scene' | 'prop' | 'reference' | 'shot-version' | 'unknown'
+  usage: string
+  source: 'legacy-reference' | 'asset-catalog' | 'shot-version' | 'inline'
+}
+
+type IdentifiedReferenceImage = GenerateReferenceImage & {
+  identity?: ReferenceIdentity
+}
+
+function roleLabel(role: ReferenceIdentity['role']) {
+  if (role === 'character') return '角色参考'
+  if (role === 'scene') return '场景参考'
+  if (role === 'prop') return '道具参考'
+  if (role === 'shot-version') return '镜头版本参考'
+  return '参考图'
+}
+
+function usageForRole(role: ReferenceIdentity['role'], label: string) {
+  if (role === 'character') return `只用于角色“${label}”的外貌、脸型、发型、服装和身份特征。`
+  if (role === 'scene') return `只用于场景“${label}”的环境、空间结构、光线和氛围。`
+  if (role === 'prop') return `只用于道具“${label}”的造型、材质、颜色和细节。`
+  if (role === 'shot-version') return `用于参考镜头既有画面构图和视觉连续性。`
+  return `用于参考“${label}”的视觉特征。`
+}
+
+function refTypeToIdentityRole(type: string): ReferenceIdentity['role'] {
+  if (type === 'character') return 'character'
+  if (type === 'scene') return 'scene'
+  if (type === 'prop') return 'prop'
+  if (type === 'shot-version') return 'shot-version'
+  if (type === 'asset-catalog-file') return 'reference'
+  return 'reference'
+}
+
+function makeIdentity(input: {
+  label: string
+  role: ReferenceIdentity['role']
+  source: ReferenceIdentity['source']
+  usage?: string
+}): ReferenceIdentity {
+  return {
+    label: input.label,
+    role: input.role,
+    source: input.source,
+    usage: input.usage ?? usageForRole(input.role, input.label),
+  }
+}
 
 async function resizeReferenceImage(buffer: Buffer): Promise<{ buffer: Buffer; mime: string }> {
   try {
@@ -35,7 +85,7 @@ async function readGlobalRefIndex() {
   return { refsDir, refs }
 }
 
-async function loadReferenceImages(_projectId: string, referenceIds: string[] | undefined): Promise<GenerateReferenceImage[]> {
+async function loadReferenceImages(_projectId: string, referenceIds: string[] | undefined): Promise<IdentifiedReferenceImage[]> {
   if (!referenceIds?.length) return []
 
   const { refsDir, refs } = await readGlobalRefIndex()
@@ -53,11 +103,16 @@ async function loadReferenceImages(_projectId: string, referenceIds: string[] | 
       filename: item.filename,
       buffer,
       data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+      identity: makeIdentity({
+        label: item.name,
+        role: refTypeToIdentityRole(item.type),
+        source: 'legacy-reference',
+      }),
     }
   }))
 }
 
-async function loadReferenceAssetImage(_projectId: string, assetId: string): Promise<GenerateReferenceImage> {
+async function loadReferenceAssetImage(_projectId: string, assetId: string): Promise<IdentifiedReferenceImage> {
   const { refsDir, refs } = await readGlobalRefIndex()
   const target = refs.find((item) => item.id === assetId)
   if (!target) {
@@ -76,30 +131,43 @@ async function loadReferenceAssetImage(_projectId: string, assetId: string): Pro
     filename: target.filename,
     buffer,
     data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label: target.name,
+      role: refTypeToIdentityRole(target.type),
+      source: 'legacy-reference',
+    }),
   }
 }
 
-async function loadAssetCatalogFileImage(fileId: string): Promise<GenerateReferenceImage> {
+async function loadAssetCatalogFileImage(fileId: string): Promise<IdentifiedReferenceImage> {
   const target = getAssetFile(fileId)
   if (!target) {
     throw new Error('未找到资产库文件')
   }
+  const entity = getAssetEntity(target.entity_id)
+  const identityRole = entity ? refTypeToIdentityRole(entity.type) : 'reference'
+  const label = entity?.display_name || target.display_name || target.original_name
 
   const rawBuffer = await fs.readFile(target.file_path)
   const { buffer, mime } = await resizeReferenceImage(rawBuffer)
 
   return {
     id: target.id,
-    name: target.display_name || target.original_name,
-    type: 'asset-catalog-file',
+    name: label,
+    type: identityRole === 'reference' ? 'asset-catalog-file' : identityRole,
     mime,
     filename: target.original_name,
     buffer,
     data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label,
+      role: identityRole,
+      source: 'asset-catalog',
+    }),
   }
 }
 
-async function loadShotVersionMaterial(projectId: string, shotId: string, version: number): Promise<GenerateReferenceImage> {
+async function loadShotVersionMaterial(projectId: string, shotId: string, version: number): Promise<IdentifiedReferenceImage> {
   const shot = await fsService.readShot(projectId, shotId)
   const target = shot.versions.find((item) => item.version === version)
   if (!target) {
@@ -121,6 +189,11 @@ async function loadShotVersionMaterial(projectId: string, shotId: string, versio
     filename: target.filename,
     buffer,
     data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label: `镜头版本 v${version}`,
+      role: 'shot-version',
+      source: 'shot-version',
+    }),
   }
 }
 
@@ -136,6 +209,29 @@ async function loadMaterialImages(projectId: string, shotId: string, materials: 
     }
     return loadShotVersionMaterial(projectId, shotId, material.version)
   }))
+}
+
+function buildReferenceIdentityPrompt(refs: IdentifiedReferenceImage[]) {
+  if (refs.length === 0) return ''
+
+  const lines = refs.map((ref, index) => {
+    const identity = ref.identity ?? makeIdentity({
+      label: ref.name || ref.filename || `参考图${index + 1}`,
+      role: refTypeToIdentityRole(ref.type),
+      source: 'legacy-reference',
+    })
+    return `参考图${index + 1}：${roleLabel(identity.role)}，名称“${identity.label}”。${identity.usage}`
+  })
+
+  return [
+    '【参考图身份表】',
+    ...lines,
+    '【使用规则】',
+    '1. 每个角色只能使用自己对应参考图的脸型、发型、服装和身份特征。',
+    '2. 不要把一个角色参考图的五官、服装或发色混用到另一个角色身上。',
+    '3. 场景参考图只用于背景、空间、光线和氛围，不要当作角色外貌参考。',
+    '4. 道具参考图只用于对应道具，不要改变角色身份。',
+  ].join('\n')
 }
 
 function uniqueAssetIds(ids: string[]) {
@@ -357,7 +453,7 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     effectiveMaterials = shot.generation_context.image.materials
   }
   const materialImages = await loadMaterialImages(payload.projectId, payload.shotId, effectiveMaterials)
-  const inlineImages: GenerateReferenceImage[] = (payload.body.reference_images ?? []).map((data_url, i) => ({
+  const inlineImages: IdentifiedReferenceImage[] = (payload.body.reference_images ?? []).map((data_url, i) => ({
     id: `inline_${i}`,
     name: '修稿标记',
     type: 'mark' as const,
@@ -365,6 +461,12 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     filename: `inline_${i}.png`,
     buffer: Buffer.from(data_url.split(',')[1] ?? '', 'base64'),
     data_url,
+    identity: makeIdentity({
+      label: `修稿标记${i + 1}`,
+      role: 'reference',
+      source: 'inline',
+      usage: '用于说明需要修改或强调的画面区域。',
+    }),
   }))
 
   await reportProgress(35)
@@ -391,7 +493,7 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     }
   }
 
-  const hasCharacterRefs = allRefs.some((r) => r.type === 'character')
+  const hasCharacterRefs = allRefs.some((r) => r.identity?.role === 'character' || r.type === 'character')
   console.log('[image.generate.refs]', {
     shotId: payload.shotId,
     derivedRefIds,
@@ -406,10 +508,11 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
   })
   let effectivePrompt = payload.body.prompt ?? shot.prompt
   if (allRefs.length > 0) {
+    const identityPrompt = buildReferenceIdentityPrompt(allRefs)
     const consistencyNote = hasCharacterRefs
       ? '【重要：请严格参考提供的人物参考图，保持人物外貌、服装、发型、特征完全一致。同时参考场景和道具图的风格。】'
       : '【重要：请严格参考提供的参考图，保持场景、道具的风格和细节一致。】'
-    effectivePrompt = `${consistencyNote} ${effectivePrompt}`
+    effectivePrompt = `${identityPrompt}\n${consistencyNote}\n${effectivePrompt}`
   }
 
   const result = await generateImage(
