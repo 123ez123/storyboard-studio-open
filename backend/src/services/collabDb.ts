@@ -80,7 +80,7 @@ function migrate(database: Database.Database) {
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('director', 'artist', 'admin')),
+      role TEXT NOT NULL CHECK(role IN ('director', 'artist', 'admin', 'asset_artist')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(name, role)
@@ -119,7 +119,7 @@ function migrate(database: Database.Database) {
       shot_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       user_name TEXT NOT NULL,
-      user_role TEXT NOT NULL CHECK(user_role IN ('director', 'artist', 'admin')),
+      user_role TEXT NOT NULL CHECK(user_role IN ('director', 'artist', 'admin', 'asset_artist')),
       locked_at TEXT NOT NULL,
       heartbeat_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
@@ -129,6 +129,66 @@ function migrate(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_shot_edit_locks_project
       ON shot_edit_locks(project_id, expires_at);
   `)
+
+  const usersSchema = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql?: string } | undefined
+  if (usersSchema?.sql && !usersSchema.sql.includes('asset_artist')) {
+    // 中文说明：协作本地身份后来新增了“美术”，旧数据库需要重建 CHECK 约束才能保存该角色。
+    database.pragma('foreign_keys = OFF')
+    const migrateUsers = database.transaction(() => {
+      database.exec(`
+        ALTER TABLE users RENAME TO users_role_migration_old;
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK(role IN ('director', 'artist', 'admin', 'asset_artist')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE(name, role)
+        );
+        INSERT INTO users (id, name, role, created_at, updated_at)
+        SELECT id, name, role, created_at, updated_at
+        FROM users_role_migration_old;
+        DROP TABLE users_role_migration_old;
+      `)
+    })
+    migrateUsers()
+    database.pragma('foreign_keys = ON')
+  }
+
+  const locksSchema = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'shot_edit_locks'")
+    .get() as { sql?: string } | undefined
+  if (locksSchema?.sql && !locksSchema.sql.includes('asset_artist')) {
+    database.pragma('foreign_keys = OFF')
+    const migrateLocks = database.transaction(() => {
+      database.exec(`
+        ALTER TABLE shot_edit_locks RENAME TO shot_edit_locks_role_migration_old;
+        CREATE TABLE shot_edit_locks (
+          project_id TEXT NOT NULL,
+          shot_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          user_name TEXT NOT NULL,
+          user_role TEXT NOT NULL CHECK(user_role IN ('director', 'artist', 'admin', 'asset_artist')),
+          locked_at TEXT NOT NULL,
+          heartbeat_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          PRIMARY KEY(project_id, shot_id)
+        );
+        INSERT INTO shot_edit_locks (project_id, shot_id, user_id, user_name, user_role, locked_at, heartbeat_at, expires_at)
+        SELECT project_id, shot_id, user_id, user_name, user_role, locked_at, heartbeat_at, expires_at
+        FROM shot_edit_locks_role_migration_old;
+        DROP TABLE shot_edit_locks_role_migration_old;
+      `)
+    })
+    migrateLocks()
+    database.pragma('foreign_keys = ON')
+    database.exec(`
+      CREATE INDEX IF NOT EXISTS idx_shot_edit_locks_project
+        ON shot_edit_locks(project_id, expires_at);
+    `)
+  }
 }
 
 function cleanupExpiredLocks() {

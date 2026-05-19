@@ -325,7 +325,8 @@ export const useProjectStore = defineStore('project', () => {
     }
 
     const uniqueMaterials = uniqueMaterialSources(materials)
-    const referenceMode: ReferenceMode = uniqueMaterials.length > 3 ? 'light' : 'full'
+    // 中文说明：批量生成优先保证角色不串图；多角色镜头默认传完整参考图，不再因为数量超过 3 自动丢图。
+    const referenceMode: ReferenceMode = 'full'
 
     return {
       referenceIds: ids.length > 0 ? ids : undefined,

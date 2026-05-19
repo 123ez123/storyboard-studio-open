@@ -2,7 +2,12 @@ import fs from 'fs/promises'
 import path from 'path'
 import sharp from 'sharp'
 import * as fsService from '../../services/fileSystem.js'
-import { generateImage, inpaintImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
+import {
+  generateImage,
+  inpaintImage,
+  selectReferenceImages,
+  type GenerateReferenceImage,
+} from '../../services/imageGenerator.js'
 import { config } from '../../config.js'
 import type { CharacterBinding, GenerateImageBody, MaterialSource, RefAsset } from '../../types/index.js'
 import type { TaskWorkerHandler } from '../worker.js'
@@ -76,6 +81,18 @@ async function resizeReferenceImage(buffer: Buffer): Promise<{ buffer: Buffer; m
     return { buffer: resized, mime: 'image/jpeg' }
   } catch {
     return { buffer, mime: 'image/png' }
+  }
+}
+
+async function readImageSize(buffer: Buffer) {
+  try {
+    const metadata = await sharp(buffer).metadata()
+    return {
+      width: metadata.width,
+      height: metadata.height,
+    }
+  } catch {
+    return {}
   }
 }
 
@@ -445,8 +462,8 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
   const derivedMaterials = deriveMaterialsFromShot(shot, globalEntities, refs)
   const effectiveRefIds = payload.body.reference_ids ?? derivedRefIds
   let effectiveMaterials = payload.body.materials ?? derivedMaterials
-  const referenceMode = payload.body.reference_mode
-    ?? (effectiveMaterials && effectiveMaterials.length > 3 ? 'light' : 'full')
+  // 中文说明：多角色镜头最怕漏传角色图，所以默认使用 full，把已绑定参考图尽量全部传给模型。
+  const referenceMode = payload.body.reference_mode ?? 'full'
 
   const referenceImages = await loadReferenceImages(payload.projectId, effectiveRefIds)
   if ((!effectiveMaterials || effectiveMaterials.length === 0) && shot.generation_context?.image.materials?.length) {
@@ -493,22 +510,24 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     }
   }
 
-  const hasCharacterRefs = allRefs.some((r) => r.identity?.role === 'character' || r.type === 'character')
+  const selectedRefs = selectReferenceImages(allRefs, referenceMode) as IdentifiedReferenceImage[]
+  const hasCharacterRefs = selectedRefs.some((r) => r.identity?.role === 'character' || r.type === 'character')
   console.log('[image.generate.refs]', {
     shotId: payload.shotId,
     derivedRefIds,
     effectiveRefIds,
     effectiveMaterials,
     allRefs: allRefs.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
-    localFiles: allRefs.map((item) => ({ id: item.id, filename: item.filename, mime: item.mime })),
+    selectedRefs: selectedRefs.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
+    localFiles: selectedRefs.map((item) => ({ id: item.id, filename: item.filename, mime: item.mime })),
     referenceMode,
     usedFallbackShotImage,
     usedTextOnlyFallbackModel,
     resolvedModel,
   })
   let effectivePrompt = payload.body.prompt ?? shot.prompt
-  if (allRefs.length > 0) {
-    const identityPrompt = buildReferenceIdentityPrompt(allRefs)
+  if (selectedRefs.length > 0) {
+    const identityPrompt = buildReferenceIdentityPrompt(selectedRefs)
     const consistencyNote = hasCharacterRefs
       ? '【重要：请严格参考提供的人物参考图，保持人物外貌、服装、发型、特征完全一致。同时参考场景和道具图的风格。】'
       : '【重要：请严格参考提供的参考图，保持场景、道具的风格和细节一致。】'
@@ -528,7 +547,7 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
       imageSize: payload.body.imageSize,
       aspectRatio: payload.body.aspectRatio,
       reference_mode: referenceMode,
-      reference_images: allRefs,
+      reference_images: selectedRefs,
       signal,
     },
     `镜头 ${payload.shotId}`
@@ -551,12 +570,13 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     },
   })
 
+  const actualImageSize = await readImageSize(result.buffer)
   const version = await fsService.saveImageVersion(payload.projectId, payload.shotId, result.buffer, {
     model: result.model as any,
     seed: result.seed,
     source: 'generated',
-    width: result.width,
-    height: result.height,
+    width: actualImageSize.width ?? result.width,
+    height: actualImageSize.height ?? result.height,
     steps: result.steps,
   })
 
@@ -584,10 +604,13 @@ export const handleImageInpaintTask: TaskWorkerHandler = async ({ task, reportPr
   await reportProgress(75)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
+  const actualImageSize = await readImageSize(result.buffer)
   const version = await fsService.saveImageVersion(payload.projectId, payload.shotId, result.buffer, {
     model: result.model as any,
     seed: result.seed,
     source: 'generated',
+    width: actualImageSize.width ?? result.width,
+    height: actualImageSize.height ?? result.height,
   })
 
   const updatedShot = await fsService.readShot(payload.projectId, payload.shotId)

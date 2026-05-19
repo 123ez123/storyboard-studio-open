@@ -24,7 +24,7 @@ function contextText(row: ShotTableRow) {
 }
 
 function explicitCharacterText(row: ShotTableRow) {
-  return normalizeName(`${row.description} ${row.dialogue}`)
+  return normalizeName(`${row.description} ${row.dialogue} ${row.prompt}`)
 }
 
 function entityNames(entity: AssetEntityDetail) {
@@ -58,8 +58,8 @@ function syncExplicitCharacterBindings(row: ShotTableRow, characters: Character[
 
   const explicitIds = new Set(explicitCharacters.map((character) => character.id))
 
-  // 中文说明：LLM 有时会把“贵影操控的剪纸精灵”误写成贵影。
-  // 如果镜头描述/对白已经明确出现了角色名，就以明写的角色为准，减少自动绑定串角色。
+  // 中文说明：LLM 有时会把提示词里出现的配角漏掉，只保留镜头描述里的主角。
+  // 所以这里同时检查描述、对白和 prompt，只要明确写了角色名，就把对应角色图带进生成链路。
   row.character_bindings = row.character_bindings.filter((binding) => explicitIds.has(binding.character_id))
 
   const existingIds = new Set(row.character_bindings.map((binding) => binding.character_id))

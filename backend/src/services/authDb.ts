@@ -147,6 +147,36 @@ function migrate(database: Database.Database) {
       CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
     `)
   }
+
+  const sessionForeignKeys = database.prepare('PRAGMA foreign_key_list(sessions)').all() as Array<{ table?: string }>
+  if (sessionForeignKeys.some((item) => item.table && item.table !== 'users')) {
+    // 中文说明：旧版本重建用户表时，sessions 外键可能还指向临时表 users_role_migration_old。
+    // 这里把 sessions 表再重建一次，避免新用户登录时 SQLite 去找已经删除的临时表。
+    database.pragma('foreign_keys = OFF')
+    const migrateSessions = database.transaction(() => {
+      database.exec(`
+        ALTER TABLE sessions RENAME TO sessions_fk_migration_old;
+        CREATE TABLE sessions (
+          token TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        INSERT INTO sessions (token, user_id, expires_at, created_at)
+        SELECT old.token, old.user_id, old.expires_at, old.created_at
+        FROM sessions_fk_migration_old old
+        JOIN users u ON u.id = old.user_id;
+        DROP TABLE sessions_fk_migration_old;
+      `)
+    })
+    migrateSessions()
+    database.pragma('foreign_keys = ON')
+    database.exec(`
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+    `)
+  }
 }
 
 function seedAdmin(database: Database.Database) {

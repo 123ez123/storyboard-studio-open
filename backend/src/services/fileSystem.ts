@@ -405,6 +405,19 @@ function buildPosterFilename(project: Project, shot: Shot, version: number, exte
   return `${projectCode(project)}__${shotCode}__v${String(version).padStart(3, '0')}__poster.${ext}`
 }
 
+function detectImageFileType(buffer: Buffer) {
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { extension: 'png', mime: 'image/png' }
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { extension: 'jpg', mime: 'image/jpeg' }
+  }
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { extension: 'webp', mime: 'image/webp' }
+  }
+  return { extension: 'png', mime: 'image/png' }
+}
+
 export async function saveMediaVersion(
   projectId: string,
   shotId: string,
@@ -481,11 +494,13 @@ export async function saveImageVersion(
     height?: number
   }
 ): Promise<number> {
+  const imageType = detectImageFileType(imageBuffer)
   return saveMediaVersion(projectId, shotId, imageBuffer, {
-    extension: 'png',
+    // 中文说明：外部生图服务有时返回 JPEG，但文件名如果固定写 png，会影响后续下载和视频工具识别。
+    extension: imageType.extension,
     model: meta.model,
     media_type: 'image',
-    mime: 'image/png',
+    mime: imageType.mime,
     seed: meta.seed,
     source: meta.source,
     steps: meta.steps,

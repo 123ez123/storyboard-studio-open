@@ -646,7 +646,7 @@ async function downloadGeneratedImage(url: string, meta: {
   throw lastError ?? new PlatoRequestError('下载生成图片失败', { source: 'plato', retryable: true })
 }
 
-function selectReferenceImages(
+export function selectReferenceImages(
   references: NonNullable<GenerateOptions['reference_images']>,
   mode: GenerateOptions['reference_mode']
 ) {
@@ -654,18 +654,23 @@ function selectReferenceImages(
   if (mode !== 'light') return references
 
   const picked: typeof references = []
-  const characterRefs = references.filter((item) => item.type === 'character').slice(0, 1)
-  const sceneRefs = references.filter((item) => item.type === 'scene').slice(0, 1)
-  const propRefs = references.filter((item) => item.type === 'prop').slice(0, 1)
-  const markRefs = references.filter((item) => item.type === 'mark').slice(0, 1)
+  const characterRefs = references.filter((item) => item.type === 'character')
 
-  picked.push(...characterRefs, ...sceneRefs, ...propRefs, ...markRefs)
-
-  if (picked.length >= PLATO_REFERENCE_IMAGE_LIMIT) {
-    return picked.slice(0, PLATO_REFERENCE_IMAGE_LIMIT)
+  // 中文说明：light 模式最多只传 3 张参考图。多角色镜头里，角色一致性比场景更容易出错，
+  // 因此优先保留角色图，避免“提示词里有角色，但实际没有传角色参考图”。
+  for (const item of characterRefs) {
+    picked.push(item)
+    if (picked.length >= PLATO_REFERENCE_IMAGE_LIMIT) return picked
   }
 
-  for (const item of references) {
+  const secondaryRefs = [
+    ...references.filter((item) => item.type === 'scene'),
+    ...references.filter((item) => item.type === 'prop'),
+    ...references.filter((item) => item.type === 'mark'),
+    ...references.filter((item) => item.type !== 'character' && item.type !== 'scene' && item.type !== 'prop' && item.type !== 'mark'),
+  ]
+
+  for (const item of secondaryRefs) {
     if (picked.some((existing) => existing.id === item.id)) continue
     picked.push(item)
     if (picked.length >= PLATO_REFERENCE_IMAGE_LIMIT) break
