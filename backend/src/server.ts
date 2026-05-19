@@ -31,6 +31,7 @@ import { broadcastLog, addLogClient } from './services/logStream.js'
 import { initializeAuthDb } from './services/authDb.js'
 import type { LogEntry } from './services/logStream.js'
 import { recordSystemLog } from './services/systemLog.js'
+import { runStartupHealthCheck } from './services/startupHealth.js'
 
 // 捕获应用级 console 日志并广播到 SSE
 const _log = console.log.bind(console)
@@ -112,9 +113,10 @@ fastify.addHook('onError', (_request, _reply, error, done) => {
 registerTaskHandler('image.generate', handleImageGenerateTask)
 registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
-await bootstrapTaskQueue()
+const taskBootstrap = await bootstrapTaskQueue()
 startTaskWorker()
 initializeAuthDb()
+await runStartupHealthCheck(taskBootstrap.recoveredInterruptedTasks)
 
 // 迁移资产到全局池（首次启动时执行）
 await migrateToGlobalPool()

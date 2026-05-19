@@ -32,7 +32,7 @@
             <div class="truncate text-xs font-medium text-ink-primary">{{ getTaskTitle(task) }}</div>
             <div class="mt-0.5 text-[10px] text-ink-muted">{{ getTaskMeta(task) }}</div>
           </div>
-          <span class="rounded-full px-1.5 py-0.5 text-[9px] flex-shrink-0" :class="getStatusClass(task.status)">
+          <span class="rounded-full px-1.5 py-0.5 text-[9px] flex-shrink-0" :class="getStatusClass(task)">
             {{ getStatusLabel(task) }}
           </span>
         </div>
@@ -41,6 +41,9 @@
           <div class="h-full rounded-full bg-brand-500 transition-all duration-200" :style="{ width: `${Math.min(100, Math.max(4, task.progress || (task.status === 'pending' ? 4 : 100)))}%` }" />
         </div>
 
+        <div v-if="isPossiblyStuck(task)" class="rounded-md border border-warning/25 bg-warning-bg px-2 py-1 text-[10px] text-warning leading-relaxed">
+          这个任务已经运行较久，可能卡住。可以先取消；如果取消完成后仍需要结果，再点重试。
+        </div>
         <div v-if="task.error" class="text-[10px] text-danger leading-relaxed">{{ task.error }}</div>
 
         <div class="flex items-center justify-end gap-1.5">
@@ -57,6 +60,13 @@
             @click="taskStore.cancelTask(task.id)"
           >
             取消
+          </button>
+          <button
+            v-if="isPossiblyStuck(task) && !task.cancelRequested"
+            class="btn-primary px-2 py-0.5 text-[10px]"
+            @click="cancelThenRetry(task.id)"
+          >
+            取消后重试
           </button>
           <button
             v-if="task.status === 'failed'"
@@ -79,14 +89,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTaskStore } from '@/stores/taskStore'
 import type { TaskRecord } from '@/types'
 
 const expanded = ref(false)
+const nowTick = ref(Date.now())
 const projectStore = useProjectStore()
 const taskStore = useTaskStore()
+let clockTimer: ReturnType<typeof setInterval> | null = null
+
+const STUCK_TASK_MS = 10 * 60 * 1000
 
 function getTaskTitle(task: TaskRecord) {
   const shot = task.shotId ? projectStore.shots.find((item) => item.id === task.shotId) : null
@@ -100,24 +114,69 @@ function getTaskMeta(task: TaskRecord) {
   const progress = Math.round(task.progress || 0)
   const attempt = `${task.attempts}/${task.maxAttempts}`
   if (task.status === 'pending') return `等待执行 · 第 ${attempt} 次`
-  if (task.status === 'running') return `执行中 · ${progress}% · 第 ${attempt} 次`
+  if (task.status === 'running') {
+    const runtime = task.startedAt ? formatDuration(nowTick.value - task.startedAt) : ''
+    return `执行中 · ${progress}% · 第 ${attempt} 次${runtime ? ` · ${runtime}` : ''}`
+  }
   return `执行失败 · 第 ${attempt} 次`
 }
 
 function getStatusLabel(task: TaskRecord) {
   if (task.cancelRequested && (task.status === 'pending' || task.status === 'running')) return '取消中...'
   if (task.status === 'pending') return '排队中'
+  if (isPossiblyStuck(task)) return '可能卡住'
   if (task.status === 'running') return '进行中'
   if (task.status === 'failed') return '失败'
   if (task.status === 'cancelled') return '已取消'
   return '完成'
 }
 
-function getStatusClass(status: TaskRecord['status']) {
+function getStatusClass(task: TaskRecord) {
+  const status = task.status
   if (status === 'pending') return 'bg-bg-elevated text-ink-muted'
+  if (isPossiblyStuck(task)) return 'bg-warning-bg text-warning'
   if (status === 'running') return 'bg-brand-50 text-brand-400'
   if (status === 'failed') return 'bg-danger-bg text-danger'
   if (status === 'cancelled') return 'bg-bg-elevated text-ink-muted'
   return 'bg-success-bg text-success'
 }
+
+function isPossiblyStuck(task: TaskRecord) {
+  return task.status === 'running' && !!task.startedAt && nowTick.value - task.startedAt > STUCK_TASK_MS
+}
+
+function formatDuration(ms: number) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes <= 0) return `${seconds} 秒`
+  return `${minutes} 分 ${seconds.toString().padStart(2, '0')} 秒`
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function cancelThenRetry(taskId: string) {
+  await taskStore.cancelTask(taskId)
+  for (let i = 0; i < 6; i += 1) {
+    await sleep(700)
+    await taskStore.syncProjectTasks()
+    const latest = taskStore.tasks[taskId]
+    if (!latest || latest.status === 'cancelled' || latest.status === 'failed') {
+      await taskStore.retryTask(taskId)
+      return
+    }
+  }
+}
+
+onMounted(() => {
+  clockTimer = setInterval(() => {
+    nowTick.value = Date.now()
+  }, 1000)
+})
+
+onUnmounted(() => {
+  if (clockTimer) clearInterval(clockTimer)
+})
 </script>

@@ -2,6 +2,23 @@
   <div class="space-y-4">
     <div>
       <label class="label">正向提示词</label>
+      <div
+        v-if="draftAvailable"
+        class="mb-2 rounded-lg border border-warning/30 bg-warning-bg px-3 py-2 text-xs text-warning"
+      >
+        <div class="font-medium">检测到未提交草稿</div>
+        <div class="mt-1 leading-5">
+          这个草稿保存在本机，可能来自浏览器崩溃、断电或上次保存失败。
+        </div>
+        <div class="mt-2 flex gap-2">
+          <button class="btn-secondary px-2.5 py-1 text-[11px]" type="button" @click="restoreDraft">
+            恢复草稿
+          </button>
+          <button class="px-2.5 py-1 text-[11px] text-ink-muted hover:text-ink-primary" type="button" @click="discardDraft">
+            丢弃
+          </button>
+        </div>
+      </div>
       <div class="relative">
         <textarea
           ref="promptInput"
@@ -101,6 +118,9 @@
       <template v-else-if="savedAt">
         已自动保存 {{ savedAt }}
       </template>
+      <template v-else>
+        本机草稿保护已开启
+      </template>
     </div>
   </div>
 </template>
@@ -140,6 +160,18 @@ const localPrompt = ref(props.shot.prompt)
 const localShotType = ref<ShotType>(props.shot.shot_type)
 const localDescription = ref(props.shot.description)
 const localNotes = ref(props.shot.notes)
+const draftAvailable = ref(false)
+const draftPayload = ref<PromptDraft | null>(null)
+
+interface PromptDraft {
+  shotId: string
+  prompt: string
+  shotType: ShotType
+  description: string
+  notes: string
+  savedAt: number
+  shotUpdatedAt?: string
+}
 
 interface MentionOption {
   key: string
@@ -198,6 +230,7 @@ watch(() => props.shot, (s) => {
   localShotType.value = s.shot_type
   localDescription.value = s.description
   localNotes.value = s.notes
+  checkLocalDraft()
 })
 
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -207,6 +240,77 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   if (type === 'scene') return '场景'
   if (type === 'prop') return '道具'
   return '资产'
+}
+
+function draftKey() {
+  return `storyboard_shot_draft:${props.shot.project_id}:${props.shot.id}`
+}
+
+function readDraft() {
+  try {
+    const raw = window.localStorage.getItem(draftKey())
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as PromptDraft
+    return parsed.shotId === props.shot.id ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function draftDiffersFromShot(draft: PromptDraft) {
+  return draft.prompt !== props.shot.prompt ||
+    draft.shotType !== props.shot.shot_type ||
+    draft.description !== props.shot.description ||
+    draft.notes !== props.shot.notes
+}
+
+function checkLocalDraft() {
+  const draft = readDraft()
+  const shouldShow = !!draft && draftDiffersFromShot(draft)
+  draftPayload.value = shouldShow ? draft : null
+  draftAvailable.value = shouldShow
+}
+
+function saveLocalDraft() {
+  if (props.readonly) return
+  const draft: PromptDraft = {
+    shotId: props.shot.id,
+    prompt: localPrompt.value,
+    shotType: localShotType.value,
+    description: localDescription.value,
+    notes: localNotes.value,
+    savedAt: Date.now(),
+    shotUpdatedAt: props.shot.updated_at,
+  }
+  try {
+    window.localStorage.setItem(draftKey(), JSON.stringify(draft))
+  } catch {
+    // 本地空间满了也不能影响正常编辑；后端自动保存仍会继续。
+  }
+}
+
+function clearLocalDraft() {
+  try {
+    window.localStorage.removeItem(draftKey())
+  } catch {
+  }
+  draftPayload.value = null
+  draftAvailable.value = false
+}
+
+function restoreDraft() {
+  const draft = draftPayload.value ?? readDraft()
+  if (!draft || props.readonly) return
+  localPrompt.value = draft.prompt
+  localShotType.value = draft.shotType
+  localDescription.value = draft.description
+  localNotes.value = draft.notes
+  draftAvailable.value = false
+  scheduleSave()
+}
+
+function discardDraft() {
+  clearLocalDraft()
 }
 
 function isSameMaterial(left: MaterialSource, right: MaterialSource) {
@@ -300,6 +404,7 @@ async function insertMention(option: MentionOption) {
 
 function scheduleSave() {
   if (props.readonly) return
+  saveLocalDraft()
   if (timer) clearTimeout(timer)
   timer = setTimeout(flushSave, 1000)
 }
@@ -307,6 +412,7 @@ function scheduleSave() {
 async function flushSave() {
   if (timer) { clearTimeout(timer); timer = null }
   if (props.readonly) return
+  saveLocalDraft()
   saving.value = true
   try {
     await store.updateShot(props.shot.id, {
@@ -315,6 +421,7 @@ async function flushSave() {
       description: localDescription.value,
       notes: localNotes.value,
     })
+    clearLocalDraft()
     const now = new Date()
     savedAt.value = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`
   } finally {
@@ -325,4 +432,6 @@ async function flushSave() {
 onUnmounted(() => {
   if (!props.readonly && timer) { clearTimeout(timer); flushSave() }
 })
+
+checkLocalDraft()
 </script>

@@ -54,6 +54,26 @@ function emitRemoved(taskId: string) {
 
 export async function bootstrapTaskQueue() {
   await ensureLoaded()
+  const interruptedAt = Date.now()
+  let recovered = 0
+  tasksCache = tasksCache.map((task) => {
+    if (task.status !== 'running') return task
+    recovered += 1
+    return {
+      ...task,
+      status: 'failed',
+      progress: task.progress || 0,
+      error: '服务曾经中断，这个任务已停止。请确认镜头结果后手动重试。',
+      finishedAt: interruptedAt,
+      cancelRequested: false,
+    }
+  })
+  if (recovered > 0) {
+    // 中文说明：电脑断电或服务崩溃后，旧的 running 任务不会再有真实 worker 执行。
+    // 启动时把它们标记为失败，避免界面一直显示“进行中”。
+    await persist()
+  }
+  return { recoveredInterruptedTasks: recovered }
 }
 
 export async function listTasks(filters?: {
