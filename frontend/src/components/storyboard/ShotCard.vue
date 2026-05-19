@@ -55,6 +55,16 @@
         {{ reviewLabel }}
       </div>
 
+      <div
+        v-if="editLock"
+        class="absolute right-2 top-2 z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm"
+        :class="ownsLock ? 'bg-brand-500 text-white' : 'bg-warning text-bg-base'"
+        :title="lockBadgeTitle"
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-current opacity-80"></span>
+        {{ lockBadgeText }}
+      </div>
+
       <!-- hover 操作层 -->
       <div class="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent
                   opacity-0 group-hover:opacity-100 transition-opacity duration-200
@@ -65,6 +75,17 @@
             {{ shotLabel }}
           </span>
           <div class="flex items-center gap-1.5">
+            <button
+              v-if="canForceRelease && editLock && !ownsLock"
+              class="w-5 h-5 rounded-full bg-warning/90 flex items-center justify-center
+                     text-bg-base hover:bg-warning transition-colors"
+              title="强制释放占用"
+              @click.stop="$emit('forceRelease')"
+            >
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4"/>
+              </svg>
+            </button>
             <button
               v-if="canReassign"
               class="w-5 h-5 rounded-full bg-black/40 flex items-center justify-center
@@ -155,9 +176,10 @@
         </div>
         <div
           v-if="editLock"
-          class="mb-2 rounded-lg border border-brand-500/25 bg-brand-50 px-2 py-1 text-[10px] text-brand-300"
+          class="mb-2 rounded-lg border px-2 py-1 text-[10px]"
+          :class="ownsLock ? 'border-brand-500/25 bg-brand-50 text-brand-300' : 'border-warning/30 bg-warning-bg text-warning'"
         >
-          编辑中：{{ editLock.user_name }}
+          {{ lockPanelText }}
         </div>
         <p class="text-xs text-ink-muted mb-0.5">
           {{ SHOT_TYPE_LABELS[shot.shot_type] || shot.shot_type }}
@@ -174,6 +196,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useTaskBadge } from '@/composables/useTaskBadge'
 import { SHOT_TYPE_LABELS } from '@/types'
@@ -186,17 +209,20 @@ const props = withDefaults(defineProps<{
   canDelete?: boolean
   canEdit?: boolean
   canReassign?: boolean
+  canForceRelease?: boolean
   editLock?: ShotEditLock
 }>(), {
   canReview: true,
   canDelete: true,
   canEdit: true,
   canReassign: false,
+  canForceRelease: false,
   editLock: undefined,
 })
-defineEmits<{ delete: []; preview: []; approve: []; requestChanges: []; reassign: [] }>()
+defineEmits<{ delete: []; preview: []; approve: []; requestChanges: []; reassign: []; forceRelease: [] }>()
 
 const store = useProjectStore()
+const auth = useAuthStore()
 const uiStore = useUIStore()
 const { task, label: taskLabel } = useTaskBadge(props.shot.id)
 const promptsVisible = computed(() => uiStore.promptsVisible)
@@ -217,6 +243,16 @@ const canPreviewMedia = computed(() => {
 const imgError = ref(false)
 const videoEl = ref<HTMLVideoElement | null>(null)
 const shotLabel = computed(() => props.shot.shot_code || String(props.index + 1).padStart(3, '0'))
+const ownsLock = computed(() => !!props.editLock && props.editLock.user_id === auth.user?.id)
+const lockBadgeText = computed(() => ownsLock.value ? '你正在编辑' : `${props.editLock?.user_name ?? '其他人'} 编辑中`)
+const lockBadgeTitle = computed(() => ownsLock.value
+  ? '你已经占用这个镜头，可以继续保存。'
+  : `这个镜头正在由 ${props.editLock?.user_name ?? '其他人'} 编辑，其他人不能覆盖保存。`
+)
+const lockPanelText = computed(() => ownsLock.value
+  ? '你正在编辑这个镜头，离开精修页会释放占用。'
+  : `编辑中：${props.editLock?.user_name ?? '其他人'}。如需紧急处理，请管理员先强制释放占用。`
+)
 const isApproved = computed(() => props.shot.approved_version > 0 && props.shot.approved_version === props.shot.current_version)
 const isFailed = computed(() => task.value?.status === 'failed')
 const canDirectorApprove = computed(() => props.shot.current_version > 0 && !isApproved.value && !isGenerating.value && !isFailed.value)

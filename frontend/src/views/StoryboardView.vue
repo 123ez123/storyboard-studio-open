@@ -275,12 +275,14 @@
                 :can-delete="canManageShots"
                 :can-edit="canEditShot(shot)"
                 :can-reassign="canReassignShot(shot)"
+                :can-force-release="canManageShots"
                 :edit-lock="editLockMap.get(shot.id)"
                 @delete="deletingShot = shot.id"
                 @preview="openPreview(shot.id)"
                 @approve="handleDirectorApprove(shot)"
                 @requestChanges="handleRequestChanges(shot)"
                 @reassign="openReassignDialog(shot)"
+                @forceRelease="handleForceReleaseLock(shot)"
               />
               <!-- "+" 按钮在卡片外层，不受 overflow-hidden 裁剪 -->
               <button
@@ -1307,6 +1309,20 @@ async function confirmReassignShot() {
     assignmentError.value = err instanceof Error ? err.message : '重新分配失败'
   } finally {
     assigning.value = false
+  }
+}
+
+async function handleForceReleaseLock(shot: Shot) {
+  const lock = editLockMap.value.get(shot.id)
+  if (!lock || !canManageShots.value) return
+  const ok = window.confirm(`这个镜头正在由 ${lock.user_name} 编辑。强制释放后，对方当前占用会失效。确认继续吗？`)
+  if (!ok) return
+  assignmentError.value = ''
+  try {
+    await collabApi.releaseLock(projectId.value, shot.id, true)
+    await refreshEditLocks()
+  } catch (err) {
+    assignmentError.value = err instanceof Error ? err.message : '强制释放占用失败'
   }
 }
 

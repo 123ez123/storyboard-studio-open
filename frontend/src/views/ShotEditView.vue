@@ -105,11 +105,10 @@
       <div v-else-if="shot" class="space-y-5">
         <div
           class="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-          :class="canEditShot
-            ? 'border-success/25 bg-success-bg/60'
-            : 'border-warning/25 bg-warning-bg/60'"
+          :class="permissionBannerClass"
         >
-          <div class="min-w-0 flex flex-wrap items-center gap-2">
+          <div class="min-w-0 flex flex-col gap-1.5">
+            <div class="flex flex-wrap items-center gap-2">
             <span
               class="rounded-full px-2.5 py-1 text-xs font-medium"
               :class="canEditShot ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'"
@@ -127,6 +126,10 @@
             <span v-if="lockError" class="text-xs text-warning">
               {{ lockError }}
             </span>
+            </div>
+            <p class="text-xs leading-5 text-ink-muted">
+              {{ editPermissionMessage }}
+            </p>
           </div>
           <div class="flex items-center gap-2">
             <div class="relative">
@@ -147,10 +150,11 @@
             </div>
             <button
               v-if="canForceReleaseLock"
-              class="btn-secondary text-xs px-3 py-1.5"
+              class="btn-secondary text-xs px-3 py-1.5 border-warning/40 text-warning hover:bg-warning-bg"
+              :disabled="lockLoading"
               @click="forceReleaseLock"
             >
-              强制释放占用
+              {{ lockLoading ? '处理中...' : '强制释放并接管' }}
             </button>
           </div>
         </div>
@@ -240,7 +244,8 @@
           v-if="error"
           class="px-4 py-3 bg-danger-bg border border-danger/30 rounded-lg text-sm text-danger"
         >
-          {{ error }}
+          <div class="font-medium mb-1">操作没有完成</div>
+          <div class="leading-5">{{ error }}</div>
           <button class="ml-2 underline opacity-70 hover:opacity-100" @click="error = ''">关闭</button>
         </div>
       </div>
@@ -411,6 +416,11 @@ const canForceReleaseLock = computed(() => (
   auth.canManageShots && !!activeEditLock.value && !ownsEditLock.value
 ))
 
+const permissionBannerClass = computed(() => {
+  if (canForceReleaseLock.value) return 'border-warning/35 bg-warning-bg/70'
+  return canEditShot.value ? 'border-success/25 bg-success-bg/60' : 'border-warning/25 bg-warning-bg/60'
+})
+
 const shotTaskStatusLabel = computed(() => {
   if (shot.value?.task_status === 'doing') return '制作中'
   if (shot.value?.task_status === 'submitted') return '已提交'
@@ -427,7 +437,11 @@ const shotReviewStatusLabel = computed(() => {
 
 const editPermissionMessage = computed(() => {
   if (!shot.value) return ''
-  if (activeEditLock.value && !ownsEditLock.value) return `这个镜头正在由 ${activeEditLock.value.user_name} 编辑，你当前只能查看。`
+  if (activeEditLock.value && !ownsEditLock.value) {
+    return auth.canManageShots
+      ? `这个镜头正在由 ${activeEditLock.value.user_name} 编辑。管理员如需紧急维护，请先强制释放并接管，避免直接覆盖对方正在编辑的内容。`
+      : `这个镜头正在由 ${activeEditLock.value.user_name} 编辑，你当前只能查看，不能覆盖保存。`
+  }
   if (lockLoading.value) return '正在确认这个镜头是否可编辑...'
   if (auth.canManageShots) return ownsEditLock.value ? '管理员已占用这个镜头，可以维护或修正内容。' : '管理员可以处理所有镜头，用于测试、修正分配或紧急调整。'
   if (auth.canReviewShots) return '导演在故事板卡片审核镜头，这里只查看制作内容。'
@@ -437,6 +451,10 @@ const editPermissionMessage = computed(() => {
   if (ownsEditLock.value) return '你已占用这个镜头，可以修改提示词、生成图片/视频并提交导演审核。'
   return '你是这个镜头的负责人，正在尝试占用编辑权限。'
 })
+
+function setActionError(err: unknown, fallback: string) {
+  error.value = err instanceof Error ? err.message : fallback
+}
 
 const shotIndex = computed(() =>
   store.currentProject ? store.currentProject.shot_order.indexOf(props.shotId) : -1
@@ -495,7 +513,7 @@ async function persistContext(patch: {
       generation_context: buildGenerationContext(shot.value, patch),
     })
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '保存素材失败'
+    setActionError(e, '保存素材失败')
   }
 }
 
@@ -622,12 +640,18 @@ async function releaseEditLock(shotId = props.shotId) {
 
 async function forceReleaseLock() {
   if (!canForceReleaseLock.value || !activeEditLock.value) return
+  const lockOwner = activeEditLock.value.user_name
+  const ok = window.confirm(`这个镜头正在由 ${lockOwner} 编辑。强制释放后，对方当前占用会失效，你会接管编辑。确认继续吗？`)
+  if (!ok) return
+  lockLoading.value = true
   try {
     await collabApi.releaseLock(props.id, props.shotId, true)
     activeEditLock.value = null
     await acquireEditLockIfNeeded()
   } catch (err) {
     lockError.value = err instanceof Error ? err.message : '强制释放失败'
+  } finally {
+    lockLoading.value = false
   }
 }
 
@@ -739,7 +763,7 @@ async function handleSubmitReview() {
       task_status: 'submitted',
     })
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '提交审核失败'
+    setActionError(e, '提交审核失败')
   } finally {
     submittingReview.value = false
   }
@@ -750,7 +774,7 @@ async function handleSelectVersion(version: number) {
   try {
     await store.updateShot(props.shotId, { current_version: version })
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '切换失败'
+    setActionError(e, '切换失败')
   }
 }
 
