@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-4">
+  <div class="space-y-4" @keydown.capture="handleUndoRedoShortcut">
     <div>
       <label class="label">正向提示词</label>
       <div
@@ -27,6 +27,7 @@
           rows="5"
           placeholder="描述图像内容：人物动作、场景、光线、画风、镜头感... 输入 @ 可引用图片"
           :disabled="readonly"
+          @beforeinput="rememberHistoryPoint"
           @input="handlePromptInput"
           @keydown="handlePromptKeydown"
           @blur="handlePromptBlur"
@@ -73,7 +74,13 @@
     <div class="grid grid-cols-2 gap-3">
       <div>
         <label class="label">镜头类型</label>
-        <select v-model="localShotType" class="input" :disabled="readonly" @change="flushSave">
+        <select
+          v-model="localShotType"
+          class="input"
+          :disabled="readonly"
+          @focus="rememberHistoryPoint"
+          @change="handleShotTypeChange"
+        >
           <option v-for="(label, value) in SHOT_TYPE_LABELS" :key="value" :value="value">
             {{ label }}
           </option>
@@ -87,6 +94,7 @@
           class="input"
           placeholder="简短描述..."
           :disabled="readonly"
+          @beforeinput="rememberHistoryPoint"
           @input="scheduleSave"
           @blur="flushSave"
         />
@@ -100,6 +108,7 @@
         rows="2"
         placeholder="导演备注、风格指引..."
         :disabled="readonly"
+        @beforeinput="rememberHistoryPoint"
         @input="scheduleSave"
         @blur="flushSave"
       />
@@ -115,11 +124,14 @@
       <template v-else-if="readonly">
         只读模式，提示词不会自动保存
       </template>
+      <template v-else-if="historyNotice">
+        {{ historyNotice }}
+      </template>
       <template v-else-if="savedAt">
         已自动保存 {{ savedAt }}
       </template>
       <template v-else>
-        本机草稿保护已开启
+        本机草稿保护已开启 · 支持 Ctrl/Cmd+Z 撤销
       </template>
     </div>
   </div>
@@ -162,6 +174,13 @@ const localDescription = ref(props.shot.description)
 const localNotes = ref(props.shot.notes)
 const draftAvailable = ref(false)
 const draftPayload = ref<PromptDraft | null>(null)
+const historyNotice = ref('')
+const undoStack = ref<EditorSnapshot[]>([])
+const redoStack = ref<EditorSnapshot[]>([])
+let historyNoticeTimer: ReturnType<typeof setTimeout> | null = null
+let currentShotId = props.shot.id
+
+const MAX_HISTORY = 80
 
 interface PromptDraft {
   shotId: string
@@ -171,6 +190,13 @@ interface PromptDraft {
   notes: string
   savedAt: number
   shotUpdatedAt?: string
+}
+
+interface EditorSnapshot {
+  prompt: string
+  shotType: ShotType
+  description: string
+  notes: string
 }
 
 interface MentionOption {
@@ -226,10 +252,13 @@ const mentionOptions = computed(() => {
 const activeMentionKey = computed(() => mentionOptions.value[0]?.key ?? '')
 
 watch(() => props.shot, (s) => {
+  const shotChanged = s.id !== currentShotId
+  currentShotId = s.id
   localPrompt.value = s.prompt
   localShotType.value = s.shot_type
   localDescription.value = s.description
   localNotes.value = s.notes
+  if (shotChanged) resetHistory()
   checkLocalDraft()
 })
 
@@ -240,6 +269,90 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   if (type === 'scene') return '场景'
   if (type === 'prop') return '道具'
   return '资产'
+}
+
+function currentSnapshot(): EditorSnapshot {
+  return {
+    prompt: localPrompt.value,
+    shotType: localShotType.value,
+    description: localDescription.value,
+    notes: localNotes.value,
+  }
+}
+
+function snapshotsEqual(left: EditorSnapshot, right: EditorSnapshot) {
+  return left.prompt === right.prompt &&
+    left.shotType === right.shotType &&
+    left.description === right.description &&
+    left.notes === right.notes
+}
+
+function resetHistory() {
+  undoStack.value = []
+  redoStack.value = []
+}
+
+function showHistoryNotice(message: string) {
+  historyNotice.value = message
+  if (historyNoticeTimer) clearTimeout(historyNoticeTimer)
+  historyNoticeTimer = setTimeout(() => {
+    historyNotice.value = ''
+  }, 1600)
+}
+
+function rememberHistoryPoint() {
+  if (props.readonly) return
+  const snapshot = currentSnapshot()
+  const last = undoStack.value[undoStack.value.length - 1]
+  if (last && snapshotsEqual(last, snapshot)) return
+  undoStack.value = [...undoStack.value.slice(-(MAX_HISTORY - 1)), snapshot]
+  redoStack.value = []
+}
+
+function applySnapshot(snapshot: EditorSnapshot) {
+  localPrompt.value = snapshot.prompt
+  localShotType.value = snapshot.shotType
+  localDescription.value = snapshot.description
+  localNotes.value = snapshot.notes
+  mentionOpen.value = false
+  scheduleSave()
+}
+
+function undoEdit() {
+  if (props.readonly || undoStack.value.length === 0) {
+    showHistoryNotice('没有可撤销的操作')
+    return
+  }
+  const previous = undoStack.value[undoStack.value.length - 1]
+  undoStack.value = undoStack.value.slice(0, -1)
+  redoStack.value = [...redoStack.value, currentSnapshot()].slice(-MAX_HISTORY)
+  applySnapshot(previous)
+  showHistoryNotice('已撤销上一步')
+}
+
+function redoEdit() {
+  if (props.readonly || redoStack.value.length === 0) {
+    showHistoryNotice('没有可重做的操作')
+    return
+  }
+  const next = redoStack.value[redoStack.value.length - 1]
+  redoStack.value = redoStack.value.slice(0, -1)
+  undoStack.value = [...undoStack.value, currentSnapshot()].slice(-MAX_HISTORY)
+  applySnapshot(next)
+  showHistoryNotice('已重做')
+}
+
+function handleUndoRedoShortcut(event: KeyboardEvent) {
+  const isModifier = event.metaKey || event.ctrlKey
+  if (!isModifier) return
+  const key = event.key.toLowerCase()
+  if (key !== 'z' && key !== 'y') return
+  event.preventDefault()
+  if (key === 'y' || (key === 'z' && event.shiftKey)) {
+    redoEdit()
+    return
+  }
+  undoEdit()
 }
 
 function draftKey() {
@@ -301,6 +414,7 @@ function clearLocalDraft() {
 function restoreDraft() {
   const draft = draftPayload.value ?? readDraft()
   if (!draft || props.readonly) return
+  rememberHistoryPoint()
   localPrompt.value = draft.prompt
   localShotType.value = draft.shotType
   localDescription.value = draft.description
@@ -360,6 +474,11 @@ function handlePromptInput() {
   updateMentionState()
 }
 
+function handleShotTypeChange() {
+  scheduleSave()
+  void flushSave()
+}
+
 function handlePromptKeydown(event: KeyboardEvent) {
   if (!mentionOpen.value) return
   if (event.key === 'Escape') {
@@ -381,6 +500,7 @@ function handlePromptBlur() {
 
 async function insertMention(option: MentionOption) {
   if (props.readonly) return
+  rememberHistoryPoint()
   const el = promptInput.value
   const cursor = el?.selectionStart ?? localPrompt.value.length
   const start = mentionStart.value >= 0 ? mentionStart.value : cursor
@@ -431,6 +551,7 @@ async function flushSave() {
 
 onUnmounted(() => {
   if (!props.readonly && timer) { clearTimeout(timer); flushSave() }
+  if (historyNoticeTimer) clearTimeout(historyNoticeTimer)
 })
 
 checkLocalDraft()
