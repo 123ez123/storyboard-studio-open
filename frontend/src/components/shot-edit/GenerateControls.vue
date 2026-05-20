@@ -23,7 +23,7 @@
 
     <div>
       <label class="label">分辨率</label>
-      <template v-if="model === 'nano-banana'">
+      <template v-if="usesAspectResolution">
         <div class="space-y-2">
           <select v-model="selectedImageSize" class="input text-sm w-full" :disabled="readonly">
             <option v-for="opt in NANO_RESOLUTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -33,9 +33,19 @@
           </select>
         </div>
       </template>
-      <template v-else>
+      <template v-else-if="usesGptSize">
         <select v-model="selectedSize" class="input text-sm w-full" :disabled="readonly">
           <option v-for="opt in GPT_SIZES" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+      </template>
+      <template v-else-if="usesRunningHubG15Size">
+        <select v-model="selectedRhG15Size" class="input text-sm w-full" :disabled="readonly">
+          <option v-for="opt in RH_G15_SIZES" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+      </template>
+      <template v-else>
+        <select v-model="selectedAspectRatio" class="input text-sm w-full" :disabled="readonly">
+          <option v-for="opt in ASPECT_RATIOS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
         </select>
       </template>
     </div>
@@ -109,12 +119,30 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useTaskStore } from '@/stores/taskStore'
 import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot } from '@/types'
 
-type SupportedModel = 'nano-banana' | 'gpt-image-2'
+type SupportedModel =
+  | 'nano-banana'
+  | 'gpt-image-2'
+  | 'rh-image-x'
+  | 'rh-image-x-official'
+  | 'rh-image-v2'
+  | 'rh-image-v2-official'
+  | 'rh-image-pro'
+  | 'rh-image-pro-official'
+  | 'rh-image-g-2'
+  | 'rh-image-g-1.5-official'
 type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-materials' | null
 
 const MODELS: Array<{ value: SupportedModel; label: string; desc: string }> = [
-  { value: 'nano-banana', label: 'Nano Banana', desc: '速度快·适合分镜草图' },
-  { value: 'gpt-image-2', label: 'GP Image 2', desc: '细节强·支持固定尺寸' },
+  { value: 'nano-banana', label: 'Plato Nano', desc: '当前中转·图生图' },
+  { value: 'gpt-image-2', label: 'Plato GP2', desc: '当前中转·固定尺寸' },
+  { value: 'rh-image-x-official', label: 'RH X 官方', desc: '文生图·稳定' },
+  { value: 'rh-image-x', label: 'RH X 低价', desc: '文生图·备用' },
+  { value: 'rh-image-v2-official', label: 'RH V2 官方', desc: '图生图·稳定' },
+  { value: 'rh-image-v2', label: 'RH V2 低价', desc: '图生图·备用' },
+  { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: '图生图·高质' },
+  { value: 'rh-image-pro', label: 'RH PRO 低价', desc: '图生图·备用' },
+  { value: 'rh-image-g-2', label: 'RH G-2', desc: '图生图·低价' },
+  { value: 'rh-image-g-1.5-official', label: 'RH G-1.5', desc: '图生图·官方' },
 ]
 
 const ASPECT_RATIOS = [
@@ -144,6 +172,12 @@ const GPT_SIZES = [
   { value: '2048x1152', label: '2048 × 1152 2K 横屏' },
   { value: '3840x2160', label: '3840 × 2160 4K 横屏' },
   { value: '2160x3840', label: '2160 × 3840 4K 竖屏' },
+]
+
+const RH_G15_SIZES = [
+  { value: '1024*1024', label: '1024 × 1024 方形' },
+  { value: '1536*1024', label: '1536 × 1024 横屏' },
+  { value: '1024*1536', label: '1024 × 1536 竖屏' },
 ]
 
 const props = defineProps<{
@@ -180,8 +214,18 @@ watch(() => activeTask.value?.status, (status) => {
 const selectedImageSize = ref<string>('1K')
 const selectedAspectRatio = ref<string>('16:9')
 const selectedSize = ref<string>('1024x1024')
+const selectedRhG15Size = ref<string>('1024*1024')
 
 const materials = computed(() => props.shot.generation_context?.image.materials ?? [])
+const usesAspectResolution = computed(() => model.value === 'nano-banana' || [
+  'rh-image-v2',
+  'rh-image-v2-official',
+  'rh-image-pro',
+  'rh-image-pro-official',
+  'rh-image-g-2',
+].includes(model.value))
+const usesGptSize = computed(() => model.value === 'gpt-image-2')
+const usesRunningHubG15Size = computed(() => model.value === 'rh-image-g-1.5-official')
 
 function selectModel(val: SupportedModel) {
   if (props.readonly) return
@@ -293,9 +337,11 @@ async function handleGenerate() {
     const { referenceIds } = store.buildShotGenerateParams(props.shot)
     await store.generateShotImage(props.shot.id, {
       model: model.value,
-      imageSize: model.value === 'nano-banana' ? selectedImageSize.value : undefined,
-      aspectRatio: model.value === 'nano-banana' ? (selectedAspectRatio.value as '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9') : undefined,
-      size: model.value === 'gpt-image-2' ? selectedSize.value : undefined,
+      imageSize: usesAspectResolution.value ? selectedImageSize.value : undefined,
+      aspectRatio: usesAspectResolution.value || model.value.startsWith('rh-image-x')
+        ? (selectedAspectRatio.value as '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9')
+        : undefined,
+      size: usesGptSize.value ? selectedSize.value : usesRunningHubG15Size.value ? selectedRhG15Size.value : undefined,
       reference_ids: referenceIds,
       materials: materials.value,
     })

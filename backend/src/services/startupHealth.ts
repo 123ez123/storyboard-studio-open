@@ -27,7 +27,8 @@ export async function runStartupHealthCheck(recoveredInterruptedTasks: number) {
   const missingKeys = [
     !maskConfigured(config.llm.apiKey) ? 'LLM_API_KEY' : '',
     config.image.model === 'plato_ai' && !maskConfigured(config.platoAI.apiKey) ? 'PLATO_AI_API_KEY' : '',
-    config.video.enabled && !config.video.placeholder && !maskConfigured(config.video.seedanceApiKey) ? 'SEEDANCE_API_KEY' : '',
+    config.image.model === 'runninghub' && !maskConfigured(config.runningHub.apiKey) ? 'RUNNINGHUB_API_KEY' : '',
+    config.video.enabled && !config.video.placeholder && !maskConfigured(config.runningHub.apiKey) ? 'RUNNINGHUB_API_KEY' : '',
   ].filter(Boolean)
 
   const ok = projectsDirOk && assetsDirOk && authDbOk && missingKeys.length === 0

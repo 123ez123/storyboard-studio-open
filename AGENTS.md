@@ -74,6 +74,20 @@
 5. **状态同步先简单后增强**：第一阶段可以用定时刷新同步状态，后续再升级 WebSocket 实时同步。
 6. **不要为了协作强行换技术栈**：Vue 可以支持这种协作模式，当前不需要因为多人协作而整体替换成 React。
 
+### 外部生成平台文档记忆
+
+后续对接新的生图、视频或工作流模型时，优先参考 RunningHub 官方中文 OpenAPI 文档：
+
+- RunningHub API 文档首页/模型页：https://www.runninghub.cn/runninghub-api-doc-cn/api-448183226
+- 文件上传接口：https://www.runninghub.cn/runninghub-api-doc-cn/api-425749007
+- 查询任务结果 V2：https://www.runninghub.cn/runninghub-api-doc-cn/api-425767306
+
+当前已规划 RunningHub 接入方向：
+
+- 标准模型 API 通常是“提交任务拿 `taskId`，再轮询 `/openapi/v2/query` 获取结果”。
+- 本地图片作为图生图或图生视频输入时，先调用 `/openapi/v2/media/upload/binary` 上传，再把返回的 `download_url` 传给模型。
+- 新增模型时不要直接写死在业务页面里，优先扩展后端模型适配表，再在前端生成面板暴露选择项。
+
 ---
 
 ## 一、迁移到新电脑时必须带走的内容

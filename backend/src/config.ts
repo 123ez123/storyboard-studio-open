@@ -28,7 +28,7 @@ export const config = {
   },
 
   image: {
-    model: (process.env.IMAGE_MODEL ?? 'placeholder') as 'sd_webui' | 'comfyui' | 'placeholder' | 'plato_ai',
+    model: (process.env.IMAGE_MODEL ?? 'placeholder') as 'sd_webui' | 'comfyui' | 'placeholder' | 'plato_ai' | 'runninghub',
     sdWebUIUrl: process.env.SD_WEBUI_URL ?? 'http://127.0.0.1:7860',
     comfyUIUrl: process.env.COMFYUI_URL ?? 'http://127.0.0.1:8188',
   },
@@ -37,6 +37,17 @@ export const config = {
     baseUrl: process.env.PLATO_BASE_URL ?? 'https://api.platodata.ai/openai/v1',
     apiKey: process.env.PLATO_AI_API_KEY ?? '',
     model: process.env.PLATO_AI_MODEL ?? 'nano-banana-pro',
+  },
+
+  runningHub: {
+    baseUrl: process.env.RUNNINGHUB_BASE_URL ?? 'https://www.runninghub.cn',
+    apiKey: process.env.RUNNINGHUB_API_KEY ?? '',
+    imageModel: process.env.RUNNINGHUB_IMAGE_MODEL ?? 'rh-image-x-official',
+    pollIntervalMs: readNumber(process.env.RUNNINGHUB_POLL_INTERVAL_MS, 5000),
+    resolveTimeoutMs: readNumber(process.env.RUNNINGHUB_RESOLVE_TIMEOUT_MS, 600000),
+    videoResolution: process.env.RUNNINGHUB_VIDEO_RESOLUTION ?? '720p',
+    videoGenerateAudio: process.env.RUNNINGHUB_VIDEO_GENERATE_AUDIO === 'true',
+    videoRealPersonMode: process.env.RUNNINGHUB_VIDEO_REAL_PERSON_MODE === 'true',
   },
 
   video: {

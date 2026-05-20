@@ -229,6 +229,8 @@ const MODES: Array<{ value: VideoGenerateMode; label: string; desc: string }> = 
 ]
 
 const MODELS: Array<{ value: VideoGenerateModel; label: string; desc: string }> = [
+  { value: 'runninghub_seedance_fast', label: 'RH Seedance Fast', desc: 'RunningHub·速度优先' },
+  { value: 'runninghub_seedance', label: 'RH Seedance 2.0', desc: 'RunningHub·质量优先' },
   { value: 'seedance', label: 'Seedance 2.0', desc: '动势自然·首版默认' },
   { value: 'kling', label: '可灵', desc: '镜头语言成熟' },
   { value: 'vidu', label: 'Vidu', desc: '速度较快' },
@@ -240,9 +242,12 @@ const ASPECT_RATIOS: Array<{ value: VideoAspectRatio; label: string }> = [
   { value: '16:9', label: '16:9' },
   { value: '9:16', label: '9:16' },
   { value: '1:1', label: '1:1' },
+  { value: '4:3', label: '4:3' },
+  { value: '3:4', label: '3:4' },
+  { value: '21:9', label: '21:9' },
 ]
 
-const DURATIONS = [3, 5, 8, 10]
+const DURATIONS = [4, 5, 8, 10]
 
 const props = defineProps<{
   shot: Shot
@@ -261,7 +266,7 @@ const emit = defineEmits<{
 
 const store = useProjectStore()
 const mode = ref<VideoGenerateMode>('single-frame')
-const model = ref<VideoGenerateModel>('seedance')
+const model = ref<VideoGenerateModel>('runninghub_seedance_fast')
 const aspectRatio = ref<VideoAspectRatio>('16:9')
 const duration = ref(5)
 const prompt = ref('')

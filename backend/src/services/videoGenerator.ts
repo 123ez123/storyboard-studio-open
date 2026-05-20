@@ -2,6 +2,7 @@ import { config } from '../config.js'
 import {
   createHttpVideoProvider,
   createPlaceholderProvider,
+  createRunningHubVideoProvider,
   type GenerateVideoOptions,
   type GenerateVideoResult,
   type VideoAspectRatio,
@@ -13,6 +14,9 @@ import {
 function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined) {
   if (aspectRatio === '9:16') return { width: 720, height: 1280 }
   if (aspectRatio === '1:1') return { width: 1024, height: 1024 }
+  if (aspectRatio === '4:3') return { width: 1024, height: 768 }
+  if (aspectRatio === '3:4') return { width: 768, height: 1024 }
+  if (aspectRatio === '21:9') return { width: 1280, height: 548 }
   return { width: 1280, height: 720 }
 }
 
@@ -57,6 +61,8 @@ function createProviderMap(): Record<VideoModel, VideoProvider> {
       apiKey: config.video.ltxStudioApiKey,
       pollIntervalMs: config.video.ltxStudioPollIntervalMs,
     }),
+    runninghub_seedance: createRunningHubVideoProvider('runninghub_seedance'),
+    runninghub_seedance_fast: createRunningHubVideoProvider('runninghub_seedance_fast'),
   }
 }
 

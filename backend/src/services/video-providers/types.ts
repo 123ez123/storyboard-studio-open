@@ -4,9 +4,16 @@ export interface VideoProviderImageInput {
   dataUrl: string
 }
 
-export type VideoModel = 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio'
+export type VideoModel =
+  | 'seedance'
+  | 'kling'
+  | 'vidu'
+  | 'hailuo'
+  | 'ltx_studio'
+  | 'runninghub_seedance'
+  | 'runninghub_seedance_fast'
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
-export type VideoAspectRatio = '16:9' | '9:16' | '1:1'
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | 'adaptive'
 
 export interface GenerateVideoOptions {
   model: VideoModel

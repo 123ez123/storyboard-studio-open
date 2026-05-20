@@ -1,8 +1,15 @@
 import { config } from '../config.js'
+import {
+  downloadRunningHubFile,
+  submitRunningHubTask,
+  uploadRunningHubFile,
+  waitRunningHubTask,
+} from './runningHubClient.js'
 
 type PlatoAspectRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'
 type PlatoReferenceField = 'referenceImages' | 'image'
 type PlatoModelKind = 'nano' | 'high' | 'gpt'
+type RunningHubImageKind = 'text-x-low' | 'text-x-official' | 'image-resolution' | 'image-g15'
 
 const PLATO_REQUEST_TIMEOUT_MS = 180000
 const PLATO_MAX_RETRIES = 2
@@ -53,6 +60,15 @@ interface NormalizedPlatoModel {
   supportsQuality: boolean
 }
 
+interface NormalizedRunningHubImageModel {
+  requestedModel: string
+  apiModel: string
+  endpoint: string
+  kind: RunningHubImageKind
+  maxReferenceImages: number
+  requiresReference: boolean
+}
+
 interface PlatoErrorMeta {
   source: 'plato'
   retryable: boolean
@@ -83,6 +99,65 @@ const GPT_SIZE_DIMENSIONS: Record<string, { width: number; height: number }> = {
   '2048x1152': { width: 2048, height: 1152 },
   '3840x2160': { width: 3840, height: 2160 },
   '2160x3840': { width: 2160, height: 3840 },
+}
+
+const RUNNINGHUB_IMAGE_MODELS: Record<string, Omit<NormalizedRunningHubImageModel, 'requestedModel'>> = {
+  'rh-image-x': {
+    apiModel: 'rh-image-x',
+    endpoint: '/openapi/v2/rhart-image-g/text-to-image',
+    kind: 'text-x-low',
+    maxReferenceImages: 0,
+    requiresReference: false,
+  },
+  'rh-image-x-official': {
+    apiModel: 'rh-image-x-official',
+    endpoint: '/openapi/v2/rhart-image-x-official/text-to-image',
+    kind: 'text-x-official',
+    maxReferenceImages: 0,
+    requiresReference: false,
+  },
+  'rh-image-v2': {
+    apiModel: 'rh-image-v2',
+    endpoint: '/openapi/v2/rhart-image-n-g31-flash/image-to-image',
+    kind: 'image-resolution',
+    maxReferenceImages: 10,
+    requiresReference: true,
+  },
+  'rh-image-v2-official': {
+    apiModel: 'rh-image-v2-official',
+    endpoint: '/openapi/v2/rhart-image-n-g31-flash-official/image-to-image',
+    kind: 'image-resolution',
+    maxReferenceImages: 14,
+    requiresReference: true,
+  },
+  'rh-image-pro': {
+    apiModel: 'rh-image-pro',
+    endpoint: '/openapi/v2/rhart-image-n-pro/edit',
+    kind: 'image-resolution',
+    maxReferenceImages: 10,
+    requiresReference: true,
+  },
+  'rh-image-pro-official': {
+    apiModel: 'rh-image-pro-official',
+    endpoint: '/openapi/v2/rhart-image-n-pro-official/edit',
+    kind: 'image-resolution',
+    maxReferenceImages: 10,
+    requiresReference: true,
+  },
+  'rh-image-g-2': {
+    apiModel: 'rh-image-g-2',
+    endpoint: '/openapi/v2/rhart-image-g-2/image-to-image',
+    kind: 'image-resolution',
+    maxReferenceImages: 10,
+    requiresReference: true,
+  },
+  'rh-image-g-1.5-official': {
+    apiModel: 'rh-image-g-1.5-official',
+    endpoint: '/openapi/v2/rhart-image-g-1.5-official/image-to-image',
+    kind: 'image-g15',
+    maxReferenceImages: 10,
+    requiresReference: true,
+  },
 }
 
 const NANO_IMAGE_SIZE_DIMENSIONS: Record<string, Record<PlatoAspectRatio, { width: number; height: number }>> = {
@@ -133,12 +208,34 @@ export async function generateImage(
   if (model === 'sd_webui') return generateWithSDWebUI(options, options.signal)
   if (model === 'comfyui') return generateWithComfyUI(options)
 
+  if (isRunningHubImageModel(model)) {
+    const requestedModel = model === 'runninghub' ? config.runningHub.imageModel : model
+    return generateWithRunningHub(options, normalizeRunningHubImageModel(requestedModel), shotLabel)
+  }
+
   if (isPlatoModel(model)) {
     const requestedModel = model === 'plato_ai' ? config.platoAI.model : model
     return generateWithPlatoAI(options, normalizePlatoModel(requestedModel), shotLabel)
   }
 
   throw new Error('placeholder')
+}
+
+function isRunningHubImageModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  return normalized === 'runninghub' || Object.prototype.hasOwnProperty.call(RUNNINGHUB_IMAGE_MODELS, normalized)
+}
+
+function normalizeRunningHubImageModel(model: string): NormalizedRunningHubImageModel {
+  const normalized = model.trim().toLowerCase()
+  const definition = RUNNINGHUB_IMAGE_MODELS[normalized]
+  if (!definition) {
+    throw new Error(`不支持的 RunningHub 图片模型: ${model}`)
+  }
+  return {
+    requestedModel: model,
+    ...definition,
+  }
 }
 
 function isPlatoModel(model: string): boolean {
@@ -690,6 +787,157 @@ function assertPlatoReferences(model: NormalizedPlatoModel, references: Generate
       source: 'plato',
       retryable: false,
     })
+  }
+}
+
+function normalizeRunningHubResolution(value?: string) {
+  const normalized = (value ?? '1k').trim().toLowerCase()
+  if (normalized === '2k' || normalized === '4k') return normalized
+  return '1k'
+}
+
+function mapRunningHubXLowAspectRatio(aspectRatio: PlatoAspectRatio) {
+  if (aspectRatio === '1:1') return '960x960'
+  if (aspectRatio === '9:16' || aspectRatio === '2:3' || aspectRatio === '3:4' || aspectRatio === '4:5') return '720x1280'
+  if (aspectRatio === '16:9' || aspectRatio === '3:2' || aspectRatio === '4:3' || aspectRatio === '5:4' || aspectRatio === '21:9') return '1280x720'
+  return '1280x720'
+}
+
+function mapRunningHubG15Size(size: string | undefined, aspectRatio: PlatoAspectRatio) {
+  if (size === '1024*1024' || size === '1024*1536' || size === '1536*1024') return size
+  if (size === '1024x1024') return '1024*1024'
+  if (size === '1024x1536') return '1024*1536'
+  if (size === '1536x1024') return '1536*1024'
+  if (aspectRatio === '9:16' || aspectRatio === '2:3' || aspectRatio === '3:4' || aspectRatio === '4:5') return '1024*1536'
+  if (aspectRatio === '1:1') return '1024*1024'
+  return '1536*1024'
+}
+
+function parseRunningHubSize(size: string, fallbackWidth: number, fallbackHeight: number) {
+  const match = size.match(/^(\d+)[x*](\d+)$/)
+  if (!match) return { width: fallbackWidth, height: fallbackHeight }
+  return { width: Number(match[1]), height: Number(match[2]) }
+}
+
+async function uploadRunningHubReferences(
+  references: GenerateReferenceImage[],
+  model: NormalizedRunningHubImageModel,
+  signal?: AbortSignal
+) {
+  const picked = references.slice(0, model.maxReferenceImages)
+  const uploads = []
+  for (const ref of picked) {
+    uploads.push(await uploadRunningHubFile({
+      filename: ref.filename,
+      mime: ref.mime,
+      buffer: ref.buffer,
+      signal,
+    }))
+  }
+  return uploads
+}
+
+function buildRunningHubImageBody(input: {
+  options: GenerateOptions
+  model: NormalizedRunningHubImageModel
+  imageUrls: string[]
+  aspectRatio: PlatoAspectRatio
+}) {
+  const prompt = input.options.prompt
+
+  if (input.model.kind === 'text-x-low') {
+    return {
+      model: 'g-4.2',
+      prompt,
+      aspectRatio: mapRunningHubXLowAspectRatio(input.aspectRatio),
+    }
+  }
+
+  if (input.model.kind === 'text-x-official') {
+    return {
+      prompt,
+      aspectRatio: input.aspectRatio,
+      outputFormat: 'jpeg',
+    }
+  }
+
+  if (input.model.kind === 'image-g15') {
+    const size = mapRunningHubG15Size(input.options.size, input.aspectRatio)
+    return {
+      prompt,
+      imageUrls: input.imageUrls,
+      size,
+      quality: 'medium',
+      background: 'auto',
+    }
+  }
+
+  return {
+    imageUrls: input.imageUrls,
+    prompt,
+    aspectRatio: input.aspectRatio,
+    resolution: normalizeRunningHubResolution(input.options.imageSize),
+  }
+}
+
+async function generateWithRunningHub(
+  options: GenerateOptions,
+  model: NormalizedRunningHubImageModel,
+  shotLabel: string
+): Promise<GenerateResult> {
+  const fallbackWidth = options.width ?? 1024
+  const fallbackHeight = options.height ?? 576
+  const aspectRatio = options.aspectRatio ?? inferAspectRatio(fallbackWidth, fallbackHeight)
+  const references = selectReferenceImages(options.reference_images ?? [], options.reference_mode)
+
+  if (model.requiresReference && references.length === 0) {
+    throw new Error('缺少可用于 RunningHub 图生图的参考图片')
+  }
+
+  // 中文说明：RunningHub 每个标准模型的字段名略有差异，用模型表决定怎么组装请求，业务层不用关心接口细节。
+  const uploads = model.requiresReference
+    ? await uploadRunningHubReferences(references, model, options.signal)
+    : []
+  const body = buildRunningHubImageBody({
+    options,
+    model,
+    imageUrls: uploads.map((item) => item.downloadUrl),
+    aspectRatio,
+  })
+
+  console.log('[runninghub.image.generate]', {
+    model: model.apiModel,
+    requestedModel: model.requestedModel,
+    shotLabel,
+    endpoint: model.endpoint,
+    referenceCount: uploads.length,
+    aspectRatio,
+    imageSize: options.imageSize ?? null,
+    size: options.size ?? null,
+  })
+
+  const submitted = await submitRunningHubTask(model.endpoint, body, options.signal)
+  const resolved = await waitRunningHubTask(submitted.taskId, { signal: options.signal })
+  const downloaded = await downloadRunningHubFile(resolved.resultUrl, options.signal)
+
+  let dimensions = { width: fallbackWidth, height: fallbackHeight }
+  if (model.kind === 'image-g15') {
+    dimensions = parseRunningHubSize(mapRunningHubG15Size(options.size, aspectRatio), fallbackWidth, fallbackHeight)
+  } else if (model.kind === 'text-x-low') {
+    dimensions = parseRunningHubSize(mapRunningHubXLowAspectRatio(aspectRatio), fallbackWidth, fallbackHeight)
+  } else if (model.kind === 'text-x-official') {
+    dimensions = resolveNanoDimensions('1K', aspectRatio)
+  } else {
+    dimensions = resolveNanoDimensions(normalizeRunningHubResolution(options.imageSize).toUpperCase(), aspectRatio)
+  }
+
+  return {
+    buffer: downloaded.buffer,
+    seed: options.seed ?? 0,
+    model: model.apiModel,
+    width: dimensions.width,
+    height: dimensions.height,
+    steps: 0,
   }
 }
 

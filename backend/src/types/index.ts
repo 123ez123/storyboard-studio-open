@@ -90,16 +90,26 @@ export interface ShotVersion {
     | 'uploaded'
     | 'sketch'
     | 'plato_ai'
+    | 'rh-image-x'
+    | 'rh-image-x-official'
+    | 'rh-image-v2'
+    | 'rh-image-v2-official'
+    | 'rh-image-pro'
+    | 'rh-image-pro-official'
+    | 'rh-image-g-2'
+    | 'rh-image-g-1.5-official'
     | 'seedance'
     | 'kling'
     | 'vidu'
     | 'hailuo'
     | 'ltx_studio'
+    | 'runninghub_seedance'
+    | 'runninghub_seedance_fast'
   media_type?: 'image' | 'video'
   mime?: string
   poster_filename?: string
   duration_ms?: number
-  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio'
+  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio' | 'runninghub_seedance' | 'runninghub_seedance_fast'
   provider_job_id?: string
   status?: 'completed' | 'processing' | 'failed'
   seed?: number | null
