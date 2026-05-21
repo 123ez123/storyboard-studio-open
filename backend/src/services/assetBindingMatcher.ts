@@ -72,7 +72,9 @@ function syncExplicitCharacterBindings(row: ShotTableRow, characters: Character[
   }
 }
 
-function matchEntity(sourceName: string | undefined, rowContext: string, candidates: AssetEntityDetail[]) {
+function matchEntity(sourceName: string | undefined, rowContext: string, candidates: AssetEntityDetail[], options: {
+  allowContextFallback?: boolean
+} = {}) {
   const source = normalizeName(sourceName)
   if (!source) return undefined
 
@@ -85,7 +87,7 @@ function matchEntity(sourceName: string | undefined, rowContext: string, candida
       if (!name) continue
       if (name === source) score = Math.max(score, 100)
       else if (source.includes(name) || name.includes(source)) score = Math.max(score, 86)
-      else if (rowContext.includes(name) && name.length >= 2) score = Math.max(score, 58)
+      else if (options.allowContextFallback && rowContext.includes(name) && name.length >= 2) score = Math.max(score, 58)
     }
 
     if (!best || score > best.score) {
@@ -164,6 +166,7 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
 
     for (const binding of next.character_bindings) {
       const character = projectEntities.characters.find((item) => item.id === binding.character_id)
+      // 中文说明：角色绑定必须按角色名/别名精确靠近匹配，不能因为同一镜头文本里出现了别的角色，就把当前角色错绑过去。
       const matchedCharacter = matchEntity(character?.name, ctx, characterAssets)
       if (matchedCharacter) {
         binding.asset_entity_id = matchedCharacter.id

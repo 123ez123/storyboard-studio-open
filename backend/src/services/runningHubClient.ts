@@ -39,6 +39,16 @@ interface RunningHubEnvelope<T> {
 
 const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504])
 
+class RunningHubRequestError extends Error {
+  retryable: boolean
+
+  constructor(message: string, retryable: boolean) {
+    super(message)
+    this.name = 'RunningHubRequestError'
+    this.retryable = retryable
+  }
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -59,6 +69,27 @@ function extractErrorMessage(payload: unknown, fallback: string) {
   return String(record.errorMessage || record.message || record.msg || record.error || fallback)
 }
 
+function isNonRetryableRunningHubError(message: string) {
+  const normalized = message.toLowerCase()
+  return [
+    'access denied',
+    'api key',
+    'apikey',
+    'unauthorized',
+    'forbidden',
+    'insufficient',
+    'balance',
+    'quota',
+    '余额',
+    '额度',
+    '权限',
+    '无权',
+    '拒绝',
+    '密钥',
+    '企业级',
+  ].some((part) => normalized.includes(part.toLowerCase()))
+}
+
 async function parseJsonResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
   const text = await response.text()
   let payload: unknown = null
@@ -71,9 +102,7 @@ async function parseJsonResponse<T>(response: Response, fallbackMessage: string)
   if (!response.ok) {
     const retryable = RETRYABLE_HTTP_STATUS.has(response.status)
     const detail = typeof payload === 'string' ? payload : extractErrorMessage(payload, response.statusText)
-    const error = new Error(`RunningHub 请求失败: ${response.status} ${detail}`) as Error & { retryable?: boolean }
-    error.retryable = retryable
-    throw error
+    throw new RunningHubRequestError(`RunningHub 请求失败: ${response.status} ${detail}`, retryable)
   }
 
   return payload as T
@@ -149,7 +178,8 @@ export async function submitRunningHubTask(
 ) {
   const payload = await requestJson<RunningHubTaskResponse>(endpoint, body, signal)
   if (payload.errorCode || payload.status === 'FAILED') {
-    throw new Error(`RunningHub 任务提交失败: ${payload.errorMessage || payload.errorCode || '未知错误'}`)
+    const detail = payload.errorMessage || payload.errorCode || '未知错误'
+    throw new RunningHubRequestError(`RunningHub 任务提交失败: ${detail}`, !isNonRetryableRunningHubError(detail))
   }
   if (!payload.taskId) {
     throw new Error('RunningHub 未返回 taskId')
@@ -176,7 +206,8 @@ export async function waitRunningHubTask(taskId: string, options: {
 
     // 中文说明：标准模型是异步任务，这里统一把 QUEUED/RUNNING 轮询到 SUCCESS/FAILED。
     if (payload.status === 'FAILED') {
-      throw new Error(`RunningHub 任务失败: ${payload.errorMessage || JSON.stringify(payload.failedReason ?? {})}`)
+      const detail = payload.errorMessage || JSON.stringify(payload.failedReason ?? {})
+      throw new RunningHubRequestError(`RunningHub 任务失败: ${detail}`, !isNonRetryableRunningHubError(detail))
     }
 
     if (payload.status === 'SUCCESS') {

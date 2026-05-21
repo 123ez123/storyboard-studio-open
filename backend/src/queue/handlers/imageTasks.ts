@@ -255,6 +255,16 @@ function uniqueAssetIds(ids: string[]) {
   return Array.from(new Set(ids))
 }
 
+function existingRefIdSet(refs: RefAsset[]) {
+  return new Set(refs.map((item) => item.id))
+}
+
+function filterExistingAssetIds(ids: string[] | undefined, refs: RefAsset[]) {
+  if (!ids?.length) return []
+  const existing = existingRefIdSet(refs)
+  return uniqueAssetIds(ids.filter((id) => existing.has(id)))
+}
+
 function uniqueMaterials(materials: MaterialSource[]) {
   const seen = new Set<string>()
   return materials.filter((item) => {
@@ -267,6 +277,15 @@ function uniqueMaterials(materials: MaterialSource[]) {
     seen.add(key)
     return true
   })
+}
+
+function sanitizeMaterials(materials: MaterialSource[] | undefined, refs: RefAsset[]) {
+  if (!materials?.length) return undefined
+  const existing = existingRefIdSet(refs)
+  const cleaned = uniqueMaterials(materials.filter((item) => (
+    item.kind !== 'asset' || existing.has(item.asset_id)
+  )))
+  return cleaned.length > 0 ? cleaned : undefined
 }
 
 function findFallbackRefsByEntity(refs: RefAsset[], type: RefAsset['type'], entityKeys: string[]) {
@@ -282,8 +301,9 @@ function resolveSceneAssetIds(
 ): string[] {
   if (!shot.scene_id) return []
   const scene = globalEntities.scenes.find((item) => item.id === shot.scene_id)
-  if (scene?.asset_ids?.length) return uniqueAssetIds(scene.asset_ids)
   if (!scene) return []
+  const existingAssetIds = filterExistingAssetIds(scene.asset_ids, refs)
+  if (existingAssetIds.length) return existingAssetIds
   return uniqueAssetIds(findFallbackRefsByEntity(refs, 'scene', [scene.id, scene.name]).map((item) => item.id))
 }
 
@@ -297,8 +317,9 @@ function resolveCharacterAssetIds(
     ?? character?.variants.find((item) => item.id === character.default_variant_id)
     ?? character?.variants[0]
 
-  if (variant?.asset_ids?.length) return uniqueAssetIds(variant.asset_ids)
   if (!character) return []
+  const existingVariantAssetIds = filterExistingAssetIds(variant?.asset_ids, refs)
+  if (existingVariantAssetIds.length) return existingVariantAssetIds
 
   const fallbackRefs = findFallbackRefsByEntity(refs, 'character', [character.id, character.name])
   if (!fallbackRefs.length) return []
@@ -317,8 +338,9 @@ function resolvePropAssetIds(
   refs: RefAsset[]
 ): string[] {
   const prop = globalEntities.props.find((item) => item.id === propId)
-  if (prop?.asset_ids?.length) return uniqueAssetIds(prop.asset_ids)
   if (!prop) return []
+  const existingAssetIds = filterExistingAssetIds(prop.asset_ids, refs)
+  if (existingAssetIds.length) return existingAssetIds
   return uniqueAssetIds(findFallbackRefsByEntity(refs, 'prop', [prop.id, prop.name]).map((item) => item.id))
 }
 
@@ -460,8 +482,12 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
 
   const derivedRefIds = deriveReferenceIdsFromShot(shot, globalEntities, refs)
   const derivedMaterials = deriveMaterialsFromShot(shot, globalEntities, refs)
-  const effectiveRefIds = payload.body.reference_ids ?? derivedRefIds
-  let effectiveMaterials = payload.body.materials ?? derivedMaterials
+  const requestedRefIds = filterExistingAssetIds(payload.body.reference_ids, refs)
+  // 中文说明：旧项目里可能残留已经迁移/删除的 ref_id。这里先清洗，再用镜头实体重新兜底，避免图生图因为坏引用直接失败。
+  const mergedRefIds = uniqueAssetIds([...(derivedRefIds ?? []), ...requestedRefIds])
+  const effectiveRefIds = mergedRefIds.length > 0 ? mergedRefIds : undefined
+  const mergedMaterials = uniqueMaterials([...(derivedMaterials ?? []), ...(sanitizeMaterials(payload.body.materials, refs) ?? [])])
+  let effectiveMaterials = mergedMaterials.length > 0 ? mergedMaterials : undefined
   // 中文说明：多角色镜头最怕漏传角色图，所以默认使用 full，把已绑定参考图尽量全部传给模型。
   const referenceMode = payload.body.reference_mode ?? 'full'
 

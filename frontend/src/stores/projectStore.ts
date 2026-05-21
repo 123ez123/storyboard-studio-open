@@ -402,7 +402,12 @@ export const useProjectStore = defineStore('project', () => {
     return { total: pending.length, bound, unbound, risky }
   }
 
-  async function batchGenerateImages() {
+  async function batchGenerateImages(options: {
+    model?: string
+    imageSize?: string
+    aspectRatio?: '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'
+    size?: string
+  } = {}) {
     if (!currentProject.value || batchGenerating.value) return []
     const pending = orderedShots.value.filter((s) => s.current_version === 0)
     if (pending.length === 0) return []
@@ -425,6 +430,10 @@ export const useProjectStore = defineStore('project', () => {
         try {
           const { referenceIds, materials, referenceMode } = buildShotGenerateParams(shot)
           const task = await generateShotImage(shot.id, {
+            model: options.model || undefined,
+            imageSize: options.imageSize,
+            aspectRatio: options.aspectRatio,
+            size: options.size,
             reference_ids: referenceIds,
             materials,
             reference_mode: referenceMode,

@@ -20,6 +20,12 @@ export function useProjectSync(projectId: string) {
     taskStore.applyTaskEvent(payload)
   }
 
+  function handleTaskFailed(e: MessageEvent) {
+    handleTaskEvent(e)
+    const payload = JSON.parse(e.data) as TaskEventPayload
+    window.dispatchEvent(new CustomEvent('storyboard-task-failed', { detail: payload }))
+  }
+
   function connect() {
     taskStore.setProject(projectId)
     taskStore.syncProjectTasks(projectId)
@@ -47,7 +53,7 @@ export function useProjectSync(projectId: string) {
     es.addEventListener('task:running', handleTaskEvent)
     es.addEventListener('task:progress', handleTaskEvent)
     es.addEventListener('task:done', handleTaskEvent)
-    es.addEventListener('task:failed', handleTaskEvent)
+    es.addEventListener('task:failed', handleTaskFailed)
     es.addEventListener('task:cancelled', handleTaskEvent)
 
     es.onerror = () => {

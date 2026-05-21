@@ -519,6 +519,43 @@
             共 <span class="font-medium text-ink-primary">{{ precheckDialog.total }}</span> 个待生成镜头
           </p>
 
+          <div class="mb-4 space-y-2">
+            <label class="label">批量生成模型</label>
+            <select v-model="batchGenerateModel" class="input text-sm w-full">
+              <option v-for="item in BATCH_IMAGE_MODELS" :key="item.value" :value="item.value">
+                {{ item.label }}
+              </option>
+            </select>
+            <p class="text-xs text-ink-muted">{{ selectedBatchModelDesc }}</p>
+          </div>
+
+          <div v-if="batchRatioOptions.length > 0 || batchSizeOptions.length > 0 || batchResolutionOptions.length > 0" class="mb-4 grid gap-3 sm:grid-cols-2">
+            <div v-if="batchResolutionOptions.length > 0" class="space-y-2">
+              <label class="label">分辨率</label>
+              <select v-model="batchImageSize" class="input text-sm w-full">
+                <option v-for="item in batchResolutionOptions" :key="item.value" :value="item.value">
+                  {{ item.label }}
+                </option>
+              </select>
+            </div>
+            <div v-if="batchRatioOptions.length > 0" class="space-y-2">
+              <label class="label">画面比例</label>
+              <select v-model="batchAspectRatio" class="input text-sm w-full">
+                <option v-for="item in batchRatioOptions" :key="item.value" :value="item.value">
+                  {{ item.label }}
+                </option>
+              </select>
+            </div>
+            <div v-if="batchSizeOptions.length > 0" class="space-y-2 sm:col-span-2">
+              <label class="label">尺寸</label>
+              <select v-model="batchFixedSize" class="input text-sm w-full">
+                <option v-for="item in batchSizeOptions" :key="item.value" :value="item.value">
+                  {{ item.label }}
+                </option>
+              </select>
+            </div>
+          </div>
+
           <div v-if="precheckDialog.risky.length > 0" class="mb-4">
             <div class="flex items-center gap-1.5 mb-2">
               <span class="w-2 h-2 rounded-full bg-warning" />
@@ -814,7 +851,7 @@ import { assetsApi } from '@/api/assets'
 import { authApi } from '@/api/auth'
 import { collabApi } from '@/api/collab'
 import { assetCatalogApi } from '@/api/assetCatalog'
-import type { AssetCatalogEntity, AuthUser, Shot, ShotEditLock, ShotTableRow } from '@/types'
+import type { AssetCatalogEntity, AuthUser, Shot, ShotEditLock, ShotTableRow, TaskEventPayload } from '@/types'
 
 const route = useRoute()
 const store = useProjectStore()
@@ -855,6 +892,104 @@ const precheckDialog = ref<{
   unbound: Shot[]
   risky: Array<{ shot: Shot; issues: string[] }>
 } | null>(null)
+const batchGenerateModel = ref('rh-image-v2')
+const batchImageSize = ref('1k')
+const batchAspectRatio = ref<'1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'>('16:9')
+const batchFixedSize = ref('1024x1024')
+const BATCH_IMAGE_MODELS = [
+  { value: '', label: '使用后端默认模型', desc: '当前默认读取 backend/.env：IMAGE_MODEL=plato_ai，PLATO_AI_MODEL=nano-banana-2-2k。' },
+  { value: 'nano-banana', label: 'Plato Nano', desc: '原中转站，适合有参考图的批量分镜。' },
+  { value: 'gpt-image-2', label: 'Plato GP2', desc: '原中转站，固定尺寸，细节更强。' },
+  { value: 'rh-image-x-official', label: 'RH X 官方', desc: 'RunningHub 文生图官方稳定版，需要企业级共享 API Key。' },
+  { value: 'rh-image-x', label: 'RH X 低价', desc: 'RunningHub 文生图低价版，需要企业级共享 API Key。' },
+  { value: 'rh-image-v2-official', label: 'RH V2 官方', desc: 'RunningHub 图生图官方稳定版，需要已绑定素材和企业级共享 API Key。' },
+  { value: 'rh-image-v2', label: 'RH V2 低价', desc: 'RunningHub 图生图低价版，需要已绑定素材和企业级共享 API Key。' },
+  { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: 'RunningHub PRO 图生图官方稳定版，需要企业级共享 API Key。' },
+  { value: 'rh-image-pro', label: 'RH PRO 低价', desc: 'RunningHub PRO 图生图低价版，需要企业级共享 API Key。' },
+  { value: 'rh-image-g-2', label: 'RH G-2', desc: 'RunningHub G-2 图生图低价版，需要企业级共享 API Key。' },
+  { value: 'rh-image-g-1.5-official', label: 'RH G-1.5 官方', desc: 'RunningHub G-1.5 图生图官方版，需要企业级共享 API Key。' },
+]
+const selectedBatchModelDesc = computed(() =>
+  BATCH_IMAGE_MODELS.find((item) => item.value === batchGenerateModel.value)?.desc ?? ''
+)
+const COMMON_RATIO_OPTIONS = [
+  { value: '1:1' as const, label: '1:1 方形' },
+  { value: '3:2' as const, label: '3:2 横屏' },
+  { value: '2:3' as const, label: '2:3 竖屏' },
+  { value: '4:3' as const, label: '4:3 横屏' },
+  { value: '3:4' as const, label: '3:4 竖屏' },
+  { value: '5:4' as const, label: '5:4 横屏' },
+  { value: '4:5' as const, label: '4:5 竖屏' },
+  { value: '16:9' as const, label: '16:9 横屏' },
+  { value: '9:16' as const, label: '9:16 竖屏' },
+  { value: '21:9' as const, label: '21:9 宽银幕' },
+]
+const RH_X_LOW_RATIO_OPTIONS = [
+  { value: '1:1' as const, label: '960 × 960' },
+  { value: '16:9' as const, label: '1280 × 720' },
+  { value: '9:16' as const, label: '720 × 1280' },
+]
+const RH_X_OFFICIAL_RATIO_OPTIONS = [
+  { value: '1:1' as const, label: '1:1 方形' },
+  { value: '16:9' as const, label: '16:9 横屏' },
+  { value: '9:16' as const, label: '9:16 竖屏' },
+  { value: '4:3' as const, label: '4:3 横屏' },
+  { value: '3:4' as const, label: '3:4 竖屏' },
+  { value: '3:2' as const, label: '3:2 横屏' },
+  { value: '2:3' as const, label: '2:3 竖屏' },
+]
+const BATCH_RESOLUTION_OPTIONS = [
+  { value: '1K', label: '1K' },
+  { value: '2K', label: '2K' },
+  { value: '4K', label: '4K' },
+]
+const GPT_SIZE_OPTIONS = [
+  { value: '1024x1024', label: '1024 × 1024' },
+  { value: '1536x1024', label: '1536 × 1024' },
+  { value: '1024x1536', label: '1024 × 1536' },
+  { value: '2048x2048', label: '2048 × 2048' },
+  { value: '2048x1152', label: '2048 × 1152' },
+  { value: '3840x2160', label: '3840 × 2160' },
+  { value: '2160x3840', label: '2160 × 3840' },
+]
+const RH_G15_SIZE_OPTIONS = [
+  { value: '1024*1024', label: '1024 × 1024' },
+  { value: '1536*1024', label: '1536 × 1024' },
+  { value: '1024*1536', label: '1024 × 1536' },
+]
+const batchResolutionOptions = computed(() => {
+  if (batchGenerateModel.value === 'nano-banana') return BATCH_RESOLUTION_OPTIONS
+  if (['rh-image-v2', 'rh-image-v2-official', 'rh-image-pro', 'rh-image-pro-official', 'rh-image-g-2'].includes(batchGenerateModel.value)) {
+    return BATCH_RESOLUTION_OPTIONS.map((item) => ({ ...item, value: item.value.toLowerCase() }))
+  }
+  return []
+})
+const batchRatioOptions = computed(() => {
+  if (batchGenerateModel.value === 'rh-image-x') return RH_X_LOW_RATIO_OPTIONS
+  if (batchGenerateModel.value === 'rh-image-x-official') return RH_X_OFFICIAL_RATIO_OPTIONS
+  if (batchGenerateModel.value === 'nano-banana') return COMMON_RATIO_OPTIONS
+  if (['rh-image-v2', 'rh-image-v2-official', 'rh-image-pro', 'rh-image-pro-official', 'rh-image-g-2'].includes(batchGenerateModel.value)) {
+    return COMMON_RATIO_OPTIONS
+  }
+  return []
+})
+const batchSizeOptions = computed(() => {
+  if (batchGenerateModel.value === 'gpt-image-2') return GPT_SIZE_OPTIONS
+  if (batchGenerateModel.value === 'rh-image-g-1.5-official') return RH_G15_SIZE_OPTIONS
+  return []
+})
+watch(batchGenerateModel, (model) => {
+  if (model === 'nano-banana') batchImageSize.value = '1K'
+  if (['rh-image-v2', 'rh-image-v2-official', 'rh-image-pro', 'rh-image-pro-official', 'rh-image-g-2'].includes(model)) {
+    batchImageSize.value = '1k'
+  }
+  if (model === 'gpt-image-2') batchFixedSize.value = '1024x1024'
+  if (model === 'rh-image-g-1.5-official') batchFixedSize.value = '1024*1024'
+  const ratios = batchRatioOptions.value
+  if (ratios.length > 0 && !ratios.some((item) => item.value === batchAspectRatio.value)) {
+    batchAspectRatio.value = ratios[0].value
+  }
+})
 const viewerOpen = ref(false)
 const activePreviewShotId = ref<string | null>(null)
 const viewerZoom = ref(1)
@@ -1230,6 +1365,14 @@ function orderedShotIndex(shotId: string) {
   return idx >= 0 ? String(idx + 1).padStart(3, '0') : '-'
 }
 
+function onTaskFailed(event: Event) {
+  const task = (event as CustomEvent<TaskEventPayload>).detail
+  const shot = task.shot_id ? store.shots.find((item) => item.id === task.shot_id) : null
+  const label = shot?.description || task.shot_id || '生成任务'
+  error.value = `${label} 生成失败：${task.error || '请检查模型配置、API Key、余额或网络状态。'}`
+  showAssets.value = true
+}
+
 function formatShotCode(shot: Shot) {
   const projectCode = store.currentProject?.settings.project_code
   if (projectCode && shot.shot_code) return `${projectCode}__${shot.shot_code}`
@@ -1454,10 +1597,12 @@ onMounted(async () => {
   await refreshEditLocks()
   lockPollTimer = setInterval(refreshEditLocks, 15000)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.addEventListener('storyboard-task-failed', onTaskFailed)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.removeEventListener('storyboard-task-failed', onTaskFailed)
   window.removeEventListener('keydown', handleViewerKeydown)
   if (lockPollTimer) clearInterval(lockPollTimer)
 })
@@ -1482,7 +1627,15 @@ async function handleSyncAssets() {
 }
 
 async function doBatchGenerate() {
-  const result = await store.batchGenerateImages()
+  const hasResolution = batchResolutionOptions.value.length > 0
+  const hasRatio = batchRatioOptions.value.length > 0
+  const hasSize = batchSizeOptions.value.length > 0
+  const result = await store.batchGenerateImages({
+    model: batchGenerateModel.value || undefined,
+    imageSize: hasResolution ? batchImageSize.value : undefined,
+    aspectRatio: hasRatio ? batchAspectRatio.value : undefined,
+    size: hasSize ? batchFixedSize.value : undefined,
+  })
   if (result.length > 0 && result[0]?.includes('：')) {
     error.value = `以下镜头提交失败：\n${result.join('\n')}`
   }
@@ -1496,11 +1649,7 @@ async function handleBatchGenerate() {
     error.value = '没有待生成的镜头'
     return
   }
-  if (result.unbound.length > 0 || result.risky.length > 0) {
-    precheckDialog.value = result
-    return
-  }
-  await doBatchGenerate()
+  precheckDialog.value = result
 }
 
 async function confirmBatchGenerate() {

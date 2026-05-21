@@ -355,11 +355,12 @@ import TaskTray from '@/components/common/TaskTray.vue'
 import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useAuthStore } from '@/stores/authStore'
+import { useProjectSync } from '@/composables/useProjectSync'
 import { shotsApi } from '@/api/shots'
 import { refsApi } from '@/api/references'
 import { collabApi } from '@/api/collab'
 import { assetCatalogApi } from '@/api/assetCatalog'
-import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot, ShotEditLock } from '@/types'
+import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot, ShotEditLock, TaskEventPayload } from '@/types'
 
 type ActiveSlot = 'image-materials' | 'video-start' | 'video-end' | 'video-materials' | null
 
@@ -367,6 +368,7 @@ const props = defineProps<{ id: string; shotId: string }>()
 
 const store = useProjectStore()
 const auth = useAuthStore()
+useProjectSync(props.id)
 const loading = ref(false)
 const submittingReview = ref(false)
 const error = ref('')
@@ -454,6 +456,13 @@ const editPermissionMessage = computed(() => {
 
 function setActionError(err: unknown, fallback: string) {
   error.value = err instanceof Error ? err.message : fallback
+}
+
+function onTaskFailed(event: Event) {
+  const task = (event as CustomEvent<TaskEventPayload>).detail
+  if (task.shot_id && task.shot_id !== props.shotId) return
+  error.value = `生成失败：${task.error || '请检查模型配置、API Key、余额或网络状态。'}`
+  showAssets.value = true
 }
 
 const shotIndex = computed(() =>
@@ -782,6 +791,7 @@ onMounted(() => {
   void loadShot()
   window.addEventListener('ref-updated', onRefUpdated)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.addEventListener('storyboard-task-failed', onTaskFailed)
   window.addEventListener('beforeunload', releaseLockOnUnload)
 })
 
@@ -790,6 +800,7 @@ onBeforeUnmount(() => {
   stopLockHeartbeat()
   window.removeEventListener('ref-updated', onRefUpdated)
   window.removeEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.removeEventListener('storyboard-task-failed', onTaskFailed)
   window.removeEventListener('beforeunload', releaseLockOnUnload)
 })
 </script>

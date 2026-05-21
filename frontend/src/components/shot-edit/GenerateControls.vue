@@ -195,7 +195,7 @@ const emit = defineEmits<{
 
 const store = useProjectStore()
 const taskStore = useTaskStore()
-const model = ref<SupportedModel>('nano-banana')
+const model = ref<SupportedModel>('rh-image-v2')
 const submitting = ref(false)
 const error = ref('')
 const isDropActive = ref(false)
