@@ -69,6 +69,12 @@
         playsinline
         preload="metadata"
       />
+      <div v-if="isGenerating" class="edit-canvas-glass-overlay">
+        <div class="edit-canvas-glass-panel" aria-hidden="true">
+          <span />
+        </div>
+        <span class="relative text-xs text-ink-muted">{{ taskLabel || '生成中...' }}</span>
+      </div>
     </div>
 
     <!-- 画布容器 -->
@@ -79,9 +85,15 @@
       :style="containerStyle"
     >
       <canvas ref="canvasEl" />
+      <div v-if="isGenerating" class="edit-canvas-glass-overlay">
+        <div class="edit-canvas-glass-panel" aria-hidden="true">
+          <span />
+        </div>
+        <span class="relative text-xs text-ink-muted">{{ taskLabel || '生成中...' }}</span>
+      </div>
       <button
         v-if="canPreviewImage"
-        class="absolute right-3 top-3 z-10 w-8 h-8 rounded-full bg-black/45 flex items-center justify-center
+        class="absolute right-3 top-3 z-20 w-8 h-8 rounded-full bg-black/45 flex items-center justify-center
                text-white/75 hover:text-white hover:bg-black/70 transition-colors shadow-sm"
         title="放大查看"
         @click="openViewer"
@@ -206,6 +218,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useTaskBadge } from '@/composables/useTaskBadge'
 import type { Shot, ShotVersion } from '@/types'
 
 type CanvasMode = 'view' | 'draw' | 'mark'
@@ -226,6 +239,7 @@ const props = withDefaults(defineProps<{
 })
 
 const store = useProjectStore()
+const { task, label: taskLabel } = useTaskBadge(props.shot.id)
 const canvasEl = ref<HTMLCanvasElement | null>(null)
 const canvasContainer = ref<HTMLDivElement | null>(null)
 const mode = ref<CanvasMode>('view')
@@ -252,6 +266,7 @@ const containerStyle = computed(() => ({
 }))
 
 const imageUrl = computed(() => store.getCurrentImageUrl(props.shot))
+const isGenerating = computed(() => task.value?.status === 'pending' || task.value?.status === 'running')
 const currentVersion = computed(() => store.getCurrentVersion(props.shot))
 const currentMediaUrl = computed(() => store.getCurrentMediaUrl(props.shot))
 const currentPosterUrl = computed(() => {
@@ -557,3 +572,73 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleViewerKeydown)
 })
 </script>
+
+<style scoped>
+.edit-canvas-glass-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  overflow: hidden;
+  border: 1px solid rgba(143, 115, 255, 0.22);
+  background: rgba(10, 12, 18, 0.42);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+
+.edit-canvas-glass-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(115deg, transparent 15%, rgba(255, 255, 255, 0.16) 38%, transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent);
+  transform: translateX(-120%);
+  animation: edit-canvas-glass-sweep 1.8s ease-in-out infinite;
+}
+
+.edit-canvas-glass-panel {
+  position: relative;
+  width: 4.75rem;
+  height: 0.5rem;
+  overflow: hidden;
+  border: 1px solid rgba(180, 160, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 0 12px rgba(255, 255, 255, 0.16),
+    0 8px 26px rgba(0, 0, 0, 0.22);
+}
+
+.edit-canvas-glass-panel span {
+  position: absolute;
+  inset: 0 auto 0 -35%;
+  width: 42%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, rgba(180, 140, 255, 0.95), transparent);
+  animation: edit-canvas-glass-progress 1.25s ease-in-out infinite;
+}
+
+@keyframes edit-canvas-glass-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  55%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes edit-canvas-glass-progress {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+</style>

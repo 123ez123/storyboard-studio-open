@@ -62,10 +62,9 @@
           :disabled="store.batchGenerating || store.parsingScript"
           @click="handleBatchGenerate"
         >
-          <svg v-if="store.batchGenerating" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-          </svg>
+          <span v-if="store.batchGenerating" class="glass-busy-dot" aria-hidden="true">
+            <span />
+          </span>
           <svg v-else class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
               d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
@@ -893,7 +892,7 @@ const precheckDialog = ref<{
   risky: Array<{ shot: Shot; issues: string[] }>
 } | null>(null)
 const batchGenerateModel = ref('rh-image-v2')
-const batchImageSize = ref('1k')
+const batchImageSize = ref('2k')
 const batchAspectRatio = ref<'1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'>('16:9')
 const batchFixedSize = ref('1024x1024')
 const BATCH_IMAGE_MODELS = [
@@ -981,7 +980,7 @@ const batchSizeOptions = computed(() => {
 watch(batchGenerateModel, (model) => {
   if (model === 'nano-banana') batchImageSize.value = '1K'
   if (['rh-image-v2', 'rh-image-v2-official', 'rh-image-pro', 'rh-image-pro-official', 'rh-image-g-2'].includes(model)) {
-    batchImageSize.value = '1k'
+    batchImageSize.value = '2k'
   }
   if (model === 'gpt-image-2') batchFixedSize.value = '1024x1024'
   if (model === 'rh-image-g-1.5-official') batchFixedSize.value = '1024*1024'
@@ -1750,3 +1749,35 @@ async function handleRequestChanges(shot: Shot) {
   }
 }
 </script>
+
+<style scoped>
+.glass-busy-dot {
+  position: relative;
+  display: inline-flex;
+  width: 1.25rem;
+  height: 0.875rem;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 10px rgba(255, 255, 255, 0.16);
+}
+
+.glass-busy-dot span {
+  position: absolute;
+  inset: -40% auto -40% -45%;
+  width: 70%;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  opacity: 0.7;
+  animation: glass-sweep 1.15s ease-in-out infinite;
+}
+
+@keyframes glass-sweep {
+  from {
+    transform: translateX(0) skewX(-18deg);
+  }
+  to {
+    transform: translateX(210%) skewX(-18deg);
+  }
+}
+</style>

@@ -7,8 +7,10 @@
     <div class="relative overflow-hidden bg-bg-base" style="aspect-ratio:16/9;">
       <!-- 生成中遮罩 -->
       <div v-if="isGenerating"
-           class="absolute inset-0 flex flex-col items-center justify-center bg-bg-base/80 z-10 gap-2">
-        <div class="w-5 h-5 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"/>
+           class="glass-generating-overlay absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
+        <div class="glass-generating-panel" aria-hidden="true">
+          <span />
+        </div>
         <span class="text-xs text-ink-muted">{{ taskLabel || '生成中...' }}</span>
       </div>
 
@@ -49,10 +51,19 @@
 
       <div
         v-if="promptsVisible"
-        class="absolute left-2 top-2 z-30 rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm"
-        :class="reviewBadgeClass"
+        class="absolute left-2 top-2 z-30 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1.5"
       >
-        {{ reviewLabel }}
+        <!-- 镜头号常驻显示，导演不用 hover 也能确认当前看到的是第几个镜头。 -->
+        <span class="font-mono text-xs font-semibold text-white/55 drop-shadow">
+          {{ shotLabel }}
+        </span>
+        <span
+          v-if="promptsVisible"
+          class="rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm"
+          :class="reviewBadgeClass"
+        >
+          {{ reviewLabel }}
+        </span>
       </div>
 
       <div
@@ -69,11 +80,9 @@
       <div class="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent
                   opacity-0 group-hover:opacity-100 transition-opacity duration-200
                   flex flex-col justify-between p-2.5">
-        <!-- 顶部：镜号 + 删除 -->
+        <!-- 顶部：操作按钮；镜头号已经常驻显示在图片左上角，避免 hover 时重复。 -->
         <div class="flex items-center justify-between">
-          <span class="font-mono text-xs text-white/70 bg-black/40 px-1.5 py-0.5 rounded">
-            {{ shotLabel }}
-          </span>
+          <span></span>
           <div class="flex items-center gap-1.5">
             <button
               v-if="canForceRelease && editLock && !ownsLock"
@@ -181,12 +190,8 @@
         >
           {{ lockPanelText }}
         </div>
-        <p class="text-xs text-ink-muted mb-0.5">
-          {{ SHOT_TYPE_LABELS[shot.shot_type] || shot.shot_type }}
-          <span v-if="shot.description" class="text-ink-secondary"> — {{ shot.description }}</span>
-        </p>
         <p v-if="shot.dialogue" class="text-xs text-ink-secondary leading-relaxed line-clamp-2">
-          {{ shot.dialogue }}
+          <span class="text-ink-muted">台词：</span>{{ shot.dialogue }}
         </p>
       </div>
     </Transition>
@@ -310,3 +315,65 @@ function pauseVideo() {
   videoEl.value?.pause()
 }
 </script>
+
+<style scoped>
+.glass-generating-overlay {
+  overflow: hidden;
+  border: 1px solid rgba(143, 115, 255, 0.22);
+  background: rgba(10, 12, 18, 0.42);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+
+.glass-generating-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(115deg, transparent 15%, rgba(255, 255, 255, 0.16) 38%, transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent);
+  transform: translateX(-120%);
+  animation: glass-card-sweep 1.8s ease-in-out infinite;
+}
+
+.glass-generating-panel {
+  position: relative;
+  width: 4.75rem;
+  height: 0.5rem;
+  overflow: hidden;
+  border: 1px solid rgba(180, 160, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 0 12px rgba(255, 255, 255, 0.16),
+    0 8px 26px rgba(0, 0, 0, 0.22);
+}
+
+.glass-generating-panel span {
+  position: absolute;
+  inset: 0 auto 0 -35%;
+  width: 42%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, rgba(180, 140, 255, 0.95), transparent);
+  animation: glass-progress 1.25s ease-in-out infinite;
+}
+
+@keyframes glass-card-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  55%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes glass-progress {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+</style>

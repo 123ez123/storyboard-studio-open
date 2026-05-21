@@ -419,7 +419,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const errors: string[] = []
       const taskIds: string[] = []
-      const maxConcurrent = 2
+      const maxConcurrent = 20
       let cursor = 0
 
       async function runNext() {
@@ -611,15 +611,22 @@ export const useProjectStore = defineStore('project', () => {
     return `/images/${shot.project_id}/${shot.id}/${target.poster_filename}`
   }
 
+  function mediaVersionCacheKey(shot: Shot, filename: string) {
+    const version = shot.versions.find((item) => item.filename === filename || item.poster_filename === filename)
+    return encodeURIComponent(`${version?.version ?? 0}:${filename}:${version?.generated_at ?? ''}`)
+  }
+
   function getCurrentMediaUrl(shot: Shot) {
     const current = getCurrentVersion(shot)
-    return current ? `/images/${shot.project_id}/${shot.id}/${current.filename}?t=${encodeURIComponent(shot.updated_at)}` : null
+    if (!current) return null
+    // 中文说明：提示词自动保存会更新 shot.updated_at；图片 URL 只跟媒体版本走，避免右侧分镜缩略图反复闪烁。
+    return `/images/${shot.project_id}/${shot.id}/${current.filename}?v=${mediaVersionCacheKey(shot, current.filename)}`
   }
 
   function getCurrentImageUrl(shot: Shot) {
     const current = getCurrentVersion(shot)
     if (!current || (current.media_type ?? 'image') !== 'image') return null
-    return `/images/${shot.project_id}/${shot.id}/${current.filename}?t=${encodeURIComponent(shot.updated_at)}`
+    return `/images/${shot.project_id}/${shot.id}/${current.filename}?v=${mediaVersionCacheKey(shot, current.filename)}`
   }
 
   return {

@@ -103,51 +103,40 @@
       </div>
 
       <div v-else-if="shot" class="space-y-5">
-        <div
-          class="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-          :class="permissionBannerClass"
-        >
-          <div class="min-w-0 flex flex-col gap-1.5">
-            <div class="flex flex-wrap items-center gap-2">
-            <span
-              class="rounded-full px-2.5 py-1 text-xs font-medium"
-              :class="canEditShot ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'"
+        <div class="flex justify-end">
+          <div class="relative">
+            <button
+              class="rounded-lg border border-line bg-bg-panel/70 px-2.5 py-1 text-xs text-ink-muted hover:border-line-hover hover:text-ink-primary"
+              :class="lockError ? 'border-warning/40 text-warning bg-warning-bg/70' : ''"
+              title="查看镜头权限和协作状态"
+              @click="permissionDetailsOpen = !permissionDetailsOpen"
             >
-              {{ canEditShot ? '可编辑' : '只读' }}
-            </span>
-            <span class="text-xs text-ink-muted">
-              负责人：{{ shot.assignee_name || '未分配' }}
-            </span>
-            <span class="text-xs text-ink-muted">{{ shotTaskStatusLabel }}</span>
-            <span class="text-xs text-ink-muted">{{ shotReviewStatusLabel }}</span>
-            <span v-if="activeEditLock" class="text-xs text-brand-300">
-              编辑中：{{ activeEditLock.user_name }}
-            </span>
-            <span v-if="lockError" class="text-xs text-warning">
-              {{ lockError }}
-            </span>
+              状态
+            </button>
+            <div
+              v-if="permissionDetailsOpen"
+              class="absolute right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border p-3 shadow-2xl z-30"
+              :class="permissionBannerClass"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  class="rounded-full px-2 py-0.5 text-xs font-medium"
+                  :class="canEditShot ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'"
+                >
+                  {{ canEditShot ? '可编辑' : '只读' }}
+                </span>
+                <span class="text-xs text-ink-muted">负责人：{{ shot.assignee_name || '未分配' }}</span>
+                <span class="text-xs text-ink-muted">{{ shotTaskStatusLabel }}</span>
+                <span class="text-xs text-ink-muted">{{ shotReviewStatusLabel }}</span>
+                <span v-if="activeEditLock" class="text-xs text-brand-300">编辑中：{{ activeEditLock.user_name }}</span>
+                <span v-if="lockError" class="text-xs text-warning">{{ lockError }}</span>
+              </div>
+              <p class="mt-2 text-xs text-ink-muted leading-5">
+                {{ editPermissionMessage }}
+              </p>
             </div>
-            <p class="text-xs leading-5 text-ink-muted">
-              {{ editPermissionMessage }}
-            </p>
           </div>
           <div class="flex items-center gap-2">
-            <div class="relative">
-              <button
-                class="text-xs text-ink-muted hover:text-ink-primary px-2 py-1 rounded-lg hover:bg-bg-elevated"
-                @click="permissionDetailsOpen = !permissionDetailsOpen"
-              >
-                详情
-              </button>
-              <div
-                v-if="permissionDetailsOpen"
-                class="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-bg-panel p-3 shadow-2xl z-20"
-              >
-                <p class="text-xs text-ink-muted leading-5">
-                  {{ editPermissionMessage }}
-                </p>
-              </div>
-            </div>
             <button
               v-if="canForceReleaseLock"
               class="btn-secondary text-xs px-3 py-1.5 border-warning/40 text-warning hover:bg-warning-bg"
@@ -194,12 +183,15 @@
               </div>
 
               <template v-if="generationPanel === 'image'">
-                <BoundShotAssets
-                  compact
+                <GenerateControls
                   :shot="shot"
+                  :assets="projectAssets"
                   :catalog-assets="catalogAssets"
+                  :active-slot="activeSlot"
                   :readonly="!canEditShot"
-                  @assign="handleAssignMaterial"
+                  controls-only="materials"
+                  @activate-slot="setActiveSlot"
+                  @update-context="updateImageMaterials"
                 />
                 <PromptEditor
                   :shot="shot"
@@ -208,15 +200,26 @@
                   :image-materials="shot.generation_context?.image.materials ?? []"
                   :readonly="!canEditShot"
                   @update-image-materials="updateImageMaterials"
-                />
-                <GenerateControls
+                >
+                  <template #after-prompt>
+                    <GenerateControls
+                      :shot="shot"
+                      :assets="projectAssets"
+                      :catalog-assets="catalogAssets"
+                      :active-slot="activeSlot"
+                      :readonly="!canEditShot"
+                      controls-only="generation"
+                      @activate-slot="setActiveSlot"
+                      @update-context="updateImageMaterials"
+                    />
+                  </template>
+                </PromptEditor>
+                <BoundShotAssets
+                  compact
                   :shot="shot"
-                  :assets="projectAssets"
                   :catalog-assets="catalogAssets"
-                  :active-slot="activeSlot"
                   :readonly="!canEditShot"
-                  @activate-slot="setActiveSlot"
-                  @update-context="updateImageMaterials"
+                  @assign="handleAssignMaterial"
                 />
               </template>
               <VideoGenerateControls

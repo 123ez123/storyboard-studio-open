@@ -67,39 +67,8 @@
           </button>
         </div>
       </div>
-      <div class="mt-1 text-[11px] text-ink-muted">
-        输入 @ 后选择图片，会把图片加入图生图素材，并在提示词里留下 @名称。
-      </div>
     </div>
-    <div class="grid grid-cols-2 gap-3">
-      <div>
-        <label class="label">镜头类型</label>
-        <select
-          v-model="localShotType"
-          class="input"
-          :disabled="readonly"
-          @focus="rememberHistoryPoint"
-          @change="handleShotTypeChange"
-        >
-          <option v-for="(label, value) in SHOT_TYPE_LABELS" :key="value" :value="value">
-            {{ label }}
-          </option>
-        </select>
-      </div>
-      <div>
-        <label class="label">场景描述</label>
-        <input
-          v-model="localDescription"
-          type="text"
-          class="input"
-          placeholder="简短描述..."
-          :disabled="readonly"
-          @beforeinput="rememberHistoryPoint"
-          @input="scheduleSave"
-          @blur="flushSave"
-        />
-      </div>
-    </div>
+    <slot name="after-prompt" />
     <div>
       <label class="label">备注</label>
       <textarea
@@ -140,7 +109,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
-import { SHOT_TYPE_LABELS } from '@/types'
 import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot, ShotType } from '@/types'
 
 const props = withDefaults(defineProps<{
@@ -472,11 +440,6 @@ function updateMentionState() {
 function handlePromptInput() {
   scheduleSave()
   updateMentionState()
-}
-
-function handleShotTypeChange() {
-  scheduleSave()
-  void flushSave()
 }
 
 function handlePromptKeydown(event: KeyboardEvent) {

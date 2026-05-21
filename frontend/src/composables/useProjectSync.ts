@@ -4,7 +4,8 @@ import { useTaskStore } from '@/stores/taskStore'
 import type { TaskEventPayload } from '@/types'
 
 function buildEventsUrl(projectId: string) {
-  const url = new URL('/events', window.location.origin)
+  // 后端事件流挂在 /api/events；这里接错会导致生成完成后前端收不到刷新通知。
+  const url = new URL('/api/events', window.location.origin)
   url.searchParams.set('project', projectId)
   return url.toString()
 }
@@ -18,6 +19,10 @@ export function useProjectSync(projectId: string) {
   function handleTaskEvent(e: MessageEvent) {
     const payload = JSON.parse(e.data) as TaskEventPayload
     taskStore.applyTaskEvent(payload)
+    if (payload.status === 'done' && payload.shot_id) {
+      // 任务完成时主动刷新一次镜头，避免只依赖 shot:updated 事件造成新图不自动出现。
+      store.refreshShot(projectId, payload.shot_id)
+    }
   }
 
   function handleTaskFailed(e: MessageEvent) {

@@ -1,56 +1,6 @@
 <template>
   <div class="space-y-3">
-    <div class="label">图像生成</div>
-
-    <div>
-      <label class="label">生成模型</label>
-      <div class="grid grid-cols-2 gap-1.5">
-        <button
-          v-for="m in MODELS"
-          :key="m.value"
-          class="text-left px-2.5 py-2 rounded-lg border transition-all"
-          :class="model === m.value
-            ? 'border-brand-500/60 text-brand-400 bg-brand-50'
-            : 'border-line text-ink-muted hover:border-line-hover hover:text-ink-secondary'"
-          :disabled="readonly"
-          @click="selectModel(m.value)"
-        >
-          <div class="text-xs font-medium">{{ m.label }}</div>
-          <div class="text-[10px] text-ink-muted">{{ m.desc }}</div>
-        </button>
-      </div>
-    </div>
-
-    <div>
-      <label class="label">分辨率</label>
-      <template v-if="usesAspectResolution">
-        <div class="space-y-2">
-          <select v-model="selectedImageSize" class="input text-sm w-full" :disabled="readonly">
-            <option v-for="opt in NANO_RESOLUTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-          <select v-model="selectedAspectRatio" class="input text-sm w-full" :disabled="readonly">
-            <option v-for="opt in ASPECT_RATIOS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </div>
-      </template>
-      <template v-else-if="usesGptSize">
-        <select v-model="selectedSize" class="input text-sm w-full" :disabled="readonly">
-          <option v-for="opt in GPT_SIZES" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-        </select>
-      </template>
-      <template v-else-if="usesRunningHubG15Size">
-        <select v-model="selectedRhG15Size" class="input text-sm w-full" :disabled="readonly">
-          <option v-for="opt in RH_G15_SIZES" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-        </select>
-      </template>
-      <template v-else>
-        <select v-model="selectedAspectRatio" class="input text-sm w-full" :disabled="readonly">
-          <option v-for="opt in ASPECT_RATIOS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-        </select>
-      </template>
-    </div>
-
-    <div class="space-y-2">
+    <div v-if="showMaterials" class="space-y-2">
       <div class="flex items-center justify-between text-xs text-ink-muted">
         <span>图生图素材</span>
         <button
@@ -75,37 +25,80 @@
           <span v-if="activeSlot === 'image-materials'" class="px-2 py-0.5 rounded-full bg-brand-500/15 text-[10px] text-brand-300">当前槽位</span>
         </div>
 
-        <div v-if="materials.length > 0" class="space-y-2">
-          <div
+        <div v-if="materials.length > 0" class="flex flex-wrap gap-2">
+          <button
             v-for="(material, index) in materials"
             :key="buildMaterialKey(material, index)"
-            class="flex items-center gap-3 rounded-lg border border-line bg-bg-base p-2"
+            type="button"
+            class="group relative h-12 w-12 rounded-lg border border-line bg-bg-base p-0.5 text-left transition-colors hover:border-brand-500"
+            :title="getMaterialTitle(material)"
           >
-            <img :src="getMaterialPreview(material) || ''" alt="material" class="w-14 h-14 rounded object-cover bg-bg-elevated" />
-            <div class="min-w-0 flex-1">
-              <div class="text-sm text-ink-primary truncate">{{ getMaterialTitle(material) }}</div>
-              <div class="text-xs text-ink-muted">{{ getMaterialMeta(material) }}</div>
+            <img
+              v-if="getMaterialPreview(material)"
+              :src="getMaterialPreview(material) || ''"
+              alt="material"
+              class="h-full w-full rounded-md object-cover bg-bg-elevated"
+            />
+            <div v-else class="flex h-full w-full items-center justify-center rounded-md bg-bg-elevated text-xs text-ink-muted">
+              图
             </div>
-            <button class="text-xs text-ink-muted hover:text-danger disabled:opacity-40 disabled:hover:text-ink-muted" :disabled="readonly" @click.stop="removeMaterial(index)">移除</button>
-          </div>
+            <button
+              class="absolute -right-1.5 -top-1.5 hidden h-5 w-5 rounded-full bg-bg-panel text-xs text-ink-muted shadow-card hover:text-danger disabled:opacity-40 group-hover:block"
+              :disabled="readonly"
+              @click.stop="removeMaterial(index)"
+            >
+              ×
+            </button>
+            <div class="pointer-events-none absolute left-0 top-full z-40 mt-2 hidden w-56 rounded-xl border border-line bg-bg-panel p-2 shadow-2xl group-hover:block">
+              <img
+                v-if="getMaterialPreview(material)"
+                :src="getMaterialPreview(material) || ''"
+                alt=""
+                class="h-28 w-full rounded-lg object-cover bg-bg-elevated"
+              />
+              <div v-else class="flex h-28 w-full items-center justify-center rounded-lg bg-bg-elevated text-sm text-ink-muted">
+                暂无预览
+              </div>
+              <div class="mt-2 truncate text-sm font-medium text-ink-primary">{{ getMaterialTitle(material) }}</div>
+              <div class="truncate text-xs text-ink-muted">{{ getMaterialMeta(material) }}</div>
+            </div>
+          </button>
         </div>
-        <div v-else class="py-4 text-center text-sm text-ink-muted">
-          暂无素材，支持项目资产和当前镜头图片版本
+        <div v-else class="py-2 text-center text-xs text-ink-muted">
+          暂无素材，可点击激活后从左侧资产库投放。
         </div>
       </div>
     </div>
 
-    <button
-      class="w-full btn-primary flex items-center justify-center gap-2"
-      :disabled="readonly || loading"
-      @click="handleGenerate"
-    >
-      <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-      </svg>
-      <span>{{ readonly ? '只读不可生成' : loading ? '生成中...' : '重新生成' }}</span>
-    </button>
+    <template v-if="showGeneration">
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="label">生成模型</label>
+          <select v-model="model" class="input text-sm w-full" :disabled="readonly">
+            <option v-for="m in MODELS" :key="m.value" :value="m.value">
+              {{ m.label }} · {{ m.desc }}
+            </option>
+          </select>
+        </div>
+        <div>
+          <label class="label">分辨率</label>
+          <select v-model="selectedResolutionValue" class="input text-sm w-full" :disabled="readonly">
+            <option v-for="opt in resolutionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </div>
+      </div>
+
+      <button
+        class="w-full btn-primary flex items-center justify-center gap-2"
+        :disabled="readonly || loading"
+        @click="handleGenerate"
+      >
+        <span v-if="loading" class="edit-glass-busy-dot" aria-hidden="true">
+          <span />
+        </span>
+        <span>{{ readonly ? '只读不可生成' : loading ? '生成中...' : '重新生成' }}</span>
+      </button>
+    </template>
 
     <div v-if="error" class="text-xs text-danger bg-danger-bg border border-danger/20 px-3 py-2 rounded-lg">
       {{ error }}
@@ -180,13 +173,16 @@ const RH_G15_SIZES = [
   { value: '1024*1536', label: '1024 × 1536 竖屏' },
 ]
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   shot: Shot
   assets: RefAsset[]
   catalogAssets: AssetCatalogEntity[]
   activeSlot: ActiveSlot
+  controlsOnly?: 'materials' | 'generation' | 'all'
   readonly?: boolean
-}>()
+}>(), {
+  controlsOnly: 'all',
+})
 
 const emit = defineEmits<{
   'activate-slot': [slot: ActiveSlot]
@@ -211,12 +207,14 @@ watch(() => activeTask.value?.status, (status) => {
   }
 })
 
-const selectedImageSize = ref<string>('1K')
+const selectedImageSize = ref<string>('2K')
 const selectedAspectRatio = ref<string>('16:9')
 const selectedSize = ref<string>('1024x1024')
 const selectedRhG15Size = ref<string>('1024*1024')
 
 const materials = computed(() => props.shot.generation_context?.image.materials ?? [])
+const showMaterials = computed(() => props.controlsOnly === 'all' || props.controlsOnly === 'materials')
+const showGeneration = computed(() => props.controlsOnly === 'all' || props.controlsOnly === 'generation')
 const usesAspectResolution = computed(() => model.value === 'nano-banana' || [
   'rh-image-v2',
   'rh-image-v2-official',
@@ -227,10 +225,45 @@ const usesAspectResolution = computed(() => model.value === 'nano-banana' || [
 const usesGptSize = computed(() => model.value === 'gpt-image-2')
 const usesRunningHubG15Size = computed(() => model.value === 'rh-image-g-1.5-official')
 
-function selectModel(val: SupportedModel) {
-  if (props.readonly) return
-  model.value = val
-}
+const resolutionOptions = computed(() => {
+  if (usesAspectResolution.value) {
+    return NANO_RESOLUTIONS.flatMap((size) =>
+      ASPECT_RATIOS.map((ratio) => ({
+        value: `${size.value}|${ratio.value}`,
+        label: `${size.label} · ${ratio.label}`,
+      }))
+    )
+  }
+  if (usesGptSize.value) return GPT_SIZES
+  if (usesRunningHubG15Size.value) return RH_G15_SIZES
+  return ASPECT_RATIOS
+})
+
+const selectedResolutionValue = computed({
+  get() {
+    if (usesAspectResolution.value) return `${selectedImageSize.value}|${selectedAspectRatio.value}`
+    if (usesGptSize.value) return selectedSize.value
+    if (usesRunningHubG15Size.value) return selectedRhG15Size.value
+    return selectedAspectRatio.value
+  },
+  set(value: string) {
+    if (usesAspectResolution.value) {
+      const [size, ratio] = value.split('|')
+      selectedImageSize.value = size || selectedImageSize.value
+      selectedAspectRatio.value = ratio || selectedAspectRatio.value
+      return
+    }
+    if (usesGptSize.value) {
+      selectedSize.value = value
+      return
+    }
+    if (usesRunningHubG15Size.value) {
+      selectedRhG15Size.value = value
+      return
+    }
+    selectedAspectRatio.value = value
+  },
+})
 
 function buildMaterialKey(material: MaterialSource, index: number) {
   if (material.kind === 'asset') return `asset-${material.asset_id}-${index}`
@@ -352,3 +385,35 @@ async function handleGenerate() {
   }
 }
 </script>
+
+<style scoped>
+.edit-glass-busy-dot {
+  position: relative;
+  display: inline-flex;
+  width: 1.25rem;
+  height: 0.875rem;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 10px rgba(255, 255, 255, 0.16);
+}
+
+.edit-glass-busy-dot span {
+  position: absolute;
+  inset: -40% auto -40% -45%;
+  width: 70%;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  opacity: 0.7;
+  animation: edit-glass-sweep 1.15s ease-in-out infinite;
+}
+
+@keyframes edit-glass-sweep {
+  from {
+    transform: translateX(0) skewX(-18deg);
+  }
+  to {
+    transform: translateX(210%) skewX(-18deg);
+  }
+}
+</style>
