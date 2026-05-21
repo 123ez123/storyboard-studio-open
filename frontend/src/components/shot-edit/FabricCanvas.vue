@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-2">
+  <div :class="props.fillParent ? 'h-full min-h-0 flex flex-col gap-2' : 'space-y-2'">
     <!-- 模式切换 -->
     <div class="flex items-center gap-1 p-1 bg-bg-elevated rounded-lg w-fit border border-line">
       <button
@@ -59,6 +59,7 @@
     <div
       v-if="isVideoCurrent && currentMediaUrl"
       class="relative rounded-lg overflow-hidden bg-black"
+      :class="props.fillParent ? 'min-h-0 flex-1' : ''"
       :style="containerStyle"
     >
       <video
@@ -82,6 +83,7 @@
       v-else
       ref="canvasContainer"
       class="relative rounded-lg overflow-hidden bg-black"
+      :class="props.fillParent ? 'min-h-0 flex-1' : ''"
       :style="containerStyle"
     >
       <canvas ref="canvasEl" />
@@ -234,8 +236,10 @@ const SKETCH_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#
 const props = withDefaults(defineProps<{
   shot: Shot
   readonly?: boolean
+  fillParent?: boolean
 }>(), {
   readonly: false,
+  fillParent: false,
 })
 
 const store = useProjectStore()
@@ -261,8 +265,10 @@ let Fabric: any = null
 let resizeObserver: ResizeObserver | null = null
 
 const containerStyle = computed(() => ({
-  aspectRatio: '16/9',
   width: '100%',
+  ...(props.fillParent
+    ? { height: '100%', minHeight: '12rem' }
+    : { aspectRatio: '16/9' }),
 }))
 
 const imageUrl = computed(() => store.getCurrentImageUrl(props.shot))
@@ -315,7 +321,9 @@ async function addCurrentImageToCanvas() {
 function resizeFabricCanvas() {
   if (!fabricCanvas || !canvasContainer.value) return
   const w = canvasContainer.value.clientWidth
-  const h = Math.round(w * 9 / 16)
+  const h = props.fillParent
+    ? canvasContainer.value.clientHeight
+    : Math.round(w * 9 / 16)
   if (!w || !h) return
   fabricCanvas.setDimensions({ width: w, height: h })
   const objects = fabricCanvas.getObjects()
@@ -332,7 +340,9 @@ async function initFabric() {
     if (!canvasEl.value || !canvasContainer.value) return
 
     const w = canvasContainer.value.clientWidth
-    const h = Math.round(w * 9 / 16)
+    const h = props.fillParent
+      ? canvasContainer.value.clientHeight
+      : Math.round(w * 9 / 16)
 
     fabricCanvas = new Canvas(canvasEl.value, {
       width: w,

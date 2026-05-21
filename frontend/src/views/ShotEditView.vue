@@ -148,18 +148,32 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
-          <div class="space-y-4 min-w-0">
-            <div class="card p-3">
-              <FabricCanvas :shot="shot" :readonly="!canEditShot" />
+        <div class="shot-edit-resizable-layout" :style="editLayoutStyle">
+          <div class="shot-edit-left-stack min-w-0">
+            <div class="card p-3 min-h-0 overflow-hidden">
+              <FabricCanvas :shot="shot" :readonly="!canEditShot" fill-parent />
             </div>
 
-            <div class="card p-4">
+            <button
+              class="shot-edit-resize-row"
+              title="拖拽调整分镜展示和版本历史高度，双击恢复默认"
+              @pointerdown="startVerticalResize"
+              @dblclick="resetEditLayout"
+            />
+
+            <div class="card p-4 min-h-0 overflow-hidden">
               <VersionHistory :shot="shot" :readonly="!canEditShot" @selectVersion="handleSelectVersion"/>
             </div>
           </div>
 
-          <div class="space-y-4 md:max-h-[calc(100vh-7rem)] md:overflow-y-auto pr-0.5">
+          <button
+            class="shot-edit-resize-col"
+            title="拖拽调整生成面板宽度，双击恢复默认"
+            @pointerdown="startHorizontalResize"
+            @dblclick="resetEditLayout"
+          />
+
+          <div class="shot-edit-right-panel space-y-4 pr-0.5">
             <div class="card p-4 space-y-3">
               <div class="grid grid-cols-2 gap-1 p-1 bg-bg-elevated rounded-xl border border-line w-full">
                 <button
@@ -390,6 +404,22 @@ let lockHeartbeatTimer: ReturnType<typeof setInterval> | null = null
 
 const LOCK_TTL_MS = 45000
 const LOCK_HEARTBEAT_MS = 20000
+const EDIT_LAYOUT_STORAGE_KEY = 'storyboard:shot-edit-layout:v1'
+const DEFAULT_RIGHT_PANEL_WIDTH = 360
+const DEFAULT_PREVIEW_PANEL_HEIGHT = 380
+const MIN_RIGHT_PANEL_WIDTH = 300
+const MAX_RIGHT_PANEL_WIDTH = 720
+const MIN_PREVIEW_PANEL_HEIGHT = 260
+const MAX_PREVIEW_PANEL_HEIGHT = 720
+
+const rightPanelWidth = ref(DEFAULT_RIGHT_PANEL_WIDTH)
+const previewPanelHeight = ref(DEFAULT_PREVIEW_PANEL_HEIGHT)
+let activeResizeCleanup: (() => void) | null = null
+
+const editLayoutStyle = computed(() => ({
+  '--right-panel-width': `${rightPanelWidth.value}px`,
+  '--preview-panel-height': `${previewPanelHeight.value}px`,
+}))
 
 const shot = computed(
   () => localShot.value ?? store.shots.find((s) => s.id === props.shotId) ?? null
@@ -459,6 +489,90 @@ const editPermissionMessage = computed(() => {
 
 function setActionError(err: unknown, fallback: string) {
   error.value = err instanceof Error ? err.message : fallback
+}
+
+function clampNumber(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value))
+}
+
+function persistEditLayout() {
+  window.localStorage.setItem(EDIT_LAYOUT_STORAGE_KEY, JSON.stringify({
+    rightPanelWidth: rightPanelWidth.value,
+    previewPanelHeight: previewPanelHeight.value,
+  }))
+}
+
+function restoreEditLayout() {
+  try {
+    const raw = window.localStorage.getItem(EDIT_LAYOUT_STORAGE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as { rightPanelWidth?: number; previewPanelHeight?: number }
+    if (typeof parsed.rightPanelWidth === 'number') {
+      rightPanelWidth.value = clampNumber(parsed.rightPanelWidth, MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH)
+    }
+    if (typeof parsed.previewPanelHeight === 'number') {
+      previewPanelHeight.value = clampNumber(parsed.previewPanelHeight, MIN_PREVIEW_PANEL_HEIGHT, MAX_PREVIEW_PANEL_HEIGHT)
+    }
+  } catch {
+  }
+}
+
+function resetEditLayout() {
+  rightPanelWidth.value = DEFAULT_RIGHT_PANEL_WIDTH
+  previewPanelHeight.value = DEFAULT_PREVIEW_PANEL_HEIGHT
+  persistEditLayout()
+}
+
+function stopActiveResize() {
+  activeResizeCleanup?.()
+  activeResizeCleanup = null
+  document.body.classList.remove('shot-edit-resizing')
+}
+
+function startResize(event: PointerEvent, onMove: (moveEvent: PointerEvent) => void) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  stopActiveResize()
+  document.body.classList.add('shot-edit-resizing')
+  const handleMove = (moveEvent: PointerEvent) => onMove(moveEvent)
+  const handleEnd = () => {
+    persistEditLayout()
+    stopActiveResize()
+  }
+  window.addEventListener('pointermove', handleMove)
+  window.addEventListener('pointerup', handleEnd, { once: true })
+  window.addEventListener('pointercancel', handleEnd, { once: true })
+  activeResizeCleanup = () => {
+    window.removeEventListener('pointermove', handleMove)
+    window.removeEventListener('pointerup', handleEnd)
+    window.removeEventListener('pointercancel', handleEnd)
+  }
+}
+
+function startHorizontalResize(event: PointerEvent) {
+  const startX = event.clientX
+  const startWidth = rightPanelWidth.value
+  // 中间竖线左拖会让右侧生成面板变宽，右拖会让左侧分镜展示区变宽。
+  startResize(event, (moveEvent) => {
+    rightPanelWidth.value = clampNumber(
+      startWidth - (moveEvent.clientX - startX),
+      MIN_RIGHT_PANEL_WIDTH,
+      MAX_RIGHT_PANEL_WIDTH,
+    )
+  })
+}
+
+function startVerticalResize(event: PointerEvent) {
+  const startY = event.clientY
+  const startHeight = previewPanelHeight.value
+  // 左侧横线控制上方分镜展示高度，下方版本历史自动吃剩余空间。
+  startResize(event, (moveEvent) => {
+    previewPanelHeight.value = clampNumber(
+      startHeight + (moveEvent.clientY - startY),
+      MIN_PREVIEW_PANEL_HEIGHT,
+      MAX_PREVIEW_PANEL_HEIGHT,
+    )
+  })
 }
 
 function onTaskFailed(event: Event) {
@@ -791,6 +905,7 @@ async function handleSelectVersion(version: number) {
 }
 
 onMounted(() => {
+  restoreEditLayout()
   void loadShot()
   window.addEventListener('ref-updated', onRefUpdated)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
@@ -799,6 +914,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopActiveResize()
   void releaseEditLock()
   stopLockHeartbeat()
   window.removeEventListener('ref-updated', onRefUpdated)
@@ -807,3 +923,108 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', releaseLockOnUnload)
 })
 </script>
+
+<style scoped>
+.shot-edit-resizable-layout {
+  display: grid;
+  grid-template-columns: minmax(18rem, 1fr) 0.75rem minmax(18rem, min(var(--right-panel-width), 45vw));
+  align-items: start;
+  min-height: calc(100vh - 8rem);
+}
+
+.shot-edit-left-stack {
+  display: grid;
+  grid-template-rows: minmax(16rem, var(--preview-panel-height)) 0.75rem minmax(8rem, 1fr);
+  min-height: calc(100vh - 8rem);
+  max-height: calc(100vh - 8rem);
+}
+
+.shot-edit-right-panel {
+  width: min(var(--right-panel-width), 45vw);
+  min-width: 18rem;
+  max-height: calc(100vh - 8rem);
+  overflow-y: auto;
+}
+
+.shot-edit-resize-col,
+.shot-edit-resize-row {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.shot-edit-resize-col {
+  width: 0.75rem;
+  align-self: stretch;
+  cursor: col-resize;
+}
+
+.shot-edit-resize-row {
+  z-index: 5;
+  height: 1rem;
+  width: 100%;
+  cursor: row-resize;
+}
+
+.shot-edit-resize-col::before,
+.shot-edit-resize-row::before {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.shot-edit-resize-col::before {
+  left: 50%;
+  top: 0.75rem;
+  bottom: 0.75rem;
+  width: 2px;
+  transform: translateX(-50%);
+}
+
+.shot-edit-resize-row::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+}
+
+.shot-edit-resize-col:hover::before,
+.shot-edit-resize-row:hover::before {
+  background: rgba(180, 79, 255, 0.75);
+  box-shadow: 0 0 14px rgba(180, 79, 255, 0.35);
+}
+
+:global(.shot-edit-resizing) {
+  cursor: grabbing;
+  user-select: none;
+}
+
+@media (max-width: 767px) {
+  .shot-edit-resizable-layout,
+  .shot-edit-left-stack {
+    display: block;
+    min-height: auto;
+    max-height: none;
+  }
+
+  .shot-edit-left-stack > * + *,
+  .shot-edit-right-panel {
+    margin-top: 1rem;
+  }
+
+  .shot-edit-right-panel {
+    width: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .shot-edit-resize-col,
+  .shot-edit-resize-row {
+    display: none;
+  }
+}
+</style>
