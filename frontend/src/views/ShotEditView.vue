@@ -52,6 +52,47 @@
 
         <div class="w-px h-5 bg-line"/>
 
+        <div v-if="shot" class="relative">
+          <button
+            class="btn-secondary text-sm"
+            :class="lockError ? 'border-warning/40 text-warning bg-warning-bg/70' : ''"
+            title="查看镜头权限和协作状态"
+            @click="permissionDetailsOpen = !permissionDetailsOpen"
+          >
+            状态
+          </button>
+          <div
+            v-if="permissionDetailsOpen"
+            class="absolute right-0 top-full mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border p-3 shadow-2xl z-50"
+            :class="permissionBannerClass"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                class="rounded-full px-2 py-0.5 text-xs font-medium"
+                :class="canEditShot ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'"
+              >
+                {{ canEditShot ? '可编辑' : '只读' }}
+              </span>
+              <span class="text-xs text-ink-muted">负责人：{{ shot.assignee_name || '未分配' }}</span>
+              <span class="text-xs text-ink-muted">{{ shotTaskStatusLabel }}</span>
+              <span class="text-xs text-ink-muted">{{ shotReviewStatusLabel }}</span>
+              <span v-if="activeEditLock" class="text-xs text-brand-300">编辑中：{{ activeEditLock.user_name }}</span>
+              <span v-if="lockError" class="text-xs text-warning">{{ lockError }}</span>
+            </div>
+            <p class="mt-2 text-xs text-ink-muted leading-5">
+              {{ editPermissionMessage }}
+            </p>
+            <button
+              v-if="canForceReleaseLock"
+              class="btn-secondary mt-3 text-xs px-3 py-1.5 border-warning/40 text-warning hover:bg-warning-bg"
+              :disabled="lockLoading"
+              @click="forceReleaseLock"
+            >
+              {{ lockLoading ? '处理中...' : '强制释放并接管' }}
+            </button>
+          </div>
+        </div>
+
         <button
           class="btn-primary text-sm flex items-center gap-1.5"
           :disabled="!canEditShot || !shot || shot.current_version === 0 || submittingReview"
@@ -67,12 +108,11 @@
     </AppHeader>
 
     <div class="flex min-h-[calc(100vh-2.75rem)]">
-      <!-- 左侧资产库改为覆盖式抽屉：打开时不再挤窄主工作区，保证画布和生成面板稳定。 -->
       <div
-        class="fixed left-12 top-11 bottom-0 z-40 w-[min(24rem,calc(100vw-4rem))] border-r border-line bg-bg-panel/95 backdrop-blur-xl shadow-2xl transition-transform duration-200 overflow-hidden"
-        :class="showAssets ? 'translate-x-0' : '-translate-x-full pointer-events-none'"
+        class="shrink-0 border-r border-line bg-bg-panel/50 backdrop-blur transition-all duration-200 overflow-hidden"
+        :class="showAssets ? 'w-72' : 'w-0'"
       >
-        <div class="h-full overflow-y-auto p-4 space-y-3">
+        <div v-show="showAssets" class="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto p-2 w-72 space-y-3">
           <div class="flex justify-end">
             <button
               class="w-7 h-7 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
@@ -103,51 +143,6 @@
       </div>
 
       <div v-else-if="shot" class="space-y-5">
-        <div class="flex justify-end">
-          <div class="relative">
-            <button
-              class="rounded-lg border border-line bg-bg-panel/70 px-2.5 py-1 text-xs text-ink-muted hover:border-line-hover hover:text-ink-primary"
-              :class="lockError ? 'border-warning/40 text-warning bg-warning-bg/70' : ''"
-              title="查看镜头权限和协作状态"
-              @click="permissionDetailsOpen = !permissionDetailsOpen"
-            >
-              状态
-            </button>
-            <div
-              v-if="permissionDetailsOpen"
-              class="absolute right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border p-3 shadow-2xl z-30"
-              :class="permissionBannerClass"
-            >
-              <div class="flex flex-wrap items-center gap-2">
-                <span
-                  class="rounded-full px-2 py-0.5 text-xs font-medium"
-                  :class="canEditShot ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'"
-                >
-                  {{ canEditShot ? '可编辑' : '只读' }}
-                </span>
-                <span class="text-xs text-ink-muted">负责人：{{ shot.assignee_name || '未分配' }}</span>
-                <span class="text-xs text-ink-muted">{{ shotTaskStatusLabel }}</span>
-                <span class="text-xs text-ink-muted">{{ shotReviewStatusLabel }}</span>
-                <span v-if="activeEditLock" class="text-xs text-brand-300">编辑中：{{ activeEditLock.user_name }}</span>
-                <span v-if="lockError" class="text-xs text-warning">{{ lockError }}</span>
-              </div>
-              <p class="mt-2 text-xs text-ink-muted leading-5">
-                {{ editPermissionMessage }}
-              </p>
-            </div>
-          </div>
-          <div class="flex items-center gap-2">
-            <button
-              v-if="canForceReleaseLock"
-              class="btn-secondary text-xs px-3 py-1.5 border-warning/40 text-warning hover:bg-warning-bg"
-              :disabled="lockLoading"
-              @click="forceReleaseLock"
-            >
-              {{ lockLoading ? '处理中...' : '强制释放并接管' }}
-            </button>
-          </div>
-        </div>
-
         <div class="shot-edit-resizable-layout" :style="editLayoutStyle">
           <div class="shot-edit-left-stack min-w-0">
             <div class="card p-3 min-h-0 overflow-hidden">
@@ -278,7 +273,8 @@
     <button
       v-if="showShotNavigator"
       class="fixed inset-0 top-11 z-30 bg-black/20 cursor-default"
-      title="关闭镜头列表"
+      title="点击空白关闭镜头列表"
+      aria-label="点击空白关闭镜头列表"
       @click="showShotNavigator = false"
     />
 
@@ -295,6 +291,7 @@
           <button
             class="w-8 h-8 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
             title="关闭镜头列表"
+            aria-label="关闭镜头列表"
             @click="showShotNavigator = false"
           >
             <svg class="w-4 h-4 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -406,11 +403,12 @@ const LOCK_TTL_MS = 45000
 const LOCK_HEARTBEAT_MS = 20000
 const EDIT_LAYOUT_STORAGE_KEY = 'storyboard:shot-edit-layout:v1'
 const DEFAULT_RIGHT_PANEL_WIDTH = 360
-const DEFAULT_PREVIEW_PANEL_HEIGHT = 380
+const DEFAULT_PREVIEW_PANEL_HEIGHT = 320
 const MIN_RIGHT_PANEL_WIDTH = 300
 const MAX_RIGHT_PANEL_WIDTH = 720
-const MIN_PREVIEW_PANEL_HEIGHT = 260
-const MAX_PREVIEW_PANEL_HEIGHT = 720
+const MIN_PREVIEW_PANEL_HEIGHT = 180
+const MIN_VERSION_PANEL_HEIGHT = 80
+const RESIZE_ROW_HEIGHT = 16
 
 const rightPanelWidth = ref(DEFAULT_RIGHT_PANEL_WIDTH)
 const previewPanelHeight = ref(DEFAULT_PREVIEW_PANEL_HEIGHT)
@@ -495,6 +493,15 @@ function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
+function maxPreviewPanelHeight() {
+  // 中文说明：上下拖拽要按当前窗口动态限制，否则旧的本地布局值可能把上方面板卡在最大值，看起来像拖不动。
+  const stackHeight = window.innerHeight - 128
+  return Math.max(
+    MIN_PREVIEW_PANEL_HEIGHT,
+    stackHeight - RESIZE_ROW_HEIGHT - MIN_VERSION_PANEL_HEIGHT,
+  )
+}
+
 function persistEditLayout() {
   window.localStorage.setItem(EDIT_LAYOUT_STORAGE_KEY, JSON.stringify({
     rightPanelWidth: rightPanelWidth.value,
@@ -511,7 +518,10 @@ function restoreEditLayout() {
       rightPanelWidth.value = clampNumber(parsed.rightPanelWidth, MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH)
     }
     if (typeof parsed.previewPanelHeight === 'number') {
-      previewPanelHeight.value = clampNumber(parsed.previewPanelHeight, MIN_PREVIEW_PANEL_HEIGHT, MAX_PREVIEW_PANEL_HEIGHT)
+      const maxPreviewHeight = maxPreviewPanelHeight()
+      previewPanelHeight.value = parsed.previewPanelHeight > maxPreviewHeight
+        ? clampNumber(DEFAULT_PREVIEW_PANEL_HEIGHT, MIN_PREVIEW_PANEL_HEIGHT, maxPreviewHeight)
+        : clampNumber(parsed.previewPanelHeight, MIN_PREVIEW_PANEL_HEIGHT, maxPreviewHeight)
     }
   } catch {
   }
@@ -570,7 +580,7 @@ function startVerticalResize(event: PointerEvent) {
     previewPanelHeight.value = clampNumber(
       startHeight + (moveEvent.clientY - startY),
       MIN_PREVIEW_PANEL_HEIGHT,
-      MAX_PREVIEW_PANEL_HEIGHT,
+      maxPreviewPanelHeight(),
     )
   })
 }
@@ -934,8 +944,9 @@ onBeforeUnmount(() => {
 
 .shot-edit-left-stack {
   display: grid;
-  grid-template-rows: minmax(16rem, var(--preview-panel-height)) 0.75rem minmax(8rem, 1fr);
-  min-height: calc(100vh - 8rem);
+  grid-template-rows: minmax(11.25rem, var(--preview-panel-height)) 1rem minmax(5rem, 1fr);
+  height: calc(100vh - 8rem);
+  min-height: 24rem;
   max-height: calc(100vh - 8rem);
 }
 

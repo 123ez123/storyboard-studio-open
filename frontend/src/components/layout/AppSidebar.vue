@@ -31,7 +31,7 @@
 
     <!-- 当前项目故事板（有项目时显示） -->
     <button
-      v-if="currentProjectId"
+      v-if="navigationProjectId"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': isInProject && store.storyboardViewMode === 'cards' }"
       aria-label="故事板"
@@ -46,7 +46,7 @@
 
     <!-- 分镜表格（有项目且有表格数据时显示） -->
     <button
-      v-if="currentProjectId"
+      v-if="navigationProjectId"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': isInProject && store.storyboardViewMode === 'table' }"
       aria-label="分镜表格"
@@ -61,7 +61,7 @@
 
     <!-- 资产库（在项目页面显示） -->
     <button
-      v-if="currentProjectId"
+      v-if="navigationProjectId"
       class="sidebar-btn"
       aria-label="项目资产库"
       data-tooltip="项目资产库"
@@ -214,7 +214,10 @@ const router = useRouter()
 const store = useProjectStore()
 const auth = useAuthStore()
 const userMenuOpen = ref(false)
+const routeProjectId = computed(() => typeof route.params.id === 'string' ? route.params.id : undefined)
 const currentProjectId = computed(() => store.currentProject?.id)
+// 优先读取地址栏里的项目 ID。直接刷新镜头页时，项目数据可能还没加载完，但路由参数已经可靠。
+const navigationProjectId = computed(() => routeProjectId.value ?? currentProjectId.value ?? store.projects[0]?.id)
 const isInProject = computed(() => route.path.includes('/project/') && !route.path.includes('/shot/'))
 const roleLabel = computed(() => {
   if (auth.user?.role === 'admin') return '管理员'
@@ -228,14 +231,34 @@ watch(() => route.fullPath, () => {
   userMenuOpen.value = false
 })
 
-function switchToCards() {
+async function openProjectHome() {
+  const projectId = navigationProjectId.value
+  if (!projectId) return false
+  const target = `/project/${projectId}`
+  if (route.name !== 'Storyboard' || routeProjectId.value !== projectId) {
+    await router.push(target)
+  }
+  return true
+}
+
+async function switchToCards() {
   store.storyboardViewMode = 'cards'
+  await openProjectHome()
 }
-function switchToTable() {
+async function switchToTable() {
   store.storyboardViewMode = 'table'
+  await openProjectHome()
 }
-function toggleAssetPanel() {
-  window.dispatchEvent(new CustomEvent('toggle-asset-panel'))
+async function toggleAssetPanel() {
+  const projectId = navigationProjectId.value
+  if (!projectId) return
+  if (routeProjectId.value !== projectId || !route.path.includes('/project/')) {
+    await router.push(`/project/${projectId}`)
+  }
+  // 等项目页组件挂载完成后再通知打开资产库，否则事件会先发出去但页面还没开始监听。
+  window.setTimeout(() => {
+    window.dispatchEvent(new CustomEvent('toggle-asset-panel'))
+  }, 0)
 }
 async function handleLogout() {
   userMenuOpen.value = false

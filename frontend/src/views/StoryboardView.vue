@@ -670,7 +670,7 @@
         class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
         @click.self="assignmentDialogOpen = false"
       >
-        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-3xl">
+        <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-3xl max-h-[86vh] overflow-y-auto">
           <div class="flex items-start justify-between gap-4 mb-4">
             <div>
               <h3 class="font-semibold text-ink-primary">任务分配</h3>
@@ -1589,14 +1589,15 @@ async function loadCatalogAssets() {
 }
 
 onMounted(async () => {
+  // 先监听侧边栏事件，再加载项目数据；否则从首页跳转后立刻打开资产库时，事件可能会被错过。
+  window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
+  window.addEventListener('storyboard-task-failed', onTaskFailed)
   await Promise.all([
     store.fetchProject(projectId.value),
     loadCatalogAssets(),
   ])
   await refreshEditLocks()
   lockPollTimer = setInterval(refreshEditLocks, 15000)
-  window.addEventListener('toggle-asset-panel', onToggleAssetPanel)
-  window.addEventListener('storyboard-task-failed', onTaskFailed)
 })
 
 onBeforeUnmount(() => {
