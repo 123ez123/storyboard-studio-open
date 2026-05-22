@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify'
+import { execFile } from 'child_process'
+import path from 'path'
 import * as fsService from '../services/fileSystem.js'
 import { broadcast } from '../services/sse.js'
 import type { GenerateImageBody } from '../types/index.js'
@@ -6,6 +8,20 @@ import { enqueueTask } from '../queue/queue.js'
 import { ensureShotEditLock, requireReviewer } from '../services/shotLockGuard.js'
 import { recordSystemLog } from '../services/systemLog.js'
 import { createBackup } from '../services/backupService.js'
+
+function openFileInFolder(filePath: string) {
+  return new Promise<void>((resolve, reject) => {
+    if (process.platform === 'darwin') {
+      execFile('open', ['-R', filePath], (error) => error ? reject(error) : resolve())
+      return
+    }
+    if (process.platform === 'win32') {
+      execFile('explorer.exe', [`/select,${filePath}`], (error) => error ? reject(error) : resolve())
+      return
+    }
+    execFile('xdg-open', [path.dirname(filePath)], (error) => error ? reject(error) : resolve())
+  })
+}
 
 export async function imagesRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string; shotId: string }; Body: GenerateImageBody }>(
@@ -238,6 +254,24 @@ export async function imagesRoutes(fastify: FastifyInstance) {
           raw_error: err,
         })
         return reply.code(500).send({ error: 'SKETCH_FAILED', message: msg })
+      }
+    }
+  )
+
+  fastify.post<{ Params: { id: string; shotId: string; version: string } }>(
+    '/projects/:id/shots/:shotId/open-version-folder/:version',
+    async (request, reply) => {
+      try {
+        const version = parseInt(request.params.version, 10)
+        if (!Number.isFinite(version) || version <= 0) {
+          return reply.code(400).send({ error: 'INVALID_VERSION', message: '版本号不正确' })
+        }
+        const filePath = await fsService.resolveShotVersionFilePath(request.params.id, request.params.shotId, version)
+        await openFileInFolder(filePath)
+        return { ok: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '打开文件夹失败'
+        return reply.code(500).send({ error: 'OPEN_FOLDER_FAILED', message: msg })
       }
     }
   )

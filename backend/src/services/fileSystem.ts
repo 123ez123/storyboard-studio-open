@@ -517,6 +517,22 @@ export function getImagePath(projectId: string, shotId: string, filename: string
   return getMediaPath(projectId, shotId, filename)
 }
 
+export async function resolveShotVersionFilePath(projectId: string, shotId: string, version: number): Promise<string> {
+  const shot = await readShot(projectId, shotId)
+  const target = shot.versions.find((item) => item.version === version)
+  if (!target) throw new Error(`未找到版本 v${version}`)
+
+  const baseDir = path.resolve(shotDir(projectId, shotId))
+  const filePath = path.resolve(getMediaPath(projectId, shotId, target.filename))
+  const relative = path.relative(baseDir, filePath)
+  // 中文说明：只允许打开当前镜头目录里的版本文件，避免前端借接口打开任意系统路径。
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('文件路径不在项目镜头目录内')
+  }
+  await fs.access(filePath)
+  return filePath
+}
+
 // ============================================================
 // 全局资产池
 // ============================================================

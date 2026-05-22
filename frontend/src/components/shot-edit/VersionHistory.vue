@@ -19,6 +19,7 @@
         :disabled="readonly"
         style="width: 96px; aspect-ratio: 16/9;"
         @click="selectVersion(ver.version)"
+        @contextmenu.prevent="openContextMenu($event, ver.version)"
         @dragstart="handleDragStart($event, ver)"
         :title="`版本 ${ver.version}：${MODEL_LABELS[ver.model] || ver.model}`"
       >
@@ -54,13 +55,31 @@
         />
       </button>
     </div>
+
+    <div
+      v-if="contextMenu.open"
+      class="fixed z-[140] min-w-44 rounded-lg border border-line bg-bg-panel p-1 shadow-2xl"
+      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      @click.stop
+    >
+      <button
+        class="w-full rounded-md px-3 py-2 text-left text-xs text-ink-secondary hover:bg-bg-elevated hover:text-ink-primary"
+        @click="handleOpenVersionFolder"
+      >
+        打开图片所在文件夹
+      </button>
+    </div>
+
+    <div v-if="error" class="text-xs text-danger">{{ error }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { MODEL_LABELS } from '@/types'
 import type { Shot, ShotVersion } from '@/types'
 import { useProjectStore } from '@/stores/projectStore'
+import { shotsApi } from '@/api/shots'
 
 const props = withDefaults(defineProps<{
   shot: Shot
@@ -70,6 +89,8 @@ const props = withDefaults(defineProps<{
 })
 const emit = defineEmits<{ selectVersion: [version: number] }>()
 const store = useProjectStore()
+const contextMenu = ref({ open: false, x: 0, y: 0, version: 0 })
+const error = ref('')
 
 function isVideo(ver: ShotVersion) {
   return (ver.media_type ?? 'image') === 'video'
@@ -91,4 +112,31 @@ function selectVersion(version: number) {
   if (props.readonly) return
   emit('selectVersion', version)
 }
+
+function closeContextMenu() {
+  contextMenu.value.open = false
+}
+
+function openContextMenu(event: MouseEvent, version: number) {
+  contextMenu.value = { open: true, x: event.clientX, y: event.clientY, version }
+}
+
+async function handleOpenVersionFolder() {
+  const version = contextMenu.value.version
+  closeContextMenu()
+  if (!version) return
+  try {
+    await shotsApi.openVersionFolder(props.shot.project_id, props.shot.id, version)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '打开文件夹失败'
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeContextMenu)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeContextMenu)
+})
 </script>

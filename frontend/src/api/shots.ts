@@ -135,4 +135,9 @@ export const shotsApi = {
     client
       .patch<Shot>(`/projects/${projectId}/shots/${shotId}/approve/${version}`)
       .then((r) => r.data),
+
+  openVersionFolder: (projectId: string, shotId: string, version: number) =>
+    client
+      .post<{ ok: boolean }>(`/projects/${projectId}/shots/${shotId}/open-version-folder/${version}`)
+      .then((r) => r.data),
 }

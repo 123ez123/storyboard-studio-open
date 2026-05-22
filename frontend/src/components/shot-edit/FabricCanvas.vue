@@ -61,6 +61,7 @@
       class="relative rounded-lg overflow-hidden bg-black"
       :class="props.fillParent ? 'min-h-0 flex-1' : ''"
       :style="containerStyle"
+      @contextmenu.prevent="openCurrentContextMenu"
     >
       <video
         :src="currentMediaUrl"
@@ -85,6 +86,7 @@
       class="relative rounded-lg overflow-hidden bg-black"
       :class="props.fillParent ? 'min-h-0 flex-1' : ''"
       :style="containerStyle"
+      @contextmenu.prevent="openCurrentContextMenu"
     >
       <canvas ref="canvasEl" />
       <div v-if="isGenerating" class="edit-canvas-glass-overlay">
@@ -136,6 +138,20 @@
     </div>
 
     <div v-if="error" class="text-xs text-danger">{{ error }}</div>
+
+    <div
+      v-if="contextMenu.open"
+      class="fixed z-[140] min-w-44 rounded-lg border border-line bg-bg-panel p-1 shadow-2xl"
+      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      @click.stop
+    >
+      <button
+        class="w-full rounded-md px-3 py-2 text-left text-xs text-ink-secondary hover:bg-bg-elevated hover:text-ink-primary"
+        @click="handleOpenVersionFolder"
+      >
+        打开当前图片所在文件夹
+      </button>
+    </div>
 
     <Transition name="fade">
       <div
@@ -221,6 +237,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTaskBadge } from '@/composables/useTaskBadge'
+import { shotsApi } from '@/api/shots'
 import type { Shot, ShotVersion } from '@/types'
 
 type CanvasMode = 'view' | 'draw' | 'mark'
@@ -259,6 +276,7 @@ const viewerPanX = ref(0)
 const viewerPanY = ref(0)
 const viewerDragging = ref(false)
 const viewerDragStart = ref({ x: 0, y: 0, panX: 0, panY: 0 })
+const contextMenu = ref({ open: false, x: 0, y: 0 })
 
 let fabricCanvas: any = null
 let Fabric: any = null
@@ -330,6 +348,26 @@ function resizeFabricCanvas() {
   const bg = objects.find((object: any) => !object.selectable && !object.evented && object.type === 'image')
   if (bg) fitImageToCanvas(bg, w, h)
   fabricCanvas.renderAll()
+}
+
+function closeContextMenu() {
+  contextMenu.value.open = false
+}
+
+function openCurrentContextMenu(event: MouseEvent) {
+  if (!currentVersion.value) return
+  contextMenu.value = { open: true, x: event.clientX, y: event.clientY }
+}
+
+async function handleOpenVersionFolder() {
+  const version = currentVersion.value?.version
+  closeContextMenu()
+  if (!version) return
+  try {
+    await shotsApi.openVersionFolder(props.shot.project_id, props.shot.id, version)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '打开文件夹失败'
+  }
 }
 
 async function initFabric() {
@@ -574,12 +612,14 @@ watch(imageVersions, (versions) => {
 
 onMounted(() => {
   nextTick(initFabric)
+  window.addEventListener('click', closeContextMenu)
 })
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   fabricCanvas?.dispose()
   window.removeEventListener('keydown', handleViewerKeydown)
+  window.removeEventListener('click', closeContextMenu)
 })
 </script>
 
