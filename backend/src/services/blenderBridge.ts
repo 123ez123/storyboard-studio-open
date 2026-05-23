@@ -3,7 +3,8 @@ import path from 'path'
 import { execFile, spawn } from 'child_process'
 import { config } from '../config.js'
 import * as fsService from './fileSystem.js'
-import type { Project, Shot } from '../types/index.js'
+import { getAssetFile } from './assetCatalogDb.js'
+import type { MaterialSource, Project, RefAsset, Shot } from '../types/index.js'
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm'])
@@ -56,6 +57,15 @@ export interface BlenderOutputStatus {
   files: BlenderOutputFile[]
   latest: BlenderOutputFile | null
   message: string
+}
+
+interface BlenderReferenceMedia {
+  id: string
+  label: string
+  role: string
+  copied_filename: string
+  copied_path: string
+  original_path: string
 }
 
 function normalizePath(value: string) {
@@ -190,6 +200,153 @@ function pythonString(value: string) {
   return JSON.stringify(value)
 }
 
+function safeSourceName(input: string) {
+  const base = path.parse(input).name || input
+  return base
+    .replace(/[\\/:*?"<>|#%&{}$!'@+=`]/g, '_')
+    .replace(/\s+/g, '_')
+    .slice(0, 80)
+}
+
+async function cleanGeneratedSourceRefs(workspace: BlenderWorkspace) {
+  try {
+    const entries = await fs.readdir(workspace.sourcePath, { withFileTypes: true })
+    await Promise.all(entries
+      .filter((entry) => entry.isFile() && entry.name.startsWith('ref_'))
+      .map((entry) => fs.unlink(path.join(workspace.sourcePath, entry.name)).catch(() => undefined)))
+  } catch {
+  }
+}
+
+function isImageFilePath(filePath: string) {
+  return IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase())
+}
+
+function materialKey(material: MaterialSource) {
+  if (material.kind === 'asset') return `asset:${material.asset_id}`
+  if (material.kind === 'asset-catalog-file') return `catalog:${material.file_id}`
+  return `version:${material.version}`
+}
+
+async function copyReferenceToSource(
+  workspace: BlenderWorkspace,
+  input: {
+    id: string
+    label: string
+    role: string
+    filePath: string
+  },
+  index: number
+): Promise<BlenderReferenceMedia | null> {
+  if (!isImageFilePath(input.filePath)) return null
+  try {
+    await fs.access(input.filePath)
+    const ext = path.extname(input.filePath)
+    const copiedFilename = `ref_${String(index).padStart(2, '0')}_${safeSourceName(input.label)}${ext}`
+    const copiedPath = path.join(workspace.sourcePath, copiedFilename)
+    await fs.copyFile(input.filePath, copiedPath)
+    return {
+      id: input.id,
+      label: input.label,
+      role: input.role,
+      copied_filename: copiedFilename,
+      copied_path: copiedPath,
+      original_path: input.filePath,
+    }
+  } catch {
+    return null
+  }
+}
+
+function refLabel(ref: RefAsset) {
+  const typeLabel = ref.type === 'character' ? '人物' : ref.type === 'scene' ? '场景' : '道具'
+  return `${typeLabel}-${ref.name || ref.id}`
+}
+
+async function collectBlenderReferences(projectId: string, shotId: string, shot: Shot, workspace: BlenderWorkspace) {
+  const refsDir = fsService.globalRefsDir()
+  const [globalRefs, globalEntities] = await Promise.all([
+    fsService.readGlobalRefs(),
+    fsService.readGlobalEntities(),
+  ])
+  const refMap = new Map(globalRefs.map((item) => [item.id, item]))
+  const materials = shot.generation_context?.image.materials ?? []
+  const candidates: Array<{ id: string; label: string; role: string; filePath: string }> = []
+  const seen = new Set<string>()
+
+  function addCandidate(key: string, candidate: { id: string; label: string; role: string; filePath: string }) {
+    if (seen.has(key)) return
+    seen.add(key)
+    candidates.push(candidate)
+  }
+
+  function addRefAsset(assetId: string, role = '绑定资产') {
+    const ref = refMap.get(assetId)
+    if (!ref) return
+    addCandidate(`asset:${assetId}`, {
+      id: assetId,
+      label: refLabel(ref),
+      role,
+      filePath: path.join(refsDir, ref.filename),
+    })
+  }
+
+  function addCatalogFile(fileId: string, role = '资产库') {
+    const file = getAssetFile(fileId)
+    if (!file || file.file_type !== 'image') return
+    addCandidate(`catalog:${fileId}`, {
+      id: fileId,
+      label: file.display_name || file.original_name || fileId,
+      role,
+      filePath: file.file_path,
+    })
+  }
+
+  function addShotVersion(version: number, role = '镜头版本') {
+    const target = shot.versions.find((item) => item.version === version)
+    if (!target || (target.media_type ?? 'image') !== 'image') return
+    addCandidate(`version:${version}`, {
+      id: `version_${version}`,
+      label: `镜头版本 v${version}`,
+      role,
+      filePath: fsService.getMediaPath(projectId, shotId, target.filename),
+    })
+  }
+
+  for (const material of materials) {
+    if (material.kind === 'asset') addRefAsset(material.asset_id, '手动参考')
+    if (material.kind === 'asset-catalog-file') addCatalogFile(material.file_id, '手动参考')
+    if (material.kind === 'shot-version') addShotVersion(material.version, '手动参考')
+    seen.add(`manual:${materialKey(material)}`)
+  }
+
+  for (const fileId of shot.asset_catalog_file_ids ?? []) addCatalogFile(fileId, '镜头绑定')
+  for (const assetId of shot.reference_ids ?? []) addRefAsset(assetId, '镜头绑定')
+
+  if (shot.scene_id) {
+    const scene = globalEntities.scenes.find((item) => item.id === shot.scene_id)
+    for (const assetId of scene?.asset_ids ?? []) addRefAsset(assetId, '场景绑定')
+  }
+
+  for (const binding of shot.character_bindings ?? []) {
+    const character = globalEntities.characters.find((item) => item.id === binding.character_id)
+    const variant = character?.variants.find((item) => item.id === binding.variant_id) ?? character?.variants[0]
+    for (const assetId of variant?.asset_ids ?? []) addRefAsset(assetId, '人物绑定')
+  }
+
+  for (const propId of shot.prop_ids ?? []) {
+    const prop = globalEntities.props.find((item) => item.id === propId)
+    for (const assetId of prop?.asset_ids ?? []) addRefAsset(assetId, '道具绑定')
+  }
+
+  const copied: BlenderReferenceMedia[] = []
+  for (const candidate of candidates.slice(0, 12)) {
+    const item = await copyReferenceToSource(workspace, candidate, copied.length + 1)
+    if (item) copied.push(item)
+  }
+  return copied
+}
+
 function buildBlenderScript(contextPath: string, blendPath: string) {
   return `import json
 import os
@@ -238,6 +395,54 @@ text_obj.name = 'Storyboard Notes'
 text_obj.data.body = text[:900]
 text_obj.data.align_x = 'LEFT'
 text_obj.data.size = 0.22
+
+def create_reference_plane(item, index):
+    file_path = item.get('copied_path')
+    if not file_path or not os.path.exists(file_path):
+        return
+    try:
+        image = bpy.data.images.load(file_path)
+    except Exception:
+        return
+    width = max(float(image.size[0] or 1), 1.0)
+    height = max(float(image.size[1] or 1), 1.0)
+    aspect = width / height
+    plane_width = 1.35
+    plane_height = plane_width / aspect
+    col = index % 4
+    row = index // 4
+    x = -2.55 + col * 1.7
+    y = 2.2
+    z = 3.1 - row * 1.15
+
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(x, y, z), rotation=(1.5708, 0, 0))
+    plane = bpy.context.object
+    plane.name = 'Reference ' + str(index + 1) + ' - ' + str(item.get('label') or '')
+    plane.scale = (plane_width, plane_height, 1)
+
+    mat = bpy.data.materials.new('Reference Material ' + str(index + 1))
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    output_node = nodes.new(type='ShaderNodeOutputMaterial')
+    emission_node = nodes.new(type='ShaderNodeEmission')
+    texture_node = nodes.new(type='ShaderNodeTexImage')
+    texture_node.image = image
+    emission_node.inputs['Strength'].default_value = 1.0
+    mat.node_tree.links.new(texture_node.outputs['Color'], emission_node.inputs['Color'])
+    mat.node_tree.links.new(emission_node.outputs['Emission'], output_node.inputs['Surface'])
+    plane.data.materials.append(mat)
+
+    label = str(item.get('role') or '') + ' · ' + str(item.get('label') or '')
+    bpy.ops.object.text_add(location=(x - 0.65, y, z - plane_height * 0.62 - 0.08), rotation=(1.5708, 0, 0))
+    label_obj = bpy.context.object
+    label_obj.name = 'Reference Label ' + str(index + 1)
+    label_obj.data.body = label[:60]
+    label_obj.data.align_x = 'LEFT'
+    label_obj.data.size = 0.09
+
+for idx, item in enumerate(ctx.get('reference_media') or []):
+    create_reference_plane(item, idx)
 
 bpy.context.scene.render.resolution_x = 1920
 bpy.context.scene.render.resolution_y = 1080
@@ -310,7 +515,13 @@ bpy.ops.wm.save_as_mainfile(filepath=blend_path)
 `
 }
 
-async function writeWorkspaceContext(project: Project, shot: Shot, workspace: BlenderWorkspace, copiedCurrent: Awaited<ReturnType<typeof copyCurrentVersion>>) {
+async function writeWorkspaceContext(
+  project: Project,
+  shot: Shot,
+  workspace: BlenderWorkspace,
+  copiedCurrent: Awaited<ReturnType<typeof copyCurrentVersion>>,
+  referenceMedia: BlenderReferenceMedia[]
+) {
   const context = {
     project_id: project.id,
     project_title: project.title,
@@ -323,6 +534,7 @@ async function writeWorkspaceContext(project: Project, shot: Shot, workspace: Bl
     current_version: shot.current_version,
     approved_version: shot.approved_version,
     current_media: copiedCurrent,
+    reference_media: referenceMedia,
     source_path: workspace.sourcePath,
     output_path: workspace.outputPath,
     expected_output_names: [
@@ -343,6 +555,7 @@ export async function prepareBlenderWorkspace(projectId: string, shotId: string)
   const workspace = blenderWorkspace(projectId, shotId)
   await fs.mkdir(workspace.sourcePath, { recursive: true })
   await fs.mkdir(workspace.outputPath, { recursive: true })
+  await cleanGeneratedSourceRefs(workspace)
   await fs.writeFile(
     path.join(workspace.outputPath, 'README.txt'),
     [
@@ -355,7 +568,8 @@ export async function prepareBlenderWorkspace(projectId: string, shotId: string)
     'utf-8'
   )
   const copiedCurrent = await copyCurrentVersion(projectId, shotId, shot, workspace)
-  await writeWorkspaceContext(project, shot, workspace, copiedCurrent)
+  const referenceMedia = await collectBlenderReferences(projectId, shotId, shot, workspace)
+  await writeWorkspaceContext(project, shot, workspace, copiedCurrent, referenceMedia)
   return workspace
 }
 
