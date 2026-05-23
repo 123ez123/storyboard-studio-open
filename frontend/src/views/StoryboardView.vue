@@ -42,6 +42,17 @@
           任务分配
         </button>
         <button
+          v-if="canReviewShots && store.orderedShots.length > 0"
+          class="btn-secondary flex items-center gap-1.5 text-xs px-3 py-1.5"
+          @click="openEditingExportDialog"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 6h16M4 12h10M4 18h7"/>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 13l3 3m0 0l-3 3m3-3h-8"/>
+          </svg>
+          导出剪辑包
+        </button>
+        <button
           v-if="canManageShots"
           class="btn-secondary flex items-center gap-1.5 text-xs px-3 py-1.5"
           :disabled="syncingAssets || store.parsingScript"
@@ -505,6 +516,80 @@
       </div>
     </Transition>
 
+    <!-- 达芬奇剪辑交接包 -->
+    <Transition name="fade">
+      <div
+        v-if="exportDialogOpen"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+        @click.self="exportDialogOpen = false"
+      >
+        <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-xl p-6">
+          <div class="flex items-start justify-between gap-4 mb-4">
+            <div>
+              <h3 class="font-semibold text-ink-primary">导出达芬奇剪辑包</h3>
+              <p class="text-sm text-ink-muted mt-1">按镜头顺序导出故事卡片、时间线、镜头表和台词字幕。</p>
+            </div>
+            <button
+              class="w-8 h-8 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-bg-elevated transition-colors"
+              title="关闭"
+              @click="exportDialogOpen = false"
+            >
+              <svg class="w-4 h-4 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-3 mb-4">
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs text-ink-muted">镜头时长</div>
+              <div class="mt-1 flex items-center gap-2">
+                <input v-model.number="exportDurationSeconds" type="number" min="1" max="60" class="input h-9 w-20 text-sm">
+                <span class="text-sm text-ink-secondary">秒</span>
+              </div>
+            </div>
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs text-ink-muted">镜头数量</div>
+              <div class="mt-1 text-xl font-semibold text-ink-primary">{{ store.orderedShots.length }}</div>
+            </div>
+            <div class="rounded-lg border border-line bg-bg-elevated p-3">
+              <div class="text-xs text-ink-muted">图片规则</div>
+              <div class="mt-1 text-xs text-ink-secondary">通过版本优先</div>
+            </div>
+          </div>
+
+          <div class="space-y-2 mb-4">
+            <label class="label">共享盘保存路径</label>
+            <input
+              v-model="exportSavePath"
+              class="input text-sm"
+              placeholder="例如 Z:/剪辑交接/项目A 或 /Volumes/剪辑共享/项目A"
+            >
+            <p class="text-xs text-ink-muted">这个路径必须是运行后端的电脑能访问的路径。留空时可以直接下载 zip。</p>
+          </div>
+
+          <div v-if="exportPackageError" class="mb-4 rounded-lg border border-danger/30 bg-danger-bg p-3 text-sm text-danger">
+            {{ exportPackageError }}
+          </div>
+
+          <div v-if="exportPackageResult" class="mb-4 rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success space-y-1">
+            <div>已保存交接文件夹：{{ exportPackageResult.directoryPath }}</div>
+            <div class="text-xs opacity-80">zip 备份：{{ exportPackageResult.filePath }}</div>
+          </div>
+
+          <div class="flex flex-wrap gap-3 justify-end">
+            <button class="btn-secondary" :disabled="exportingPackage" @click="exportDialogOpen = false">取消</button>
+            <button class="btn-secondary" :disabled="exportingPackage" @click="downloadEditingPackage">
+              {{ exportingPackage ? '处理中...' : '下载到本机' }}
+            </button>
+            <button class="btn-primary" :disabled="exportingPackage || !exportSavePath.trim()" @click="saveEditingPackage">
+              {{ exportingPackage ? '处理中...' : '保存到共享盘' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
     <!-- 批量生成资产预检弹窗 -->
     <Transition name="fade">
       <div
@@ -850,6 +935,7 @@ import { assetsApi } from '@/api/assets'
 import { authApi } from '@/api/auth'
 import { collabApi } from '@/api/collab'
 import { assetCatalogApi } from '@/api/assetCatalog'
+import { projectsApi, type SavedEditingPackageResult } from '@/api/projects'
 import type { AssetCatalogEntity, AuthUser, Shot, ShotEditLock, ShotTableRow, TaskEventPayload } from '@/types'
 
 const route = useRoute()
@@ -1006,6 +1092,12 @@ const editLocks = ref<ShotEditLock[]>([])
 const reassignDialogShot = ref<Shot | null>(null)
 const reassignArtistId = ref('')
 const focusedAssigneeId = ref<string | null>(null)
+const exportDialogOpen = ref(false)
+const exportingPackage = ref(false)
+const exportDurationSeconds = ref(3)
+const exportSavePath = ref('')
+const exportPackageError = ref('')
+const exportPackageResult = ref<SavedEditingPackageResult | null>(null)
 let lockPollTimer: ReturnType<typeof setInterval> | null = null
 
 const selectedArtists = computed(() => (
@@ -1418,6 +1510,62 @@ async function openAssignmentDialog() {
     await loadArtists()
   } catch (err) {
     assignmentError.value = err instanceof Error ? err.message : '加载制作人员失败'
+  }
+}
+
+function normalizeExportDuration() {
+  const value = Number(exportDurationSeconds.value)
+  const safeValue = Number.isFinite(value) ? Math.round(value) : 3
+  return Math.max(1, Math.min(60, safeValue))
+}
+
+function exportErrorMessage(err: unknown, fallback: string) {
+  const maybeApiError = err as { response?: { data?: { message?: unknown } } }
+  const apiMessage = maybeApiError.response?.data?.message
+  if (typeof apiMessage === 'string' && apiMessage.trim()) return apiMessage
+  return err instanceof Error ? err.message : fallback
+}
+
+function openEditingExportDialog() {
+  if (!canReviewShots.value) return
+  exportDialogOpen.value = true
+  exportPackageError.value = ''
+  exportPackageResult.value = null
+  exportDurationSeconds.value = normalizeExportDuration()
+}
+
+async function downloadEditingPackage() {
+  if (!canReviewShots.value || exportingPackage.value) return
+  exportingPackage.value = true
+  exportPackageError.value = ''
+  exportPackageResult.value = null
+  try {
+    // 这里不改项目数据，只把当前分镜按规则打包成剪辑软件能导入的 zip。
+    await projectsApi.downloadEditingPackage(projectId.value, normalizeExportDuration())
+  } catch (err) {
+    exportPackageError.value = exportErrorMessage(err, '下载剪辑包失败')
+  } finally {
+    exportingPackage.value = false
+  }
+}
+
+async function saveEditingPackage() {
+  if (!canReviewShots.value || exportingPackage.value) return
+  const savePath = exportSavePath.value.trim()
+  if (!savePath) {
+    exportPackageError.value = '请先填写共享盘保存路径'
+    return
+  }
+  exportingPackage.value = true
+  exportPackageError.value = ''
+  exportPackageResult.value = null
+  try {
+    // 保存到共享盘时，路径必须是后端所在电脑能访问到的位置。
+    exportPackageResult.value = await projectsApi.saveEditingPackage(projectId.value, savePath, normalizeExportDuration())
+  } catch (err) {
+    exportPackageError.value = exportErrorMessage(err, '保存剪辑包失败')
+  } finally {
+    exportingPackage.value = false
   }
 }
 

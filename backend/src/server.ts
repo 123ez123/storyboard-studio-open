@@ -21,6 +21,7 @@ import { authRoutes } from './routes/auth.js'
 import { systemLogsRoutes } from './routes/systemLogs.js'
 import { backupsRoutes } from './routes/backups.js'
 import { assetCatalogRoutes, managedAssetPublicRoot } from './routes/assetCatalog.js'
+import { editingExportRoutes } from './routes/editingExport.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
@@ -182,6 +183,7 @@ await fastify.register(
     await app.register(systemLogsRoutes)
     await app.register(backupsRoutes)
     await app.register(assetCatalogRoutes)
+    await app.register(editingExportRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {
