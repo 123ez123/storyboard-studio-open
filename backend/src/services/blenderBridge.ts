@@ -203,6 +203,7 @@ with open(context_path, 'r', encoding='utf-8') as handle:
 
 output_path = ctx.get('output_path')
 render_file = os.path.join(output_path, 'render.png')
+preview_video_file = os.path.join(output_path, 'preview.mp4')
 
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete()
@@ -250,7 +251,8 @@ os.makedirs(output_path, exist_ok=True)
 readme_path = os.path.join(output_path, 'README.txt')
 with open(readme_path, 'w', encoding='utf-8') as handle:
     handle.write('把 Blender 渲染出来的图片或视频放在这个文件夹，网页里的“导入成果”才会找到。\\n')
-    handle.write('推荐在 Blender 右侧 N 面板 > Storyboard Platform > Save Render To Storyboard Output。\\n')
+    handle.write('导出图片：Blender 右侧 N 面板 > Storyboard Platform > Save Render To Storyboard Output。\\n')
+    handle.write('导出视频：Blender 右侧 N 面板 > Storyboard Platform > Save Preview Video To Storyboard Output。\\n')
 
 class STORYBOARD_OT_save_render_to_output(bpy.types.Operator):
     bl_idname = 'storyboard.save_render_to_output'
@@ -266,6 +268,23 @@ class STORYBOARD_OT_save_render_to_output(bpy.types.Operator):
         self.report({'INFO'}, 'Saved to ' + render_file)
         return {'FINISHED'}
 
+class STORYBOARD_OT_save_preview_video_to_output(bpy.types.Operator):
+    bl_idname = 'storyboard.save_preview_video_to_output'
+    bl_label = 'Save Preview Video To Storyboard Output'
+    bl_description = '渲染当前时间线视频预演并保存到平台 output 文件夹'
+
+    def execute(self, context):
+        scene = context.scene
+        scene.render.filepath = preview_video_file
+        scene.render.image_settings.file_format = 'FFMPEG'
+        scene.render.ffmpeg.format = 'MPEG4'
+        scene.render.ffmpeg.codec = 'H264'
+        scene.render.ffmpeg.audio_codec = 'AAC'
+        os.makedirs(output_path, exist_ok=True)
+        bpy.ops.render.render(animation=True)
+        self.report({'INFO'}, 'Saved preview video to ' + preview_video_file)
+        return {'FINISHED'}
+
 class STORYBOARD_PT_platform_panel(bpy.types.Panel):
     bl_label = 'Storyboard Platform'
     bl_idname = 'STORYBOARD_PT_platform_panel'
@@ -278,8 +297,9 @@ class STORYBOARD_PT_platform_panel(bpy.types.Panel):
         layout.label(text='Output')
         layout.label(text=output_path)
         layout.operator('storyboard.save_render_to_output', icon='RENDER_STILL')
+        layout.operator('storyboard.save_preview_video_to_output', icon='RENDER_ANIMATION')
 
-for item in (STORYBOARD_OT_save_render_to_output, STORYBOARD_PT_platform_panel):
+for item in (STORYBOARD_OT_save_render_to_output, STORYBOARD_OT_save_preview_video_to_output, STORYBOARD_PT_platform_panel):
     try:
         bpy.utils.unregister_class(item)
     except Exception:
@@ -328,7 +348,8 @@ export async function prepareBlenderWorkspace(projectId: string, shotId: string)
     [
       'Blender 成果请保存到这个文件夹。',
       '支持导入：png、jpg、webp、mp4、mov、webm。',
-      '重新从平台打开 Blender 后，可在右侧 N 面板 > Storyboard Platform 点击 Save Render To Storyboard Output。',
+      '重新从平台打开 Blender 后，可在右侧 N 面板 > Storyboard Platform 点击 Save Render To Storyboard Output 导出图片。',
+      '也可以点击 Save Preview Video To Storyboard Output 导出 preview.mp4 视频预演。',
       '',
     ].join('\n'),
     'utf-8'

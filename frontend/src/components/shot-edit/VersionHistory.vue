@@ -66,7 +66,7 @@
         class="w-full rounded-md px-3 py-2 text-left text-xs text-ink-secondary hover:bg-bg-elevated hover:text-ink-primary"
         @click="handleOpenVersionFolder"
       >
-        打开图片所在文件夹
+        打开文件所在文件夹
       </button>
     </div>
 

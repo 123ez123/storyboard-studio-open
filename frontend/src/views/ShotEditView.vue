@@ -265,12 +265,21 @@
                 <div v-if="blenderLatestOutput.mediaType === 'image'" class="aspect-video bg-black">
                   <img :src="blenderLatestOutput.url" :alt="blenderLatestOutput.name" class="w-full h-full object-contain">
                 </div>
-                <div v-else class="aspect-video bg-black flex items-center justify-center text-sm text-ink-secondary">
-                  视频成果：{{ blenderLatestOutput.name }}
+                <div v-else class="aspect-video bg-black">
+                  <video
+                    :src="blenderLatestOutput.url"
+                    class="w-full h-full object-contain"
+                    controls
+                    muted
+                    playsinline
+                    preload="metadata"
+                  />
                 </div>
                 <div class="p-3 text-xs text-ink-muted space-y-1">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="truncate text-ink-secondary">{{ blenderLatestOutput.name }}</span>
+                    <span class="truncate text-ink-secondary">
+                      {{ blenderLatestOutput.mediaType === 'video' ? '视频预演' : '图片成果' }}：{{ blenderLatestOutput.name }}
+                    </span>
                     <span>{{ formatFileSize(blenderLatestOutput.size) }}</span>
                   </div>
                   <div>{{ formatDateTime(blenderLatestOutput.mtime) }}</div>
