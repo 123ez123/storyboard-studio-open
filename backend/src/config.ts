@@ -50,6 +50,10 @@ export const config = {
     videoRealPersonMode: process.env.RUNNINGHUB_VIDEO_REAL_PERSON_MODE === 'true',
   },
 
+  blender: {
+    executable: process.env.BLENDER_EXECUTABLE?.trim() || '',
+  },
+
   video: {
     enabled: process.env.VIDEO_ENABLED === 'true',
     placeholder: process.env.VIDEO_PLACEHOLDER === 'true',

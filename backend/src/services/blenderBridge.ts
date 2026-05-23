@@ -1,0 +1,472 @@
+import fs from 'fs/promises'
+import path from 'path'
+import { execFile, spawn } from 'child_process'
+import { config } from '../config.js'
+import * as fsService from './fileSystem.js'
+import type { Project, Shot } from '../types/index.js'
+
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm'])
+
+export interface BlenderStatus {
+  configured: boolean
+  executable?: string
+  message: string
+}
+
+export interface BlenderWorkspace {
+  workspacePath: string
+  sourcePath: string
+  outputPath: string
+  contextPath: string
+  scriptPath: string
+  blendPath: string
+}
+
+export interface BlenderOpenResult extends BlenderWorkspace {
+  opened: boolean
+  executable?: string
+  message: string
+}
+
+export interface BlenderImportResult {
+  imported: boolean
+  version?: number
+  fileName?: string
+  filePath?: string
+  mediaType?: 'image' | 'video'
+  workspacePath: string
+  outputPath: string
+  message: string
+}
+
+export interface BlenderOutputFile {
+  name: string
+  path: string
+  url: string
+  mediaType: 'image' | 'video'
+  size: number
+  mtimeMs: number
+  mtime: string
+}
+
+export interface BlenderOutputStatus {
+  workspacePath: string
+  outputPath: string
+  files: BlenderOutputFile[]
+  latest: BlenderOutputFile | null
+  message: string
+}
+
+function normalizePath(value: string) {
+  return value.replace(/\\/g, path.sep)
+}
+
+async function pathExists(filePath: string) {
+  try {
+    await fs.access(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function listWindowsVersionedCandidates(root: string) {
+  try {
+    const entries = await fs.readdir(root, { withFileTypes: true })
+    return entries
+      .filter((item) => item.isDirectory())
+      .map((item) => path.join(root, item.name, 'blender.exe'))
+  } catch {
+    return []
+  }
+}
+
+async function blenderCandidates() {
+  const configured = config.blender.executable ? [normalizePath(config.blender.executable)] : []
+  const platformCandidates = process.platform === 'darwin'
+    ? [
+        '/Applications/Blender.app/Contents/MacOS/Blender',
+        path.join(process.env.HOME ?? '', 'Applications/Blender.app/Contents/MacOS/Blender'),
+      ]
+    : process.platform === 'win32'
+      ? [
+          'C:/Program Files/Blender Foundation/Blender/blender.exe',
+          'C:/Program Files (x86)/Blender Foundation/Blender/blender.exe',
+          ...(await listWindowsVersionedCandidates('C:/Program Files/Blender Foundation')),
+          ...(await listWindowsVersionedCandidates('C:/Program Files (x86)/Blender Foundation')),
+        ]
+      : [
+          '/usr/bin/blender',
+          '/usr/local/bin/blender',
+          '/snap/bin/blender',
+        ]
+  return [...configured, ...platformCandidates].filter(Boolean)
+}
+
+export async function findBlenderExecutable() {
+  for (const candidate of await blenderCandidates()) {
+    if (await pathExists(candidate)) return candidate
+  }
+  return null
+}
+
+export async function blenderStatus(): Promise<BlenderStatus> {
+  const executable = await findBlenderExecutable()
+  if (executable) {
+    return {
+      configured: true,
+      executable,
+      message: '已找到 Blender，可以从平台打开。',
+    }
+  }
+  return {
+    configured: false,
+    message: '没有找到 Blender。请安装 Blender，或在 backend/.env 配置 BLENDER_EXECUTABLE 为 blender 可执行文件路径。',
+  }
+}
+
+function assertInside(root: string, target: string) {
+  const resolvedRoot = path.resolve(root)
+  const resolvedTarget = path.resolve(target)
+  const relative = path.relative(resolvedRoot, resolvedTarget)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('文件路径不在允许的工作目录内')
+  }
+}
+
+function openFolder(folderPath: string) {
+  return new Promise<void>((resolve, reject) => {
+    if (process.platform === 'darwin') {
+      execFile('open', [folderPath], (error) => error ? reject(error) : resolve())
+      return
+    }
+    if (process.platform === 'win32') {
+      execFile('explorer.exe', [folderPath], (error) => error ? reject(error) : resolve())
+      return
+    }
+    execFile('xdg-open', [folderPath], (error) => error ? reject(error) : resolve())
+  })
+}
+
+export function blenderWorkspace(projectId: string, shotId: string): BlenderWorkspace {
+  const workspacePath = path.join(config.projectsDir, projectId, shotId, 'blender')
+  return {
+    workspacePath,
+    sourcePath: path.join(workspacePath, 'source'),
+    outputPath: path.join(workspacePath, 'output'),
+    contextPath: path.join(workspacePath, 'context.json'),
+    scriptPath: path.join(workspacePath, 'open_in_blender.py'),
+    blendPath: path.join(workspacePath, 'shot_preview.blend'),
+  }
+}
+
+function versionMediaUrl(projectId: string, shotId: string, shot: Shot) {
+  const current = shot.versions.find((item) => item.version === shot.current_version)
+  if (!current) return null
+  return {
+    version: current.version,
+    filename: current.filename,
+    path: fsService.getMediaPath(projectId, shotId, current.filename),
+    media_type: current.media_type ?? 'image',
+  }
+}
+
+async function copyCurrentVersion(projectId: string, shotId: string, shot: Shot, workspace: BlenderWorkspace) {
+  const current = versionMediaUrl(projectId, shotId, shot)
+  if (!current) return null
+  const ext = path.extname(current.filename)
+  const targetName = `current_version_v${String(current.version).padStart(3, '0')}${ext}`
+  const targetPath = path.join(workspace.sourcePath, targetName)
+  await fs.copyFile(current.path, targetPath)
+  return {
+    ...current,
+    copied_filename: targetName,
+    copied_path: targetPath,
+  }
+}
+
+function pythonString(value: string) {
+  return JSON.stringify(value)
+}
+
+function buildBlenderScript(contextPath: string, blendPath: string) {
+  return `import json
+import os
+import bpy
+
+context_path = ${pythonString(contextPath)}
+blend_path = ${pythonString(blendPath)}
+
+with open(context_path, 'r', encoding='utf-8') as handle:
+    ctx = json.load(handle)
+
+output_path = ctx.get('output_path')
+render_file = os.path.join(output_path, 'render.png')
+
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.delete()
+
+camera_data = bpy.data.cameras.new('Storyboard Camera')
+camera = bpy.data.objects.new('Storyboard Camera', camera_data)
+bpy.context.collection.objects.link(camera)
+camera.location = (0, -6, 3)
+camera.rotation_euler = (1.1, 0, 0)
+bpy.context.scene.camera = camera
+
+light_data = bpy.data.lights.new('Key Light', type='AREA')
+light = bpy.data.objects.new('Key Light', light_data)
+bpy.context.collection.objects.link(light)
+light.location = (0, -3, 5)
+light.data.energy = 450
+light.data.size = 4
+
+bpy.ops.mesh.primitive_plane_add(size=4, location=(0, 0, 0))
+plane = bpy.context.object
+plane.name = 'Blocking Plane'
+
+text = '\\n'.join([
+    'Shot ' + str(ctx.get('shot_code') or ''),
+    ctx.get('description') or '',
+    '',
+    ctx.get('prompt') or '',
+])
+bpy.ops.object.text_add(location=(-2.6, 1.8, 1.2), rotation=(1.2, 0, 0))
+text_obj = bpy.context.object
+text_obj.name = 'Storyboard Notes'
+text_obj.data.body = text[:900]
+text_obj.data.align_x = 'LEFT'
+text_obj.data.size = 0.22
+
+bpy.context.scene.render.resolution_x = 1920
+bpy.context.scene.render.resolution_y = 1080
+bpy.context.scene.render.filepath = render_file
+bpy.context.scene.render.image_settings.file_format = 'PNG'
+bpy.context.scene.frame_start = 1
+bpy.context.scene.frame_end = 75
+
+os.makedirs(output_path, exist_ok=True)
+
+readme_path = os.path.join(output_path, 'README.txt')
+with open(readme_path, 'w', encoding='utf-8') as handle:
+    handle.write('把 Blender 渲染出来的图片或视频放在这个文件夹，网页里的“导入成果”才会找到。\\n')
+    handle.write('推荐在 Blender 右侧 N 面板 > Storyboard Platform > Save Render To Storyboard Output。\\n')
+
+class STORYBOARD_OT_save_render_to_output(bpy.types.Operator):
+    bl_idname = 'storyboard.save_render_to_output'
+    bl_label = 'Save Render To Storyboard Output'
+    bl_description = '渲染当前镜头并保存到平台 output 文件夹'
+
+    def execute(self, context):
+        scene = context.scene
+        scene.render.filepath = render_file
+        scene.render.image_settings.file_format = 'PNG'
+        os.makedirs(output_path, exist_ok=True)
+        bpy.ops.render.render(write_still=True)
+        self.report({'INFO'}, 'Saved to ' + render_file)
+        return {'FINISHED'}
+
+class STORYBOARD_PT_platform_panel(bpy.types.Panel):
+    bl_label = 'Storyboard Platform'
+    bl_idname = 'STORYBOARD_PT_platform_panel'
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Storyboard'
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text='Output')
+        layout.label(text=output_path)
+        layout.operator('storyboard.save_render_to_output', icon='RENDER_STILL')
+
+for item in (STORYBOARD_OT_save_render_to_output, STORYBOARD_PT_platform_panel):
+    try:
+        bpy.utils.unregister_class(item)
+    except Exception:
+        pass
+    bpy.utils.register_class(item)
+
+bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+`
+}
+
+async function writeWorkspaceContext(project: Project, shot: Shot, workspace: BlenderWorkspace, copiedCurrent: Awaited<ReturnType<typeof copyCurrentVersion>>) {
+  const context = {
+    project_id: project.id,
+    project_title: project.title,
+    shot_id: shot.id,
+    shot_code: shot.shot_code,
+    description: shot.description,
+    dialogue: shot.dialogue,
+    prompt: shot.prompt,
+    shot_type: shot.shot_type,
+    current_version: shot.current_version,
+    approved_version: shot.approved_version,
+    current_media: copiedCurrent,
+    source_path: workspace.sourcePath,
+    output_path: workspace.outputPath,
+    expected_output_names: [
+      'render.png',
+      'render.jpg',
+      'preview.mp4',
+    ],
+  }
+  await fs.writeFile(workspace.contextPath, JSON.stringify(context, null, 2), 'utf-8')
+  await fs.writeFile(workspace.scriptPath, buildBlenderScript(workspace.contextPath, workspace.blendPath), 'utf-8')
+}
+
+export async function prepareBlenderWorkspace(projectId: string, shotId: string) {
+  const [project, shot] = await Promise.all([
+    fsService.readProject(projectId),
+    fsService.readShot(projectId, shotId),
+  ])
+  const workspace = blenderWorkspace(projectId, shotId)
+  await fs.mkdir(workspace.sourcePath, { recursive: true })
+  await fs.mkdir(workspace.outputPath, { recursive: true })
+  await fs.writeFile(
+    path.join(workspace.outputPath, 'README.txt'),
+    [
+      'Blender 成果请保存到这个文件夹。',
+      '支持导入：png、jpg、webp、mp4、mov、webm。',
+      '重新从平台打开 Blender 后，可在右侧 N 面板 > Storyboard Platform 点击 Save Render To Storyboard Output。',
+      '',
+    ].join('\n'),
+    'utf-8'
+  )
+  const copiedCurrent = await copyCurrentVersion(projectId, shotId, shot, workspace)
+  await writeWorkspaceContext(project, shot, workspace, copiedCurrent)
+  return workspace
+}
+
+export async function openBlenderForShot(projectId: string, shotId: string): Promise<BlenderOpenResult> {
+  const workspace = await prepareBlenderWorkspace(projectId, shotId)
+  const executable = await findBlenderExecutable()
+  if (!executable) {
+    return {
+      ...workspace,
+      opened: false,
+      message: '已创建 Blender 工作目录，但没有找到 Blender。请配置 BLENDER_EXECUTABLE 后再打开。',
+    }
+  }
+
+  // 中文说明：这里固定只运行平台生成的脚本，不允许前端传脚本路径，避免变成任意命令执行入口。
+  const child = spawn(executable, ['--python', workspace.scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+  })
+  child.unref()
+
+  return {
+    ...workspace,
+    opened: true,
+    executable,
+    message: '已打开 Blender。完成后把渲染图片或视频放到 output 文件夹，再回到页面导入成果。',
+  }
+}
+
+function mimeForOutput(ext: string) {
+  if (ext === '.png') return 'image/png'
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg'
+  if (ext === '.webp') return 'image/webp'
+  if (ext === '.mp4') return 'video/mp4'
+  if (ext === '.mov') return 'video/quicktime'
+  if (ext === '.webm') return 'video/webm'
+  return 'application/octet-stream'
+}
+
+async function latestOutputFile(outputPath: string) {
+  const files = await listOutputFilesByPath(outputPath)
+  return files[0] ?? null
+}
+
+async function listOutputFilesByPath(outputPath: string) {
+  await fs.mkdir(outputPath, { recursive: true })
+  const entries = await fs.readdir(outputPath, { withFileTypes: true })
+  const candidates = []
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    const ext = path.extname(entry.name).toLowerCase()
+    if (!IMAGE_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) continue
+    const filePath = path.join(outputPath, entry.name)
+    assertInside(outputPath, filePath)
+    const stat = await fs.stat(filePath)
+    candidates.push({ name: entry.name, path: filePath, ext, size: stat.size, mtimeMs: stat.mtimeMs, mtime: stat.mtime.toISOString() })
+  }
+  return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+}
+
+export async function importLatestBlenderOutput(projectId: string, shotId: string): Promise<BlenderImportResult> {
+  const workspace = blenderWorkspace(projectId, shotId)
+  const latest = await latestOutputFile(workspace.outputPath)
+  if (!latest) {
+    return {
+      imported: false,
+      workspacePath: workspace.workspacePath,
+      outputPath: workspace.outputPath,
+      message: 'output 文件夹里还没有可导入的图片或视频。支持 png、jpg、webp、mp4、mov、webm。',
+    }
+  }
+
+  const buffer = await fs.readFile(latest.path)
+  const isImage = IMAGE_EXTENSIONS.has(latest.ext)
+  const mediaType = isImage ? 'image' : 'video'
+  const version = isImage
+    ? await fsService.saveImageVersion(projectId, shotId, buffer, {
+        model: 'blender',
+        source: 'generated',
+      })
+    : await fsService.saveMediaVersion(projectId, shotId, buffer, {
+        extension: latest.ext.replace(/^\./, ''),
+        model: 'blender',
+        media_type: 'video',
+        mime: mimeForOutput(latest.ext),
+        source: 'generated',
+      })
+
+  return {
+    imported: true,
+    version,
+    fileName: latest.name,
+    filePath: latest.path,
+    mediaType,
+    workspacePath: workspace.workspacePath,
+    outputPath: workspace.outputPath,
+    message: `已导入 Blender ${mediaType === 'image' ? '图片' : '视频'}成果为 v${version}。`,
+  }
+}
+
+export async function blenderOutputStatus(projectId: string, shotId: string): Promise<BlenderOutputStatus> {
+  const workspace = blenderWorkspace(projectId, shotId)
+  const files = await listOutputFilesByPath(workspace.outputPath)
+  const mapped = files.map((item) => {
+    const mediaType: 'image' | 'video' = IMAGE_EXTENSIONS.has(item.ext) ? 'image' : 'video'
+    return {
+      name: item.name,
+      path: item.path,
+      url: `/images/${encodeURIComponent(projectId)}/${encodeURIComponent(shotId)}/blender/output/${encodeURIComponent(item.name)}?t=${Math.round(item.mtimeMs)}`,
+      mediaType,
+      size: item.size,
+      mtimeMs: item.mtimeMs,
+      mtime: item.mtime,
+    }
+  })
+  return {
+    workspacePath: workspace.workspacePath,
+    outputPath: workspace.outputPath,
+    files: mapped,
+    latest: mapped[0] ?? null,
+    message: mapped[0] ? '已检测到 Blender 成果。' : 'output 文件夹里还没有可导入的图片或视频。',
+  }
+}
+
+export async function openBlenderOutputFolder(projectId: string, shotId: string) {
+  const workspace = blenderWorkspace(projectId, shotId)
+  await fs.mkdir(workspace.outputPath, { recursive: true })
+  assertInside(workspace.workspacePath, workspace.outputPath)
+  await openFolder(workspace.outputPath)
+  return {
+    workspacePath: workspace.workspacePath,
+    outputPath: workspace.outputPath,
+    message: '已打开 Blender output 文件夹。',
+  }
+}

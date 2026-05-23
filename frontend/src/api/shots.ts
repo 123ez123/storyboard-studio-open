@@ -12,6 +12,47 @@ export type VideoGenerateModel =
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | 'adaptive'
 
+export interface BlenderWorkspaceResult {
+  workspacePath: string
+  sourcePath: string
+  outputPath: string
+  contextPath: string
+  scriptPath: string
+  blendPath: string
+  opened?: boolean
+  executable?: string
+  message: string
+}
+
+export interface BlenderImportResult {
+  imported: boolean
+  version?: number
+  fileName?: string
+  filePath?: string
+  mediaType?: 'image' | 'video'
+  workspacePath: string
+  outputPath: string
+  message: string
+}
+
+export interface BlenderOutputFile {
+  name: string
+  path: string
+  url: string
+  mediaType: 'image' | 'video'
+  size: number
+  mtimeMs: number
+  mtime: string
+}
+
+export interface BlenderOutputStatus {
+  workspacePath: string
+  outputPath: string
+  files: BlenderOutputFile[]
+  latest: BlenderOutputFile | null
+  message: string
+}
+
 export const shotsApi = {
   list: (projectId: string) =>
     client.get<Shot[]>(`/projects/${projectId}/shots`).then((r) => r.data),
@@ -139,5 +180,30 @@ export const shotsApi = {
   openVersionFolder: (projectId: string, shotId: string, version: number) =>
     client
       .post<{ ok: boolean }>(`/projects/${projectId}/shots/${shotId}/open-version-folder/${version}`)
+      .then((r) => r.data),
+
+  prepareBlender: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/prepare`)
+      .then((r) => r.data),
+
+  openBlender: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/open`)
+      .then((r) => r.data),
+
+  importBlenderOutput: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderImportResult>(`/projects/${projectId}/shots/${shotId}/blender/import`)
+      .then((r) => r.data),
+
+  getBlenderOutput: (projectId: string, shotId: string) =>
+    client
+      .get<BlenderOutputStatus>(`/projects/${projectId}/shots/${shotId}/blender/output`)
+      .then((r) => r.data),
+
+  openBlenderOutputFolder: (projectId: string, shotId: string) =>
+    client
+      .post<{ workspacePath: string; outputPath: string; message: string }>(`/projects/${projectId}/shots/${shotId}/blender/output/open-folder`)
       .then((r) => r.data),
 }

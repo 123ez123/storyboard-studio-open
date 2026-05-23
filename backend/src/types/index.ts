@@ -98,6 +98,7 @@ export interface ShotVersion {
     | 'rh-image-pro-official'
     | 'rh-image-g-2'
     | 'rh-image-g-1.5-official'
+    | 'blender'
     | 'seedance'
     | 'kling'
     | 'vidu'

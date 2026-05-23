@@ -249,6 +249,79 @@
               <div class="label mb-3">手动上传图片</div>
               <UploadZone :shot="shot" :readonly="!canEditShot"/>
             </div>
+
+            <div class="card p-4 space-y-3">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="label">Blender 预演</div>
+                  <p class="mt-1 text-xs text-ink-muted">打开本机 Blender 制作构图或预演，再把 output 成果导入版本历史。</p>
+                </div>
+              </div>
+              <div v-if="blenderWorkspace" class="rounded-lg border border-line bg-bg-elevated/70 p-3 text-xs text-ink-muted space-y-1">
+                <div class="truncate">工作目录：{{ blenderWorkspace.workspacePath }}</div>
+                <div class="truncate">成果目录：{{ blenderWorkspace.outputPath }}</div>
+              </div>
+              <div v-if="blenderLatestOutput" class="rounded-lg border border-line bg-bg-elevated/70 overflow-hidden">
+                <div v-if="blenderLatestOutput.mediaType === 'image'" class="aspect-video bg-black">
+                  <img :src="blenderLatestOutput.url" :alt="blenderLatestOutput.name" class="w-full h-full object-contain">
+                </div>
+                <div v-else class="aspect-video bg-black flex items-center justify-center text-sm text-ink-secondary">
+                  视频成果：{{ blenderLatestOutput.name }}
+                </div>
+                <div class="p-3 text-xs text-ink-muted space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="truncate text-ink-secondary">{{ blenderLatestOutput.name }}</span>
+                    <span>{{ formatFileSize(blenderLatestOutput.size) }}</span>
+                  </div>
+                  <div>{{ formatDateTime(blenderLatestOutput.mtime) }}</div>
+                </div>
+              </div>
+              <div v-else class="rounded-lg border border-dashed border-line bg-bg-elevated/40 p-3 text-xs text-ink-muted">
+                还没检测到 output 成果。可在 Blender 右侧 Storyboard 面板保存，或把图片/视频放进 output 文件夹。
+              </div>
+              <div v-if="blenderMessage" class="text-xs leading-5" :class="blenderMessageIsError ? 'text-danger' : 'text-success'">
+                {{ blenderMessage }}
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  class="btn-secondary text-sm"
+                  :disabled="!canEditShot || blenderBusy"
+                  @click="handleOpenBlender"
+                >
+                  {{ blenderBusy ? '处理中...' : '打开 Blender' }}
+                </button>
+                <button
+                  class="btn-primary text-sm"
+                  :disabled="!canEditShot || blenderBusy || !blenderLatestOutput"
+                  @click="handleImportBlenderOutput"
+                >
+                  导入成果
+                </button>
+                <button
+                  class="btn-secondary text-sm"
+                  :disabled="!canEditShot || blenderBusy"
+                  @click="handleOpenBlenderOutputFolder"
+                >
+                  打开文件夹
+                </button>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  class="btn-secondary text-xs"
+                  :disabled="!canEditShot || blenderBusy"
+                  @click="handlePrepareBlenderWorkspace"
+                >
+                  只创建工作目录
+                </button>
+                <button
+                  class="btn-secondary text-xs"
+                  :disabled="!canEditShot || blenderBusy"
+                  @click="refreshBlenderOutputStatus"
+                >
+                  刷新成果
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -370,7 +443,7 @@ import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useProjectSync } from '@/composables/useProjectSync'
-import { shotsApi } from '@/api/shots'
+import { shotsApi, type BlenderOutputStatus, type BlenderWorkspaceResult } from '@/api/shots'
 import { refsApi } from '@/api/references'
 import { collabApi } from '@/api/collab'
 import { assetCatalogApi } from '@/api/assetCatalog'
@@ -397,6 +470,11 @@ const permissionDetailsOpen = ref(false)
 const activeEditLock = ref<ShotEditLock | null>(null)
 const lockError = ref('')
 const lockLoading = ref(false)
+const blenderBusy = ref(false)
+const blenderMessage = ref('')
+const blenderMessageIsError = ref(false)
+const blenderWorkspace = ref<BlenderWorkspaceResult | null>(null)
+const blenderOutput = ref<BlenderOutputStatus | null>(null)
 let lockHeartbeatTimer: ReturnType<typeof setInterval> | null = null
 
 const LOCK_TTL_MS = 45000
@@ -418,6 +496,8 @@ const editLayoutStyle = computed(() => ({
   '--right-panel-width': `${rightPanelWidth.value}px`,
   '--preview-panel-height': `${previewPanelHeight.value}px`,
 }))
+
+const blenderLatestOutput = computed(() => blenderOutput.value?.latest ?? null)
 
 const shot = computed(
   () => localShot.value ?? store.shots.find((s) => s.id === props.shotId) ?? null
@@ -487,6 +567,25 @@ const editPermissionMessage = computed(() => {
 
 function setActionError(err: unknown, fallback: string) {
   error.value = err instanceof Error ? err.message : fallback
+}
+
+function getActionMessage(err: unknown, fallback: string) {
+  const maybeApiError = err as { response?: { data?: { message?: unknown } } }
+  const apiMessage = maybeApiError.response?.data?.message
+  if (typeof apiMessage === 'string' && apiMessage.trim()) return apiMessage
+  return err instanceof Error ? err.message : fallback
+}
+
+function formatFileSize(size: number) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+function formatDateTime(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('zh-CN', { hour12: false })
 }
 
 function clampNumber(value: number, min: number, max: number) {
@@ -863,13 +962,14 @@ async function loadShot() {
       await store.fetchProject(props.id)
     }
     const found = store.shots.find((s) => s.id === props.shotId)
-    if (found) {
+  if (found) {
       localShot.value = found
     } else {
       localShot.value = await shotsApi.get(props.id, props.shotId)
     }
     await loadAssets()
     await acquireEditLockIfNeeded()
+    await refreshBlenderOutputStatus()
   } catch {
     localShot.value = null
   } finally {
@@ -885,6 +985,9 @@ watch(
 watch(() => props.shotId, async (_next, previous) => {
   await releaseEditLock(previous)
   showShotNavigator.value = false
+  blenderWorkspace.value = null
+  blenderOutput.value = null
+  blenderMessage.value = ''
   await loadShot()
 })
 
@@ -911,6 +1014,121 @@ async function handleSelectVersion(version: number) {
     await store.updateShot(props.shotId, { current_version: version })
   } catch (e) {
     setActionError(e, '切换失败')
+  }
+}
+
+function setBlenderMessage(message: string, isError = false) {
+  blenderMessage.value = message
+  blenderMessageIsError.value = isError
+}
+
+async function handlePrepareBlenderWorkspace() {
+  if (!shot.value || !canEditShot.value || blenderBusy.value) return
+  blenderBusy.value = true
+  try {
+    blenderWorkspace.value = await shotsApi.prepareBlender(props.id, props.shotId)
+    setBlenderMessage(blenderWorkspace.value.message)
+    await refreshBlenderOutputStatus()
+  } catch (err) {
+    setBlenderMessage(getActionMessage(err, '创建 Blender 工作目录失败'), true)
+  } finally {
+    blenderBusy.value = false
+  }
+}
+
+async function handleOpenBlender() {
+  if (!shot.value || !canEditShot.value || blenderBusy.value) return
+  blenderBusy.value = true
+  try {
+    blenderWorkspace.value = await shotsApi.openBlender(props.id, props.shotId)
+    setBlenderMessage(blenderWorkspace.value.message)
+    await refreshBlenderOutputStatus()
+  } catch (err) {
+    const data = (err as { response?: { data?: BlenderWorkspaceResult } }).response?.data
+    if (data?.workspacePath) blenderWorkspace.value = data
+    setBlenderMessage(getActionMessage(err, '打开 Blender 失败'), true)
+    await refreshBlenderOutputStatus()
+  } finally {
+    blenderBusy.value = false
+  }
+}
+
+async function refreshBlenderOutputStatus() {
+  if (!canEditShot.value) return
+  try {
+    blenderOutput.value = await shotsApi.getBlenderOutput(props.id, props.shotId)
+    if (!blenderWorkspace.value) {
+      blenderWorkspace.value = {
+        workspacePath: blenderOutput.value.workspacePath,
+        sourcePath: '',
+        outputPath: blenderOutput.value.outputPath,
+        contextPath: '',
+        scriptPath: '',
+        blendPath: '',
+        message: blenderOutput.value.message,
+      }
+    }
+  } catch {
+  }
+}
+
+async function handleOpenBlenderOutputFolder() {
+  if (!shot.value || !canEditShot.value || blenderBusy.value) return
+  blenderBusy.value = true
+  try {
+    const result = await shotsApi.openBlenderOutputFolder(props.id, props.shotId)
+    blenderWorkspace.value = {
+      workspacePath: result.workspacePath,
+      sourcePath: '',
+      outputPath: result.outputPath,
+      contextPath: '',
+      scriptPath: '',
+      blendPath: '',
+      message: result.message,
+    }
+    setBlenderMessage(result.message)
+    await refreshBlenderOutputStatus()
+  } catch (err) {
+    setBlenderMessage(getActionMessage(err, '打开 output 文件夹失败'), true)
+  } finally {
+    blenderBusy.value = false
+  }
+}
+
+async function handleImportBlenderOutput() {
+  if (!shot.value || !canEditShot.value || blenderBusy.value) return
+  blenderBusy.value = true
+  try {
+    const result = await shotsApi.importBlenderOutput(props.id, props.shotId)
+    blenderWorkspace.value = {
+      workspacePath: result.workspacePath,
+      sourcePath: '',
+      outputPath: result.outputPath,
+      contextPath: '',
+      scriptPath: '',
+      blendPath: '',
+      message: result.message,
+    }
+    setBlenderMessage(result.message)
+    await store.refreshShot(props.id, props.shotId)
+    await refreshBlenderOutputStatus()
+  } catch (err) {
+    const data = (err as { response?: { data?: { outputPath?: string; workspacePath?: string } } }).response?.data
+    if (data?.workspacePath && data?.outputPath) {
+      blenderWorkspace.value = {
+        workspacePath: data.workspacePath,
+        sourcePath: '',
+        outputPath: data.outputPath,
+        contextPath: '',
+        scriptPath: '',
+        blendPath: '',
+        message: getActionMessage(err, '导入 Blender 成果失败'),
+      }
+    }
+    setBlenderMessage(getActionMessage(err, '导入 Blender 成果失败'), true)
+    await refreshBlenderOutputStatus()
+  } finally {
+    blenderBusy.value = false
   }
 }
 
