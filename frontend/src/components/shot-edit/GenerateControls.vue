@@ -359,7 +359,8 @@ function handleDrop(event: DragEvent) {
   if (!raw) return
   const material = normalizeMaterial(raw)
   if (!material) return
-  updateMaterials([...materials.value, material])
+  // 中文说明：新拖入的素材代表当前生成意图，排在前面，避免被旧素材抢走优先级。
+  updateMaterials([material, ...materials.value])
 }
 
 async function handleGenerate() {

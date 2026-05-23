@@ -743,9 +743,16 @@ async function persistContext(patch: {
   videoMaterials?: MaterialSource[]
 }) {
   if (!shot.value || !canEditShot.value) return
+  const nextContext = buildGenerationContext(shot.value, patch)
+  // 中文说明：先乐观更新本地镜头，让用户刚 @ 的图片马上进入生成参数。
+  // 否则用户立刻点“生成”时，可能还拿到旧的素材列表。
+  localShot.value = {
+    ...shot.value,
+    generation_context: nextContext,
+  }
   try {
     await store.updateShot(shot.value.id, {
-      generation_context: buildGenerationContext(shot.value, patch),
+      generation_context: nextContext,
     })
   } catch (e) {
     setActionError(e, '保存素材失败')

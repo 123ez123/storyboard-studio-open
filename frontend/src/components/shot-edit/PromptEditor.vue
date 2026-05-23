@@ -109,7 +109,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
-import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot, ShotType } from '@/types'
+import { MODEL_LABELS, type AssetCatalogEntity, type MaterialSource, type RefAsset, type Shot, type ShotType, type ShotVersion } from '@/types'
 
 const props = withDefaults(defineProps<{
   shot: Shot
@@ -179,6 +179,20 @@ const mentionSources = computed<MentionOption[]>(() => {
   const boundIds = new Set(props.shot.asset_catalog_file_ids ?? [])
   const options: MentionOption[] = []
 
+  const imageVersions = [...props.shot.versions]
+    .filter((version) => (version.media_type ?? 'image') === 'image' && version.status !== 'failed')
+    .sort((left, right) => right.version - left.version)
+
+  for (const version of imageVersions) {
+    options.push({
+      key: `shot-version-${version.version}`,
+      label: `v${version.version}`,
+      meta: `当前镜头版本 · ${versionModelLabel(version)}`,
+      preview: store.getVersionAssetUrl(props.shot, version.version),
+      material: { kind: 'shot-version', version: version.version },
+    })
+  }
+
   for (const entity of props.catalogAssets) {
     for (const file of entity.files) {
       if (file.file_type !== 'image' || file.status === 'deprecated' || !file.public_url) continue
@@ -203,6 +217,8 @@ const mentionSources = computed<MentionOption[]>(() => {
   }
 
   return options.sort((left, right) => {
+    if (left.material.kind === 'shot-version' && right.material.kind !== 'shot-version') return -1
+    if (left.material.kind !== 'shot-version' && right.material.kind === 'shot-version') return 1
     const leftBound = left.material.kind === 'asset-catalog-file' && boundIds.has(left.material.file_id) ? 0 : 1
     const rightBound = right.material.kind === 'asset-catalog-file' && boundIds.has(right.material.file_id) ? 0 : 1
     return leftBound - rightBound || left.label.localeCompare(right.label, 'zh-CN')
@@ -237,6 +253,14 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   if (type === 'scene') return '场景'
   if (type === 'prop') return '道具'
   return '资产'
+}
+
+function versionModelLabel(version: ShotVersion) {
+  const label = MODEL_LABELS[version.model] ?? version.model
+  if (version.model === 'blender') return `Blender · v${version.version}`
+  if (version.source === 'sketch') return `手绘草图 · v${version.version}`
+  if (version.source === 'uploaded') return `上传图片 · v${version.version}`
+  return `${label} · v${version.version}`
 }
 
 function currentSnapshot(): EditorSnapshot {
@@ -409,7 +433,8 @@ function isMaterialSelected(material: MaterialSource) {
 
 function addImageMaterial(material: MaterialSource) {
   if (props.readonly || isMaterialSelected(material)) return
-  emit('update-image-materials', [...props.imageMaterials, material])
+  // 中文说明：@ 的图片是用户当前最明确的参考意图，放在最前面，后端传给模型时也会优先使用。
+  emit('update-image-materials', [material, ...props.imageMaterials])
 }
 
 function updateMentionState() {

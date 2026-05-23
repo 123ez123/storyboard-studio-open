@@ -38,7 +38,7 @@ function usageForRole(role: ReferenceIdentity['role'], label: string) {
   if (role === 'character') return `只用于角色“${label}”的外貌、脸型、发型、服装和身份特征。`
   if (role === 'scene') return `只用于场景“${label}”的环境、空间结构、光线和氛围。`
   if (role === 'prop') return `只用于道具“${label}”的造型、材质、颜色和细节。`
-  if (role === 'shot-version') return `用于参考镜头既有画面构图和视觉连续性。`
+  if (role === 'shot-version') return `优先作为当前镜头的主要画面参考，保留它的构图、空间关系、主体元素和视觉连续性。`
   return `用于参考“${label}”的视觉特征。`
 }
 
@@ -279,6 +279,16 @@ function uniqueMaterials(materials: MaterialSource[]) {
   })
 }
 
+function prioritizeMaterials(materials: MaterialSource[]) {
+  // 中文说明：当前镜头版本图通常是 Blender、手绘或已生成版本，代表用户想“按这张图继续做”。
+  // 所以即使面板里还残留旧角色/场景资产，也要先把版本图传给模型。
+  return [...materials].sort((left, right) => {
+    const leftScore = left.kind === 'shot-version' ? 0 : 1
+    const rightScore = right.kind === 'shot-version' ? 0 : 1
+    return leftScore - rightScore
+  })
+}
+
 function sanitizeMaterials(materials: MaterialSource[] | undefined, refs: RefAsset[]) {
   if (!materials?.length) return undefined
   const existing = existingRefIdSet(refs)
@@ -286,6 +296,20 @@ function sanitizeMaterials(materials: MaterialSource[] | undefined, refs: RefAss
     item.kind !== 'asset' || existing.has(item.asset_id)
   )))
   return cleaned.length > 0 ? cleaned : undefined
+}
+
+function deriveShotVersionMaterialsFromPrompt(prompt: string | undefined, shot: Awaited<ReturnType<typeof fsService.readShot>>) {
+  if (!prompt) return []
+  const versions = new Set<number>()
+  for (const match of prompt.matchAll(/@v(\d+)/gi)) {
+    const version = Number(match[1])
+    if (!Number.isFinite(version)) continue
+    const target = shot.versions.find((item) => item.version === version)
+    if (target && (target.media_type ?? 'image') === 'image' && target.status !== 'failed') {
+      versions.add(version)
+    }
+  }
+  return Array.from(versions).map((version) => ({ kind: 'shot-version' as const, version }))
 }
 
 function findFallbackRefsByEntity(refs: RefAsset[], type: RefAsset['type'], entityKeys: string[]) {
@@ -483,18 +507,25 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
   const derivedRefIds = deriveReferenceIdsFromShot(shot, globalEntities, refs)
   const derivedMaterials = deriveMaterialsFromShot(shot, globalEntities, refs)
   const requestedRefIds = filterExistingAssetIds(payload.body.reference_ids, refs)
+  const hasRequestedMaterials = Array.isArray(payload.body.materials)
+  const requestedMaterials = sanitizeMaterials(payload.body.materials, refs) ?? []
+  const existingImageMaterials = sanitizeMaterials(shot.generation_context?.image.materials, refs) ?? []
+  const promptMaterials = deriveShotVersionMaterialsFromPrompt(payload.body.prompt ?? shot.prompt, shot)
+  const manualMaterials = prioritizeMaterials(uniqueMaterials([
+    ...promptMaterials,
+    ...(hasRequestedMaterials ? requestedMaterials : existingImageMaterials),
+  ]))
   // 中文说明：旧项目里可能残留已经迁移/删除的 ref_id。这里先清洗，再用镜头实体重新兜底，避免图生图因为坏引用直接失败。
   const mergedRefIds = uniqueAssetIds([...(derivedRefIds ?? []), ...requestedRefIds])
   const effectiveRefIds = mergedRefIds.length > 0 ? mergedRefIds : undefined
-  const mergedMaterials = uniqueMaterials([...(derivedMaterials ?? []), ...(sanitizeMaterials(payload.body.materials, refs) ?? [])])
+  // 中文说明：手动 @ / 拖入的素材必须排在自动绑定素材前面。RunningHub 有参考图数量上限，
+  // 如果把自动素材放前面，用户明确 @ 的图可能被截掉，模型就看不到它。
+  const mergedMaterials = prioritizeMaterials(uniqueMaterials([...manualMaterials, ...(derivedMaterials ?? [])]))
   let effectiveMaterials = mergedMaterials.length > 0 ? mergedMaterials : undefined
   // 中文说明：多角色镜头最怕漏传角色图，所以默认使用 full，把已绑定参考图尽量全部传给模型。
   const referenceMode = payload.body.reference_mode ?? 'full'
 
   const referenceImages = await loadReferenceImages(payload.projectId, effectiveRefIds)
-  if ((!effectiveMaterials || effectiveMaterials.length === 0) && shot.generation_context?.image.materials?.length) {
-    effectiveMaterials = shot.generation_context.image.materials
-  }
   const materialImages = await loadMaterialImages(payload.projectId, payload.shotId, effectiveMaterials)
   const inlineImages: IdentifiedReferenceImage[] = (payload.body.reference_images ?? []).map((data_url, i) => ({
     id: `inline_${i}`,
@@ -516,7 +547,8 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
   const seenIds = new Set<string>()
-  let allRefs = [...referenceImages, ...materialImages, ...inlineImages].filter((r) => {
+  // 中文说明：图生图素材面板里的图是用户最明确的意图，所以排在普通自动参考图前面。
+  let allRefs = [...materialImages, ...referenceImages, ...inlineImages].filter((r) => {
     if (seenIds.has(r.id)) return false
     seenIds.add(r.id)
     return true
@@ -542,6 +574,8 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     shotId: payload.shotId,
     derivedRefIds,
     effectiveRefIds,
+    manualMaterials,
+    derivedMaterials,
     effectiveMaterials,
     allRefs: allRefs.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
     selectedRefs: selectedRefs.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
@@ -586,7 +620,9 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     reference_ids: effectiveRefIds ?? shot.reference_ids ?? [],
     generation_context: {
       image: {
-        materials: effectiveMaterials ?? shot.generation_context?.image.materials ?? [],
+        // 中文说明：这里只保存“用户手动选择的素材”。自动绑定素材只参与本次生成，
+        // 不写回面板，避免用户清空后生成完成又自动冒出来。
+        materials: hasRequestedMaterials ? requestedMaterials : shot.generation_context?.image.materials ?? [],
       },
       video: {
         start: shot.generation_context?.video.start,
