@@ -5,6 +5,7 @@ import { requireAdmin, validateShotPatch } from '../services/shotLockGuard.js'
 import type { CreateShotBody, UpdateShotBody } from '../types/index.js'
 import { recordSystemLog } from '../services/systemLog.js'
 import { createBackup } from '../services/backupService.js'
+import { requireAuthUser } from '../services/authRequest.js'
 
 function backupReasonForPatch(body: UpdateShotBody) {
   if (body.review_status !== undefined || body.approved_version !== undefined) return 'shot_review' as const
@@ -16,6 +17,8 @@ export async function shotsRoutes(fastify: FastifyInstance) {
   // 获取项目所有镜头
   fastify.get<{ Params: { id: string } }>('/projects/:id/shots', async (request, reply) => {
     try {
+      // 故事板包含剧本内容、台词和生成图，必须登录后才能读取。
+      if (!requireAuthUser(request, reply)) return reply
       const shots = await fs.readAllShots(request.params.id)
       return shots
     } catch {
@@ -80,6 +83,8 @@ export async function shotsRoutes(fastify: FastifyInstance) {
     '/projects/:id/shots/:shotId',
     async (request, reply) => {
       try {
+        // 单镜头详情同样属于项目生产资料，避免匿名读取。
+        if (!requireAuthUser(request, reply)) return reply
         const shot = await fs.readShot(request.params.id, request.params.shotId)
         return shot
       } catch {

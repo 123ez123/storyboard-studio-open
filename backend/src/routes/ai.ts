@@ -14,10 +14,14 @@ import type { ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTable
 import { currentAuthUser } from '../services/authRequest.js'
 import { createBackup } from '../services/backupService.js'
 import { bindShotRowsToAssetCatalog } from '../services/assetBindingMatcher.js'
+import { requireAdmin } from '../services/shotLockGuard.js'
 
 export async function aiRoutes(fastify: FastifyInstance) {
   // 剧本解析 → 自动创建镜头（兼容旧接口）
   fastify.post<{ Body: ParseScriptBody }>('/ai/parse-script', async (request, reply) => {
+    // 剧本解析会覆盖项目镜头，必须先确认是管理员，再进入任何项目读写。
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const { project_id, script, style_preset } = request.body
     if (!project_id || !script?.trim()) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '缺少 project_id 或 script' })
@@ -63,6 +67,9 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
   // 分析剧本 → 生成人物/场景/道具 + 分镜表格草稿
   fastify.post<{ Body: AnalyzeScriptBody }>('/ai/analyze-script', async (request, reply) => {
+    // 分析结果会写入项目草稿和全局实体，非管理员不能绕过前端直接调用。
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const { project_id, script, style_preset } = request.body
     if (!project_id || !script?.trim()) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '缺少 project_id 或 script' })
@@ -167,6 +174,9 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
   // 提交分镜表格 → 生成正式镜头卡片
   fastify.post<{ Body: CommitShotTableBody }>('/ai/commit-shot-table', async (request, reply) => {
+    // 提交分镜表会重建正式镜头列表，权限要在读取项目文件前完成。
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const { project_id, rows } = request.body
     if (!project_id || !Array.isArray(rows)) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '缺少 project_id 或 rows' })
