@@ -515,12 +515,17 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     ...promptMaterials,
     ...(hasRequestedMaterials ? requestedMaterials : existingImageMaterials),
   ]))
+  // 中文说明：编辑页精修时，只要用户手动 @/拖入了图片，就尊重用户选择，不再混入批量阶段自动绑定的旧资产。
+  // 批量生成仍然使用自动绑定，保证角色、场景和道具能批量一致。
+  const manualOnlyReferences = payload.body.generation_source === 'manual' && manualMaterials.length > 0
   // 中文说明：旧项目里可能残留已经迁移/删除的 ref_id。这里先清洗，再用镜头实体重新兜底，避免图生图因为坏引用直接失败。
-  const mergedRefIds = uniqueAssetIds([...(derivedRefIds ?? []), ...requestedRefIds])
+  const mergedRefIds = manualOnlyReferences ? [] : uniqueAssetIds([...(derivedRefIds ?? []), ...requestedRefIds])
   const effectiveRefIds = mergedRefIds.length > 0 ? mergedRefIds : undefined
   // 中文说明：手动 @ / 拖入的素材必须排在自动绑定素材前面。RunningHub 有参考图数量上限，
   // 如果把自动素材放前面，用户明确 @ 的图可能被截掉，模型就看不到它。
-  const mergedMaterials = prioritizeMaterials(uniqueMaterials([...manualMaterials, ...(derivedMaterials ?? [])]))
+  const mergedMaterials = manualOnlyReferences
+    ? manualMaterials
+    : prioritizeMaterials(uniqueMaterials([...manualMaterials, ...(derivedMaterials ?? [])]))
   let effectiveMaterials = mergedMaterials.length > 0 ? mergedMaterials : undefined
   // 中文说明：多角色镜头最怕漏传角色图，所以默认使用 full，把已绑定参考图尽量全部传给模型。
   const referenceMode = payload.body.reference_mode ?? 'full'

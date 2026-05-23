@@ -378,6 +378,7 @@ async function handleGenerate() {
       size: usesGptSize.value ? selectedSize.value : usesRunningHubG15Size.value ? selectedRhG15Size.value : undefined,
       reference_ids: referenceIds,
       materials: materials.value,
+      generation_source: 'manual',
     })
   } catch (err) {
     error.value = err instanceof Error ? err.message : '生成失败'

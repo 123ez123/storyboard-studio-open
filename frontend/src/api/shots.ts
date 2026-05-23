@@ -113,6 +113,7 @@ export const shotsApi = {
       reference_images?: string[]
       materials?: MaterialSource[]
       reference_mode?: ReferenceMode
+      generation_source?: 'batch' | 'manual'
     }
   ) =>
     client

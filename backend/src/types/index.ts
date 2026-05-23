@@ -301,6 +301,7 @@ export interface GenerateImageBody {
   reference_images?: string[]
   materials?: MaterialSource[]
   reference_mode?: 'full' | 'light' | 'none'
+  generation_source?: 'batch' | 'manual'
 }
 
 export interface GlobalEntities {

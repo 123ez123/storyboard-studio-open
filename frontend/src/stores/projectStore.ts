@@ -437,6 +437,7 @@ export const useProjectStore = defineStore('project', () => {
             reference_ids: referenceIds,
             materials,
             reference_mode: referenceMode,
+            generation_source: 'batch',
           })
           if (task?.taskId) taskIds.push(task.taskId)
         } catch (error) {
@@ -473,6 +474,7 @@ export const useProjectStore = defineStore('project', () => {
     reference_images?: string[]
     materials?: MaterialSource[]
     reference_mode?: ReferenceMode
+    generation_source?: 'batch' | 'manual'
   } = {}) {
     if (!currentProject.value) return
     generatingShot.value = shotId
