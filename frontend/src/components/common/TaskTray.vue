@@ -57,21 +57,21 @@
           <button
             v-else-if="task.status === 'pending' || task.status === 'running'"
             class="btn-secondary px-2 py-0.5 text-[10px]"
-            @click="taskStore.cancelTask(task.id)"
+            @click="confirmCancelTask(task)"
           >
             取消
           </button>
           <button
             v-if="isPossiblyStuck(task) && !task.cancelRequested"
             class="btn-primary px-2 py-0.5 text-[10px]"
-            @click="cancelThenRetry(task.id)"
+            @click="confirmCancelThenRetry(task)"
           >
             取消后重试
           </button>
           <button
             v-if="task.status === 'failed'"
             class="btn-primary px-2 py-0.5 text-[10px]"
-            @click="taskStore.retryTask(task.id)"
+            @click="confirmRetryTask(task)"
           >
             重试
           </button>
@@ -168,6 +168,24 @@ async function cancelThenRetry(taskId: string) {
       return
     }
   }
+}
+
+async function confirmCancelTask(task: TaskRecord) {
+  const ok = window.confirm(`确认取消任务“${getTaskTitle(task)}”吗？运行中的外部生成可能已经消耗额度。`)
+  if (!ok) return
+  await taskStore.cancelTask(task.id)
+}
+
+async function confirmRetryTask(task: TaskRecord) {
+  const ok = window.confirm(`确认重试任务“${getTaskTitle(task)}”吗？重试可能再次调用外部模型并消耗额度。`)
+  if (!ok) return
+  await taskStore.retryTask(task.id)
+}
+
+async function confirmCancelThenRetry(task: TaskRecord) {
+  const ok = window.confirm(`确认取消并重试“${getTaskTitle(task)}”吗？这会停止当前任务并重新排队。`)
+  if (!ok) return
+  await cancelThenRetry(task.id)
 }
 
 onMounted(() => {

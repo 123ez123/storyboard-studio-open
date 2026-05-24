@@ -3,6 +3,12 @@ import path from 'path'
 import fs from 'fs/promises'
 import * as fsService from '../services/fileSystem.js'
 import type { AssetType, RefAsset, Character, CharacterVariant, Scene, Prop } from '../types/index.js'
+import { requireAuthUser } from '../services/authRequest.js'
+import { recordSystemLog } from '../services/systemLog.js'
+
+function canManageReferences(user: { role: string }) {
+  return user.role === 'admin' || user.role === 'asset_artist'
+}
 
 export function normalizeEntityName(value: string): string {
   return value.toLowerCase().replace(/[_\s\-]+/g, '')
@@ -180,7 +186,8 @@ export async function referencesRoutes(fastify: FastifyInstance) {
   // 列出全局参考图（支持 ?type= 过滤）
   fastify.get<{ Querystring: { type?: string } }>(
     '/references',
-    async (request) => {
+    async (request, reply) => {
+      if (!requireAuthUser(request, reply)) return reply
       const refs = await fsService.readGlobalRefs()
       const filterType = request.query.type
       if (filterType && ['character', 'scene', 'prop'].includes(filterType)) {
@@ -192,6 +199,11 @@ export async function referencesRoutes(fastify: FastifyInstance) {
 
   // 上传参考图到全局池
   fastify.post('/references', async (request, reply) => {
+    const user = requireAuthUser(request, reply)
+    if (!user) return reply
+    if (!canManageReferences(user)) {
+      return reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或美术可以上传参考图' })
+    }
     const parts = request.parts()
     let fileBuffer: Buffer | null = null
     let originalName = 'reference.png'
@@ -222,7 +234,6 @@ export async function referencesRoutes(fastify: FastifyInstance) {
     await fs.mkdir(refsDir, { recursive: true })
     await fs.writeFile(path.join(refsDir, filename), fileBuffer)
 
-    const refs = await fsService.readGlobalRefs()
     const entities = await fsService.readGlobalEntities()
     const normalizedName = parseUploadName(refName || originalName)
     const matchedEntityId = resolveEntityIdByName(entities, refType, normalizedName)
@@ -238,24 +249,37 @@ export async function referencesRoutes(fastify: FastifyInstance) {
       entity_id: matchedEntityId,
       variant_code: variantMatch?.[1],
     }
-    refs.push(meta)
-    await fsService.writeGlobalRefs(refs)
+    await fsService.updateGlobalRefs((refs) => {
+      refs.push(meta)
+    })
 
     if (matchedEntityId) {
-      if (refType === 'character') {
-        updateCharacterEntity(entities, {
-          entityId: matchedEntityId,
-          variantCode: variantMatch?.[1],
-          variantName: variantMatch?.[2] || normalizedName,
-        }, id)
-      } else if (refType === 'scene') {
-        updateSceneEntity(entities, { entityId: matchedEntityId }, id)
-      } else {
-        updatePropEntity(entities, { entityId: matchedEntityId }, id)
-      }
-      await fsService.writeGlobalEntities(entities)
+      await fsService.updateGlobalEntities((entities) => {
+        if (refType === 'character') {
+          updateCharacterEntity(entities, {
+            entityId: matchedEntityId,
+            variantCode: variantMatch?.[1],
+            variantName: variantMatch?.[2] || normalizedName,
+          }, id)
+        } else if (refType === 'scene') {
+          updateSceneEntity(entities, { entityId: matchedEntityId }, id)
+        } else {
+          updatePropEntity(entities, { entityId: matchedEntityId }, id)
+        }
+      })
     }
 
+    recordSystemLog({
+      request,
+      user,
+      level: 'info',
+      category: 'asset',
+      action: 'upload_reference',
+      result: 'success',
+      message: '上传参考图成功',
+      cn_message: `${user.name} 上传了参考图 ${meta.name}。`,
+      detail: { ref_id: meta.id, type: meta.type },
+    })
     return reply.code(201).send(meta)
   })
 
@@ -263,6 +287,11 @@ export async function referencesRoutes(fastify: FastifyInstance) {
   fastify.post<{ Body: { paths: string[]; type?: AssetType | string } }>(
     '/references/import',
     async (request, reply) => {
+      const user = requireAuthUser(request, reply)
+      if (!user) return reply
+      if (!canManageReferences(user)) {
+        return reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或美术可以导入参考图' })
+      }
       const { paths, type = 'prop' } = request.body
       if (!paths?.length) {
         return reply.code(400).send({ error: 'NO_PATHS', message: '未提供文件路径' })
@@ -270,10 +299,11 @@ export async function referencesRoutes(fastify: FastifyInstance) {
 
       const assetType = normalizeAssetType(type)
       const imported: RefAsset[] = []
-      const refs = await fsService.readGlobalRefs()
       const entities = await fsService.readGlobalEntities()
       const refsDir = fsService.globalRefsDir()
       await fs.mkdir(refsDir, { recursive: true })
+      const nextRefs: RefAsset[] = []
+      const nextEntities = entities
 
       for (const filePath of paths) {
         try {
@@ -294,17 +324,17 @@ export async function referencesRoutes(fastify: FastifyInstance) {
             variant_code: parsed.variantCode,
             source_path: filePath,
           }
-          refs.push(meta)
+          nextRefs.push(meta)
           imported.push(meta)
 
           const entityId = parsed.entityId
           if (entityId) {
             if (assetType === 'character') {
-              updateCharacterEntity(entities, { ...parsed, entityId }, id)
+              updateCharacterEntity(nextEntities, { ...parsed, entityId }, id)
             } else if (assetType === 'scene') {
-              updateSceneEntity(entities, { entityId }, id)
+              updateSceneEntity(nextEntities, { entityId }, id)
             } else if (assetType === 'prop') {
-              updatePropEntity(entities, { entityId }, id)
+              updatePropEntity(nextEntities, { entityId }, id)
             }
           }
         } catch {
@@ -312,8 +342,21 @@ export async function referencesRoutes(fastify: FastifyInstance) {
         }
       }
 
-      await fsService.writeGlobalRefs(refs)
-      await fsService.writeGlobalEntities(entities)
+      await fsService.updateGlobalRefs((refs) => {
+        refs.push(...nextRefs)
+      })
+      await fsService.writeGlobalEntities(nextEntities)
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'asset',
+        action: 'import_references',
+        result: 'success',
+        message: '导入参考图成功',
+        cn_message: `${user.name} 从本地路径导入了 ${imported.length} 张参考图。`,
+        detail: { imported: imported.length, type: assetType },
+      })
       return reply.code(201).send(imported)
     }
   )
@@ -322,6 +365,11 @@ export async function referencesRoutes(fastify: FastifyInstance) {
   fastify.delete<{ Params: { refId: string } }>(
     '/references/:refId',
     async (request, reply) => {
+      const user = requireAuthUser(request, reply)
+      if (!user) return reply
+      if (!canManageReferences(user)) {
+        return reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或美术可以删除参考图' })
+      }
       const refs = await fsService.readGlobalRefs()
       const target = refs.find((r) => r.id === request.params.refId)
       if (!target) return reply.code(404).send({ error: 'NOT_FOUND', message: '参考图不存在' })
@@ -330,8 +378,21 @@ export async function referencesRoutes(fastify: FastifyInstance) {
         await fs.unlink(path.join(fsService.globalRefsDir(), target.filename))
       } catch {}
 
-      const updated = refs.filter((r) => r.id !== request.params.refId)
-      await fsService.writeGlobalRefs(updated)
+      await fsService.updateGlobalRefs((refs) => {
+        const idx = refs.findIndex((r) => r.id === request.params.refId)
+        if (idx >= 0) refs.splice(idx, 1)
+      })
+      recordSystemLog({
+        request,
+        user,
+        level: 'warn',
+        category: 'asset',
+        action: 'delete_reference',
+        result: 'success',
+        message: '删除参考图成功',
+        cn_message: `${user.name} 删除了参考图 ${target.name}。`,
+        detail: { ref_id: target.id, type: target.type },
+      })
       return reply.code(204).send()
     }
   )
@@ -339,7 +400,8 @@ export async function referencesRoutes(fastify: FastifyInstance) {
   // 向后兼容：项目级参考图端点重定向到全局
   fastify.get<{ Params: { id: string } }>(
     '/projects/:id/references',
-    async () => {
+    async (request, reply) => {
+      if (!requireAuthUser(request, reply)) return reply
       return fsService.readGlobalRefs()
     }
   )

@@ -41,10 +41,20 @@
           decoding="async"
         />
 
-        <div class="absolute bottom-0 left-0 right-0 bg-black/50 px-1.5 py-0.5 flex items-center justify-between">
+        <div class="absolute bottom-0 left-0 right-0 bg-black/50 px-1.5 py-0.5 flex items-center justify-between gap-1">
           <span class="text-white text-xs font-mono">v{{ ver.version }}</span>
-          <span v-if="ver.version === shot.approved_version" class="text-green-400 text-xs" title="已确认版本">★</span>
-          <span class="text-white/70 text-xs">
+          <button
+            v-if="!readonly"
+            class="version-delete-btn"
+            title="删除这个版本"
+            @click.stop="handleDeleteVersion(ver.version)"
+          >
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 7h12M9 7V5h6v2m-7 3v8m4-8v8m4-8v8M8 21h8a2 2 0 002-2l1-12H5l1 12a2 2 0 002 2z"/>
+            </svg>
+          </button>
+          <span v-else-if="ver.version === shot.approved_version" class="text-green-400 text-xs" title="已确认版本">★</span>
+          <span v-else class="text-white/70 text-xs">
             {{ isVideo(ver) ? '▶' : ver.source === 'sketch' ? '✏' : ver.model === 'uploaded' ? '↑' : '⚡' }}
           </span>
         </div>
@@ -132,6 +142,19 @@ async function handleOpenVersionFolder() {
   }
 }
 
+async function handleDeleteVersion(version: number) {
+  if (props.readonly) return
+  const ok = window.confirm(`确认删除 v${version} 吗？系统会同时删除版本记录，并尽力删除对应图片/视频文件。`)
+  if (!ok) return
+  closeContextMenu()
+  error.value = ''
+  try {
+    await store.deleteShotVersion(props.shot.id, version)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '删除版本失败'
+  }
+}
+
 onMounted(() => {
   window.addEventListener('click', closeContextMenu)
 })
@@ -140,3 +163,22 @@ onBeforeUnmount(() => {
   window.removeEventListener('click', closeContextMenu)
 })
 </script>
+
+<style scoped>
+.version-delete-btn {
+  width: 1rem;
+  height: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(0, 0, 0, 0.28);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.version-delete-btn:hover {
+  color: white;
+  background: rgba(239, 68, 68, 0.92);
+}
+</style>

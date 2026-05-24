@@ -192,6 +192,11 @@ export const shotsApi = {
       .post<{ ok: boolean }>(`/projects/${projectId}/shots/${shotId}/open-version-folder/${version}`)
       .then((r) => r.data),
 
+  deleteVersion: (projectId: string, shotId: string, version: number) =>
+    client
+      .delete<{ shot: Shot }>(`/projects/${projectId}/shots/${shotId}/versions/${version}`)
+      .then((r) => r.data),
+
   prepareBlender: (projectId: string, shotId: string) =>
     client
       .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/prepare`)

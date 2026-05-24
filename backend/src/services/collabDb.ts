@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
+import { findUserById } from './authDb.js'
 
 export type UserRole = 'director' | 'artist' | 'admin' | 'asset_artist'
 export type ReviewStatus = 'todo' | 'in_progress' | 'review' | 'changes_requested' | 'approved' | 'locked'
@@ -297,10 +298,11 @@ export function listComments(projectId: string, shotId: string): ShotComment[] {
     .all(projectId, shotId)
     .map((row) => {
       const comment = row as Omit<ShotComment, 'resolved'> & { resolved: number; user_name?: string; user_role?: UserRole }
+      const authUser = findUserById(comment.user_id)
       return {
         ...comment,
-        user_name: comment.user_name ?? '未知用户',
-        user_role: comment.user_role ?? 'artist',
+        user_name: authUser?.name ?? comment.user_name ?? '未知用户',
+        user_role: authUser?.role ?? comment.user_role ?? 'artist',
         resolved: Boolean(comment.resolved),
       }
     })

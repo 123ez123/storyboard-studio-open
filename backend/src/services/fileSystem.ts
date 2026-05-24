@@ -2,6 +2,7 @@ import fs from 'fs/promises'
 import path from 'path'
 import { config } from '../config.js'
 import type { Project, Shot, ProjectSummary, ProjectSettings, ShotGenerationContext, Character, Scene, Prop, CharacterBinding, ShotTableDraft, RefAsset, GlobalEntities } from '../types/index.js'
+import { withWriteLock } from './writeQueue.js'
 
 const PROJECTS_DIR = config.projectsDir
 const ASSETS_DIR = config.assetsDir.replace(/\//g, path.sep)
@@ -10,6 +11,18 @@ const GLOBAL_REFS_DIR = path.join(GLOBAL_DATA_DIR, 'references')
 
 async function ensureDir(dirPath: string) {
   await fs.mkdir(dirPath, { recursive: true })
+}
+
+async function atomicWriteJson(filePath: string, data: unknown) {
+  await ensureDir(path.dirname(filePath))
+  const tempPath = `${filePath}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    await fs.writeFile(tempPath, JSON.stringify(data, null, 2), 'utf-8')
+    await fs.rename(tempPath, filePath)
+  } catch (err) {
+    try { await fs.unlink(tempPath) } catch {}
+    throw err
+  }
 }
 
 function projectDir(projectId: string) {
@@ -212,8 +225,8 @@ export async function readProject(projectId: string): Promise<Project> {
 }
 
 export async function writeProject(project: Project): Promise<void> {
-  await ensureDir(projectDir(project.id))
-  await fs.writeFile(projectJsonPath(project.id), JSON.stringify(project, null, 2), 'utf-8')
+  const filePath = projectJsonPath(project.id)
+  await withWriteLock(filePath, () => atomicWriteJson(filePath, project))
 }
 
 export async function createProject(title: string, description = ''): Promise<Project> {
@@ -243,9 +256,9 @@ export async function readShot(projectId: string, shotId: string): Promise<Shot>
 }
 
 export async function writeShot(projectId: string, shot: Shot): Promise<void> {
-  await ensureDir(shotDir(projectId, shot.id))
   const normalized: Shot = normalizeShot(shot)
-  await fs.writeFile(shotJsonPath(projectId, shot.id), JSON.stringify(normalized, null, 2), 'utf-8')
+  const filePath = shotJsonPath(projectId, shot.id)
+  await withWriteLock(filePath, () => atomicWriteJson(filePath, normalized))
 }
 
 export async function readAllShots(projectId: string): Promise<Shot[]> {
@@ -378,19 +391,22 @@ export async function updateShot(
   shotId: string,
   updates: Partial<Shot>
 ): Promise<Shot> {
-  const shot = await readShot(projectId, shotId)
-  const updated: Shot = {
-    ...shot,
-    ...updates,
-    id: shot.id,
-    project_id: shot.project_id,
-    created_at: shot.created_at,
-    reference_ids: updates.reference_ids ?? shot.reference_ids ?? [],
-    generation_context: normalizeGenerationContext(updates.generation_context ?? shot.generation_context),
-    updated_at: new Date().toISOString(),
-  }
-  await writeShot(projectId, updated)
-  return updated
+  const filePath = shotJsonPath(projectId, shotId)
+  return withWriteLock(filePath, async () => {
+    const shot = await readShot(projectId, shotId)
+    const updated: Shot = {
+      ...shot,
+      ...updates,
+      id: shot.id,
+      project_id: shot.project_id,
+      created_at: shot.created_at,
+      reference_ids: updates.reference_ids ?? shot.reference_ids ?? [],
+      generation_context: normalizeGenerationContext(updates.generation_context ?? shot.generation_context),
+      updated_at: new Date().toISOString(),
+    }
+    await atomicWriteJson(filePath, normalizeShot(updated))
+    return updated
+  })
 }
 
 function buildVersionFilename(project: Project, shot: Shot, version: number, extension: string) {
@@ -440,45 +456,48 @@ export async function saveMediaVersion(
     height?: number
   }
 ): Promise<number> {
-  const project = await readProject(projectId)
-  const shot = await readShot(projectId, shotId)
-  const nextVersion = shot.versions.length > 0 ? Math.max(...shot.versions.map((v) => v.version)) + 1 : 1
-  const filename = buildVersionFilename(project, shot, nextVersion, meta.extension)
-  const filePath = path.join(shotDir(projectId, shotId), filename)
+  const shotJson = shotJsonPath(projectId, shotId)
+  return withWriteLock(shotJson, async () => {
+    const project = await readProject(projectId)
+    const shot = await readShot(projectId, shotId)
+    const nextVersion = shot.versions.length > 0 ? Math.max(...shot.versions.map((v) => v.version)) + 1 : 1
+    const filename = buildVersionFilename(project, shot, nextVersion, meta.extension)
+    const filePath = path.join(shotDir(projectId, shotId), filename)
 
-  await fs.writeFile(filePath, mediaBuffer)
+    await fs.writeFile(filePath, mediaBuffer)
 
-  let posterFilename: string | undefined
-  if (meta.posterBuffer && meta.posterExtension) {
-    posterFilename = buildPosterFilename(project, shot, nextVersion, meta.posterExtension)
-    await fs.writeFile(path.join(shotDir(projectId, shotId), posterFilename), meta.posterBuffer)
-  }
+    let posterFilename: string | undefined
+    if (meta.posterBuffer && meta.posterExtension) {
+      posterFilename = buildPosterFilename(project, shot, nextVersion, meta.posterExtension)
+      await fs.writeFile(path.join(shotDir(projectId, shotId), posterFilename), meta.posterBuffer)
+    }
 
-  const versionEntry: Shot['versions'][0] = {
-    version: nextVersion,
-    filename,
-    generated_at: new Date().toISOString(),
-    model: meta.model,
-    media_type: meta.media_type ?? 'image',
-    mime: meta.mime,
-    poster_filename: posterFilename,
-    duration_ms: meta.duration_ms,
-    provider: meta.provider,
-    provider_job_id: meta.provider_job_id,
-    status: meta.status ?? 'completed',
-    seed: meta.seed ?? null,
-    source: meta.source ?? 'generated',
-    width: meta.width,
-    height: meta.height,
-    steps: meta.steps,
-  }
+    const versionEntry: Shot['versions'][0] = {
+      version: nextVersion,
+      filename,
+      generated_at: new Date().toISOString(),
+      model: meta.model,
+      media_type: meta.media_type ?? 'image',
+      mime: meta.mime,
+      poster_filename: posterFilename,
+      duration_ms: meta.duration_ms,
+      provider: meta.provider,
+      provider_job_id: meta.provider_job_id,
+      status: meta.status ?? 'completed',
+      seed: meta.seed ?? null,
+      source: meta.source ?? 'generated',
+      width: meta.width,
+      height: meta.height,
+      steps: meta.steps,
+    }
 
-  shot.versions.push(versionEntry)
-  shot.current_version = nextVersion
-  shot.updated_at = new Date().toISOString()
-  await writeShot(projectId, shot)
+    shot.versions.push(versionEntry)
+    shot.current_version = nextVersion
+    shot.updated_at = new Date().toISOString()
+    await atomicWriteJson(shotJson, normalizeShot(shot))
 
-  return nextVersion
+    return nextVersion
+  })
 }
 
 export async function saveImageVersion(
@@ -506,6 +525,53 @@ export async function saveImageVersion(
     steps: meta.steps,
     width: meta.width,
     height: meta.height,
+  })
+}
+
+export async function deleteShotVersion(
+  projectId: string,
+  shotId: string,
+  version: number
+): Promise<Shot> {
+  const shotJson = shotJsonPath(projectId, shotId)
+  return withWriteLock(shotJson, async () => {
+    const shot = await readShot(projectId, shotId)
+    const target = shot.versions.find((item) => item.version === version)
+    if (!target) throw new Error('VERSION_NOT_FOUND')
+
+    const baseDir = path.resolve(shotDir(projectId, shotId))
+    const removeManagedFile = async (filename: string | undefined) => {
+      if (!filename) return
+      const filePath = path.resolve(path.join(baseDir, filename))
+      const relative = path.relative(baseDir, filePath)
+      // 中文说明：版本记录里的文件名也要做目录限制，防止异常数据删除镜头目录之外的文件。
+      if (relative.startsWith('..') || path.isAbsolute(relative)) return
+      await fs.rm(filePath, { force: true })
+    }
+
+    await removeManagedFile(target.filename)
+    await removeManagedFile(target.poster_filename)
+
+    const remaining = shot.versions.filter((item) => item.version !== version)
+    const latestVersion = remaining.length > 0
+      ? Math.max(...remaining.map((item) => item.version))
+      : 0
+
+    shot.versions = remaining
+    if (shot.current_version === version) {
+      shot.current_version = latestVersion
+    }
+    if (shot.approved_version === version) {
+      shot.approved_version = 0
+      if (shot.review_status === 'approved') shot.review_status = latestVersion > 0 ? 'review' : 'todo'
+      if (shot.task_status === 'done') shot.task_status = latestVersion > 0 ? 'submitted' : 'todo'
+    }
+    if (shot.current_version > 0 && !remaining.some((item) => item.version === shot.current_version)) {
+      shot.current_version = latestVersion
+    }
+    shot.updated_at = new Date().toISOString()
+    await atomicWriteJson(shotJson, normalizeShot(shot))
+    return normalizeShot(shot)
   })
 }
 
@@ -559,8 +625,18 @@ export async function readGlobalEntities(): Promise<GlobalEntities> {
 }
 
 export async function writeGlobalEntities(data: GlobalEntities): Promise<void> {
-  await fs.mkdir(path.dirname(globalEntitiesPath()), { recursive: true })
-  await fs.writeFile(globalEntitiesPath(), JSON.stringify(data, null, 2), 'utf-8')
+  const filePath = globalEntitiesPath()
+  await withWriteLock(filePath, () => atomicWriteJson(filePath, data))
+}
+
+export async function updateGlobalEntities<T>(action: (entities: GlobalEntities) => Promise<T> | T): Promise<T> {
+  const filePath = globalEntitiesPath()
+  return withWriteLock(filePath, async () => {
+    const entities = await readGlobalEntities()
+    const result = await action(entities)
+    await atomicWriteJson(filePath, entities)
+    return result
+  })
 }
 
 export async function readGlobalRefs(): Promise<RefAsset[]> {
@@ -573,6 +649,28 @@ export async function readGlobalRefs(): Promise<RefAsset[]> {
 }
 
 export async function writeGlobalRefs(refs: RefAsset[]): Promise<void> {
-  await fs.mkdir(globalRefsDir(), { recursive: true })
-  await fs.writeFile(globalRefsJson(), JSON.stringify(refs, null, 2), 'utf-8')
+  const filePath = globalRefsJson()
+  await withWriteLock(filePath, () => atomicWriteJson(filePath, refs))
+}
+
+export async function updateGlobalRefs<T>(action: (refs: RefAsset[]) => Promise<T> | T): Promise<T> {
+  const filePath = globalRefsJson()
+  return withWriteLock(filePath, async () => {
+    const refs = await readGlobalRefs()
+    const result = await action(refs)
+    await atomicWriteJson(filePath, refs)
+    return result
+  })
+}
+
+export async function withProjectWriteLock<T>(projectId: string, action: () => Promise<T>) {
+  return withWriteLock(projectJsonPath(projectId), action)
+}
+
+export async function withGlobalEntitiesWriteLock<T>(action: () => Promise<T>) {
+  return withWriteLock(globalEntitiesPath(), action)
+}
+
+export async function withGlobalRefsWriteLock<T>(action: () => Promise<T>) {
+  return withWriteLock(globalRefsJson(), action)
 }

@@ -13,6 +13,7 @@ export type BackupReason =
   | 'project_delete'
   | 'shot_create'
   | 'shot_delete'
+  | 'shot_version_delete'
   | 'shot_reorder'
   | 'shot_table_commit'
   | 'shot_assignment'

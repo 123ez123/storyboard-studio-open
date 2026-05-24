@@ -276,6 +276,61 @@ export async function imagesRoutes(fastify: FastifyInstance) {
     }
   )
 
+  fastify.delete<{ Params: { id: string; shotId: string; version: string } }>(
+    '/projects/:id/shots/:shotId/versions/:version',
+    async (request, reply) => {
+      try {
+        const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+        if (!user) return reply
+        const version = parseInt(request.params.version, 10)
+        if (!Number.isFinite(version) || version <= 0) {
+          return reply.code(400).send({ error: 'INVALID_VERSION', message: '版本号不正确' })
+        }
+        await createBackup({
+          reason: 'shot_version_delete',
+          projectId: request.params.id,
+          user,
+          note: `删除镜头版本 v${version} 前自动创建恢复点`,
+        })
+        const shot = await fsService.deleteShotVersion(request.params.id, request.params.shotId, version)
+        broadcast('shot:updated', { project_id: request.params.id, shot_id: request.params.shotId })
+        recordSystemLog({
+          request,
+          user,
+          level: 'warn',
+          category: 'shot',
+          action: 'delete_shot_version',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '删除镜头版本成功',
+          cn_message: `${user.name} 删除了镜头版本 v${version}。`,
+          detail: {
+            deleted_version: version,
+            next_current_version: shot.current_version,
+          },
+        })
+        return { shot }
+      } catch (err) {
+        const message = err instanceof Error && err.message === 'VERSION_NOT_FOUND'
+          ? '版本不存在'
+          : err instanceof Error ? err.message : '删除版本失败'
+        recordSystemLog({
+          request,
+          level: 'error',
+          category: 'shot',
+          action: 'delete_shot_version',
+          result: 'failed',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '删除镜头版本失败',
+          raw_error: err,
+        })
+        return reply.code(message === '版本不存在' ? 404 : 500).send({ error: 'DELETE_VERSION_FAILED', message })
+      }
+    }
+  )
+
   fastify.patch<{ Params: { id: string; shotId: string; version: string } }>(
     '/projects/:id/shots/:shotId/approve/:version',
     async (request, reply) => {

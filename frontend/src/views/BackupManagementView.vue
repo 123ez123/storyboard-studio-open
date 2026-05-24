@@ -242,6 +242,7 @@ const REASON_LABELS: Record<BackupReason, string> = {
   project_delete: '项目删除',
   shot_create: '新建镜头',
   shot_delete: '删除镜头',
+  shot_version_delete: '删除镜头版本',
   shot_reorder: '镜头排序',
   shot_table_commit: '提交分镜表格',
   shot_assignment: '任务分配',

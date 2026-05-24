@@ -587,6 +587,13 @@ export const useProjectStore = defineStore('project', () => {
     return shot
   }
 
+  async function deleteShotVersion(shotId: string, version: number) {
+    if (!currentProject.value) return
+    const { shot } = await shotsApi.deleteVersion(currentProject.value.id, shotId, version)
+    replaceShotLocally(shot)
+    return shot
+  }
+
   async function reorderShots(newOrder: string[]) {
     if (!currentProject.value) return
     await projectsApi.reorder(currentProject.value.id, newOrder)
@@ -676,6 +683,7 @@ export const useProjectStore = defineStore('project', () => {
     saveShotSketch,
     inpaintShot,
     approveVersion,
+    deleteShotVersion,
     reorderShots,
     getVersionByNumber,
     getCurrentVersion,
