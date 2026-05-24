@@ -1,6 +1,5 @@
 import { config } from '../config.js'
 import {
-  createHttpVideoProvider,
   createPlaceholderProvider,
   createRunningHubVideoProvider,
   type GenerateVideoOptions,
@@ -8,16 +7,19 @@ import {
   type VideoAspectRatio,
   type VideoGenerateMode,
   type VideoModel,
+  type VideoResolution,
   type VideoProvider,
 } from './video-providers/index.js'
 
-function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined) {
-  if (aspectRatio === '9:16') return { width: 720, height: 1280 }
-  if (aspectRatio === '1:1') return { width: 1024, height: 1024 }
-  if (aspectRatio === '4:3') return { width: 1024, height: 768 }
-  if (aspectRatio === '3:4') return { width: 768, height: 1024 }
-  if (aspectRatio === '21:9') return { width: 1280, height: 548 }
-  return { width: 1280, height: 720 }
+function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined, resolution: VideoResolution | undefined) {
+  const longEdge = resolution === '1080p' ? 1920 : resolution === '480p' ? 854 : 1280
+  const shortEdge = resolution === '1080p' ? 1080 : resolution === '480p' ? 480 : 720
+  if (aspectRatio === '9:16') return { width: shortEdge, height: longEdge }
+  if (aspectRatio === '1:1') return { width: shortEdge, height: shortEdge }
+  if (aspectRatio === '4:3') return { width: Math.round(shortEdge * 4 / 3), height: shortEdge }
+  if (aspectRatio === '3:4') return { width: shortEdge, height: Math.round(shortEdge * 4 / 3) }
+  if (aspectRatio === '21:9') return { width: longEdge, height: Math.round(longEdge * 9 / 21) }
+  return { width: longEdge, height: shortEdge }
 }
 
 function decodeDataUrl(dataUrl: string) {
@@ -31,38 +33,8 @@ function decodeDataUrl(dataUrl: string) {
 
 function createProviderMap(): Record<VideoModel, VideoProvider> {
   return {
-    seedance: createHttpVideoProvider({
-      provider: 'seedance',
-      baseUrl: config.video.seedanceBaseUrl,
-      apiKey: config.video.seedanceApiKey,
-      pollIntervalMs: config.video.seedancePollIntervalMs,
-    }),
-    kling: createHttpVideoProvider({
-      provider: 'kling',
-      baseUrl: config.video.klingBaseUrl,
-      apiKey: config.video.klingApiKey,
-      pollIntervalMs: config.video.klingPollIntervalMs,
-    }),
-    vidu: createHttpVideoProvider({
-      provider: 'vidu',
-      baseUrl: config.video.viduBaseUrl,
-      apiKey: config.video.viduApiKey,
-      pollIntervalMs: config.video.viduPollIntervalMs,
-    }),
-    hailuo: createHttpVideoProvider({
-      provider: 'hailuo',
-      baseUrl: config.video.hailuoBaseUrl,
-      apiKey: config.video.hailuoApiKey,
-      pollIntervalMs: config.video.hailuoPollIntervalMs,
-    }),
-    ltx_studio: createHttpVideoProvider({
-      provider: 'ltx_studio',
-      baseUrl: config.video.ltxStudioBaseUrl,
-      apiKey: config.video.ltxStudioApiKey,
-      pollIntervalMs: config.video.ltxStudioPollIntervalMs,
-    }),
-    runninghub_seedance: createRunningHubVideoProvider('runninghub_seedance'),
-    runninghub_seedance_fast: createRunningHubVideoProvider('runninghub_seedance_fast'),
+    runninghub_ltx_23: createRunningHubVideoProvider('runninghub_ltx_23'),
+    runninghub_seedance_15_fast: createRunningHubVideoProvider('runninghub_seedance_15_fast'),
   }
 }
 
@@ -110,7 +82,7 @@ export async function generateVideo(options: GenerateVideoOptions): Promise<Gene
     ? await fetchBinary(resolved.posterUrl)
     : decodeDataUrl(options.startImage.dataUrl)
 
-  const fallbackSize = inferVideoDimensions(options.aspectRatio)
+  const fallbackSize = inferVideoDimensions(options.aspectRatio, options.resolution)
 
   return {
     buffer: video.buffer,
@@ -127,4 +99,4 @@ export async function generateVideo(options: GenerateVideoOptions): Promise<Gene
   }
 }
 
-export type { GenerateVideoOptions, VideoAspectRatio, VideoGenerateMode, VideoModel } from './video-providers/index.js'
+export type { GenerateVideoOptions, VideoAspectRatio, VideoGenerateMode, VideoModel, VideoResolution } from './video-providers/index.js'

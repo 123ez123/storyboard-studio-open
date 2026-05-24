@@ -5,15 +5,11 @@ export interface VideoProviderImageInput {
 }
 
 export type VideoModel =
-  | 'seedance'
-  | 'kling'
-  | 'vidu'
-  | 'hailuo'
-  | 'ltx_studio'
-  | 'runninghub_seedance'
-  | 'runninghub_seedance_fast'
+  | 'runninghub_ltx_23'
+  | 'runninghub_seedance_15_fast'
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | 'adaptive'
+export type VideoResolution = '480p' | '720p' | '1080p'
 
 export interface GenerateVideoOptions {
   model: VideoModel
@@ -24,6 +20,7 @@ export interface GenerateVideoOptions {
   referenceImages?: VideoProviderImageInput[]
   duration?: number
   aspectRatio?: VideoAspectRatio
+  resolution?: VideoResolution
   seed?: number
 }
 

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { projectsApi } from '@/api/projects'
-import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGenerateModel } from '@/api/shots'
+import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGenerateModel, type VideoResolution } from '@/api/shots'
 import { aiApi } from '@/api/ai'
 import { entitiesApi } from '@/api/entities'
 import { useTaskStore } from '@/stores/taskStore'
@@ -510,6 +510,7 @@ export const useProjectStore = defineStore('project', () => {
     materials?: MaterialSource[]
     duration?: number
     aspect_ratio?: VideoAspectRatio
+    resolution?: VideoResolution
     seed?: number
   }) {
     if (!currentProject.value) return

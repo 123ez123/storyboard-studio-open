@@ -7,6 +7,7 @@ export type {
   VideoAspectRatio,
   VideoGenerateMode,
   VideoModel,
+  VideoResolution,
   VideoProvider,
   VideoProviderResolvedResult,
   VideoProviderSubmitResult,

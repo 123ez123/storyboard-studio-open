@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { config } from '../config.js'
 import { enqueueTask } from '../queue/queue.js'
 import type { MaterialSource } from '../types/index.js'
-import type { VideoAspectRatio, VideoGenerateMode, VideoModel } from '../services/videoGenerator.js'
+import type { VideoAspectRatio, VideoGenerateMode, VideoModel, VideoResolution } from '../services/videoGenerator.js'
 import { ensureShotEditLock } from '../services/shotLockGuard.js'
 import { recordSystemLog } from '../services/systemLog.js'
 
@@ -20,6 +20,7 @@ export async function videosRoutes(fastify: FastifyInstance) {
       materials?: MaterialSource[]
       duration?: number
       aspect_ratio?: VideoAspectRatio
+      resolution?: VideoResolution
       seed?: number
     }
   }>(

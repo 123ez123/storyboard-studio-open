@@ -273,11 +273,13 @@ export interface ShotVersion {
     | 'ltx_studio'
     | 'runninghub_seedance'
     | 'runninghub_seedance_fast'
+    | 'runninghub_ltx_23'
+    | 'runninghub_seedance_15_fast'
   media_type?: 'image' | 'video'
   mime?: string
   poster_filename?: string
   duration_ms?: number
-  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio' | 'runninghub_seedance' | 'runninghub_seedance_fast'
+  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio' | 'runninghub_seedance' | 'runninghub_seedance_fast' | 'runninghub_ltx_23' | 'runninghub_seedance_15_fast'
   provider_job_id?: string
   status?: 'completed' | 'processing' | 'failed'
   seed?: number | null
@@ -412,4 +414,6 @@ export const MODEL_LABELS: Record<string, string> = {
   vidu: 'Vidu',
   hailuo: '海螺',
   blender: 'Blender',
+  runninghub_ltx_23: 'RH LTX 2.3',
+  runninghub_seedance_15_fast: 'RH Seedance 1.5 Fast',
 }

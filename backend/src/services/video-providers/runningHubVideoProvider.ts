@@ -7,8 +7,8 @@ import {
 import type { GenerateVideoOptions, VideoProvider, VideoProviderResolvedResult, VideoProviderSubmitResult } from './types.js'
 
 const RUNNINGHUB_VIDEO_ENDPOINTS: Partial<Record<GenerateVideoOptions['model'], string>> = {
-  runninghub_seedance: '/openapi/v2/rhart-video/sparkvideo-2.0/image-to-video',
-  runninghub_seedance_fast: '/openapi/v2/rhart-video/sparkvideo-2.0-fast/image-to-video',
+  runninghub_ltx_23: '/openapi/v2/rhart-video/ltx-2.3/image-to-video',
+  runninghub_seedance_15_fast: '/openapi/v2/seedance-v1.5-pro/image-to-video-fast',
 }
 
 function decodeDataUrl(dataUrl: string) {
@@ -20,19 +20,61 @@ function decodeDataUrl(dataUrl: string) {
   }
 }
 
-function normalizeDuration(duration?: number) {
+function clampDuration(duration: number | undefined, min: number, max: number) {
   const value = Math.round(duration ?? 5)
-  return String(Math.min(15, Math.max(4, value)))
+  return Math.min(max, Math.max(min, value))
 }
 
-function normalizeRatio(ratio?: GenerateVideoOptions['aspectRatio']) {
+function normalizeSeedanceRatio(ratio?: GenerateVideoOptions['aspectRatio']) {
   return ratio ?? 'adaptive'
 }
 
-function buildResolution() {
-  const value = config.runningHub.videoResolution
-  if (['480p', '720p', 'native1080p', '1080p', '2k', '4k'].includes(value)) return value
-  return '720p'
+function normalizeSeedanceResolution(resolution?: GenerateVideoOptions['resolution']) {
+  return resolution === '1080p' ? '1080p' : '720p'
+}
+
+function normalizeLtxResolutionLabel(resolution?: GenerateVideoOptions['resolution']) {
+  if (resolution === '1080p') return '1080p'
+  if (resolution === '720p') return '720p'
+  return '480p'
+}
+
+function normalizeLtxRatioLabel(ratio?: GenerateVideoOptions['aspectRatio']) {
+  return ratio === '9:16' ? '9:16' : '16:9'
+}
+
+function buildRunningHubVideoPayload(
+  provider: GenerateVideoOptions['model'],
+  options: GenerateVideoOptions,
+  firstFrameUrl: string,
+  lastFrameUrl?: string
+) {
+  if (provider === 'runninghub_ltx_23') {
+    // 中文说明：文档里写的是工作流节点字段“98##image”等，但接口实际校验要求标准字段名。
+    // 这里按 RunningHub 返回的错误提示改为 imageUrl/prompt/resolution/aspectRatio/duration。
+    return {
+      imageUrl: firstFrameUrl,
+      prompt: options.prompt,
+      resolution: normalizeLtxResolutionLabel(options.resolution),
+      aspectRatio: normalizeLtxRatioLabel(options.aspectRatio),
+      duration: clampDuration(options.duration, 5, 20),
+    }
+  }
+
+  // 中文说明：Seedance 1.5 Fast 支持首帧和可选尾帧，分辨率/比例/时长都按文档枚举收口。
+  const payload: Record<string, unknown> = {
+    prompt: options.prompt,
+    firstImageUrl: firstFrameUrl,
+    aspectRatio: normalizeSeedanceRatio(options.aspectRatio),
+    duration: String(clampDuration(options.duration, 4, 12)),
+    resolution: normalizeSeedanceResolution(options.resolution),
+    generateAudio: config.runningHub.videoGenerateAudio ? 'true' : 'false',
+    cameraFixed: 'false',
+  }
+  if (lastFrameUrl) {
+    payload.lastImageUrl = lastFrameUrl
+  }
+  return payload
 }
 
 async function uploadVideoInput(image: GenerateVideoOptions['startImage'], signal?: AbortSignal) {
@@ -58,25 +100,8 @@ export function createRunningHubVideoProvider(provider: GenerateVideoOptions['mo
         ? await uploadVideoInput(options.endImage)
         : null
 
-      // 中文说明：视频也走 RunningHub 异步任务，先上传首帧/尾帧，再提交标准模型任务。
-      const payload: Record<string, unknown> = {
-        prompt: options.prompt,
-        resolution: buildResolution(),
-        duration: normalizeDuration(options.duration),
-        firstFrameUrl: firstFrame.downloadUrl,
-        generateAudio: config.runningHub.videoGenerateAudio,
-        ratio: normalizeRatio(options.aspectRatio),
-        realPersonMode: config.runningHub.videoRealPersonMode,
-        returnLastFrame: false,
-        seed: options.seed ?? -1,
-      }
-
-      if (lastFrame) {
-        payload.lastFrameUrl = lastFrame.downloadUrl
-      }
-      if (config.runningHub.videoRealPersonMode) {
-        payload.conversionSlots = lastFrame ? ['all'] : ['firstFrameUrl']
-      }
+      // 中文说明：视频也走 RunningHub 异步任务，先上传首帧/尾帧，再按不同模型组装参数。
+      const payload = buildRunningHubVideoPayload(provider, options, firstFrame.downloadUrl, lastFrame?.downloadUrl)
 
       const submitted = await submitRunningHubTask(endpoint, payload)
       return {

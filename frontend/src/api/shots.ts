@@ -2,15 +2,11 @@ import client from './client'
 import type { MaterialSource, ReferenceMode, Shot, ShotType } from '@/types'
 
 export type VideoGenerateModel =
-  | 'seedance'
-  | 'kling'
-  | 'vidu'
-  | 'hailuo'
-  | 'ltx_studio'
-  | 'runninghub_seedance'
-  | 'runninghub_seedance_fast'
+  | 'runninghub_ltx_23'
+  | 'runninghub_seedance_15_fast'
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | 'adaptive'
+export type VideoResolution = '480p' | '720p' | '1080p'
 
 export interface BlenderWorkspaceResult {
   workspacePath: string
@@ -19,7 +15,14 @@ export interface BlenderWorkspaceResult {
   contextPath: string
   scriptPath: string
   blendPath: string
+  backupPath?: string
   opened?: boolean
+  executable?: string
+  message: string
+}
+
+export interface BlenderStatusResult {
+  configured: boolean
   executable?: string
   message: string
 }
@@ -54,6 +57,11 @@ export interface BlenderOutputStatus {
 }
 
 export const shotsApi = {
+  getBlenderStatus: () =>
+    client
+      .get<BlenderStatusResult>('/tools/blender/status')
+      .then((r) => r.data),
+
   list: (projectId: string) =>
     client.get<Shot[]>(`/projects/${projectId}/shots`).then((r) => r.data),
 
@@ -166,6 +174,7 @@ export const shotsApi = {
       materials?: MaterialSource[]
       duration?: number
       aspect_ratio?: VideoAspectRatio
+      resolution?: VideoResolution
       seed?: number
     }
   ) =>
@@ -186,6 +195,11 @@ export const shotsApi = {
   prepareBlender: (projectId: string, shotId: string) =>
     client
       .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/prepare`)
+      .then((r) => r.data),
+
+  rebuildBlender: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/rebuild`)
       .then((r) => r.data),
 
   openBlender: (projectId: string, shotId: string) =>
