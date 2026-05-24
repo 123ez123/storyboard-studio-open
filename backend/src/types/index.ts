@@ -65,6 +65,7 @@ export interface ShotTableRow {
     asset_variant_id?: string
   }>
   prompt: string
+  video_prompt?: string
   reference_asset_ids: string[]
   asset_catalog_file_ids?: string[]
   asset_binding_status?: AssetBindingStatus
@@ -132,6 +133,7 @@ export interface ShotGenerationContext {
     materials: MaterialSource[]
   }
   video: {
+    prompt?: string
     start?: MaterialSource
     end?: MaterialSource
     materials: MaterialSource[]

@@ -205,7 +205,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, nextTick, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTaskStore } from '@/stores/taskStore'
 import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot } from '@/types'
@@ -285,6 +285,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'activate-slot': [slot: ActiveSlot]
+  'update-prompt': [prompt: string]
   'update-start': [material: MaterialSource | undefined]
   'update-end': [material: MaterialSource | undefined]
   'update-materials': [materials: MaterialSource[]]
@@ -298,6 +299,7 @@ const aspectRatio = ref<VideoAspectRatio>('adaptive')
 const resolution = ref<VideoResolution>('720p')
 const duration = ref(5)
 const prompt = ref('')
+let promptSaveTimer: number | null = null
 const submitting = ref(false)
 const error = ref('')
 const promptInput = ref<HTMLTextAreaElement | null>(null)
@@ -393,6 +395,21 @@ const requestMode = computed<VideoGenerateMode>(() =>
 )
 
 watch(model, syncModelLimits)
+
+watch(
+  () => props.shot.id,
+  () => {
+    prompt.value = props.shot.generation_context?.video.prompt ?? ''
+  },
+  { immediate: true }
+)
+
+watch(
+  () => props.shot.generation_context?.video.prompt,
+  (next) => {
+    if (next !== undefined && next !== prompt.value) prompt.value = next
+  }
+)
 
 function syncModelLimits() {
   if (model.value === 'runninghub_ltx_23') {
@@ -518,6 +535,7 @@ function assignVersionByClick(version: number) {
 
 function handlePromptInput(event: Event) {
   const input = event.target as HTMLTextAreaElement
+  schedulePromptSave()
   const cursor = input.selectionStart ?? prompt.value.length
   const before = prompt.value.slice(0, cursor)
   const match = before.match(/(^|\s)@([^\s@]*)$/)
@@ -625,6 +643,7 @@ function insertMention(option: MentionOption) {
   const cursor = input?.selectionStart ?? prompt.value.length
   const start = mentionStart.value >= 0 ? mentionStart.value : cursor
   prompt.value = `${prompt.value.slice(0, start)}@${option.label} ${prompt.value.slice(cursor)}`
+  schedulePromptSave()
   mentionOpen.value = false
   mentionStart.value = -1
   mentionQuery.value = ''
@@ -644,7 +663,7 @@ async function handleGenerate() {
     await store.generateShotVideo(props.shot.id, {
       model: model.value,
       mode: requestMode.value,
-      prompt: prompt.value || props.shot.prompt,
+      prompt: prompt.value || props.shot.generation_context?.video.prompt || props.shot.prompt,
       start_material: startMaterial.value,
       end_material: endFrameEnabled.value ? endMaterial.value : undefined,
       materials: videoMaterials.value,
@@ -652,11 +671,25 @@ async function handleGenerate() {
       aspect_ratio: aspectRatio.value,
       resolution: resolution.value,
     })
-    prompt.value = ''
   } catch (err) {
     error.value = err instanceof Error ? err.message : '视频生成失败'
   } finally {
     submitting.value = false
   }
 }
+
+function schedulePromptSave() {
+  if (props.readonly) return
+  if (promptSaveTimer) window.clearTimeout(promptSaveTimer)
+  promptSaveTimer = window.setTimeout(() => {
+    emit('update-prompt', prompt.value)
+  }, 450)
+}
+
+onUnmounted(() => {
+  if (promptSaveTimer) {
+    window.clearTimeout(promptSaveTimer)
+    emit('update-prompt', prompt.value)
+  }
+})
 </script>

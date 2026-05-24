@@ -10,6 +10,7 @@ import {
   openBlenderOutputFolder,
   openBlenderForShot,
   prepareBlenderWorkspace,
+  rebuildBlenderWorkspace,
 } from '../services/blenderBridge.js'
 
 export async function blenderRoutes(fastify: FastifyInstance) {
@@ -30,6 +31,34 @@ export async function blenderRoutes(fastify: FastifyInstance) {
       } catch (err) {
         const message = err instanceof Error ? err.message : '创建 Blender 工作目录失败'
         return reply.code(500).send({ error: 'BLENDER_PREPARE_FAILED', message })
+      }
+    }
+  )
+
+  fastify.post<{ Params: { id: string; shotId: string } }>(
+    '/projects/:id/shots/:shotId/blender/rebuild',
+    async (request, reply) => {
+      const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
+      if (!user) return reply
+      try {
+        const workspace = await rebuildBlenderWorkspace(request.params.id, request.params.shotId)
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'system',
+          action: 'rebuild_blender_workspace',
+          result: 'success',
+          project_id: request.params.id,
+          shot_id: request.params.shotId,
+          message: '重建 Blender 工程准备完成',
+          cn_message: workspace.message,
+          detail: { workspace_path: workspace.workspacePath, backup_path: workspace.backupPath },
+        })
+        return workspace
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '重建 Blender 工程失败'
+        return reply.code(500).send({ error: 'BLENDER_REBUILD_FAILED', message })
       }
     }
   )

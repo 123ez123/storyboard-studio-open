@@ -89,7 +89,7 @@ function normalizeCustomShotCode(value: string | undefined) {
 function createDefaultGenerationContext(): ShotGenerationContext {
   return {
     image: { materials: [] },
-    video: { materials: [] },
+    video: { prompt: '', materials: [] },
   }
 }
 
@@ -99,6 +99,7 @@ function normalizeGenerationContext(value: Shot['generation_context'] | undefine
       materials: value?.image?.materials ?? [],
     },
     video: {
+      prompt: value?.video?.prompt ?? '',
       start: value?.video?.start,
       end: value?.video?.end,
       materials: value?.video?.materials ?? [],
@@ -181,6 +182,23 @@ const defaultSettings: ProjectSettings = {
   project_code: 'project',
 }
 
+function projectThumbnailFromShot(projectId: string, shotId: string, shot: Shot) {
+  if (shot.current_version <= 0) return undefined
+  const current = shot.versions.find((item) => item.version === shot.current_version)
+  if (!current) return undefined
+
+  // 中文说明：首页项目封面只能显示图片。当前版本如果是视频，就优先用视频海报；没有海报再回退到最近一张图片版本。
+  if ((current.media_type ?? 'image') === 'video') {
+    if (current.poster_filename) return `/images/${projectId}/${shotId}/${current.poster_filename}`
+    const latestImage = [...shot.versions]
+      .filter((item) => (item.media_type ?? 'image') === 'image' && item.status !== 'failed')
+      .sort((left, right) => right.version - left.version)[0]
+    return latestImage ? `/images/${projectId}/${shotId}/${latestImage.filename}` : undefined
+  }
+
+  return `/images/${projectId}/${shotId}/${current.filename}`
+}
+
 export async function listProjects(): Promise<ProjectSummary[]> {
   await ensureDir(PROJECTS_DIR)
   const entries = await fs.readdir(PROJECTS_DIR, { withFileTypes: true })
@@ -195,10 +213,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
       if (firstShotId) {
         try {
           const shot = await readShot(entry.name, firstShotId)
-          if (shot.current_version > 0) {
-            const current = shot.versions.find((item) => item.version === shot.current_version)
-            if (current) thumbnail = `/images/${proj.id}/${firstShotId}/${current.filename}`
-          }
+          thumbnail = projectThumbnailFromShot(proj.id, firstShotId, shot)
         } catch {
           // ignore missing shot
         }

@@ -4,8 +4,11 @@
   "scripts": {
     "dev:backend": "cd backend && npm run dev",
     "dev:frontend": "cd frontend && npm run dev",
+    "dev:frontend-react": "cd frontend-react && npm run dev",
     "install:all": "cd backend && npm install && cd ../frontend && npm install",
+    "install:v2": "cd frontend-react && npm install",
     "build": "cd frontend && npm run build",
+    "build:v2": "cd frontend-react && npm run build",
     "start": "cd backend && npm start"
   },
   "dependencies": {

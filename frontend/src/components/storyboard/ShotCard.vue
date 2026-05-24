@@ -2,9 +2,19 @@
   <div
     class="card-hover group relative overflow-hidden cursor-default"
     :class="reviewFrameClass"
+    @pointerenter="playVideo"
+    @mouseover="playVideo"
+    @mouseleave="pauseVideo"
   >
     <!-- 图片区 -->
-    <div class="relative overflow-hidden bg-bg-base" style="aspect-ratio:16/9;">
+    <div
+      class="relative overflow-hidden bg-bg-base"
+      style="aspect-ratio:16/9;"
+      @pointerenter="playVideo"
+      @mouseenter="playVideo"
+      @mouseover="playVideo"
+      @mouseleave="pauseVideo"
+    >
       <!-- 生成中遮罩 -->
       <div v-if="isGenerating"
            class="glass-generating-overlay absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
@@ -22,9 +32,9 @@
              muted
              loop
              playsinline
-             preload="none"
-             @mouseenter="playVideo"
-             @mouseleave="pauseVideo"/>
+             preload="metadata"
+             @pointerenter="playVideo"
+             @mouseenter="playVideo"/>
       <img v-else-if="imageUrl && !imgError"
            :src="imageUrl" :alt="`镜头 ${index+1}`"
            class="w-full h-full object-cover"
@@ -304,15 +314,19 @@ function isVideo(ver: ShotVersion) {
 }
 
 async function playVideo() {
-  if (!videoEl.value) return
+  if (!videoEl.value || !isCurrentVideo.value) return
   try {
-    videoEl.value.currentTime = 0
-    await videoEl.value.play()
+    const el = videoEl.value
+    el.muted = true
+    if (el.paused) el.currentTime = 0
+    await el.play()
   } catch {}
 }
 
 function pauseVideo() {
-  videoEl.value?.pause()
+  if (!videoEl.value) return
+  videoEl.value.pause()
+  videoEl.value.currentTime = 0
 }
 </script>
 

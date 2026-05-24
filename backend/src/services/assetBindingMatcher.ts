@@ -136,6 +136,13 @@ function addFileId(ids: Set<string>, entity: AssetEntityDetail | undefined, vari
   if (fileId) ids.add(fileId)
 }
 
+function prependPromptMentions(prompt: string, names: string[]) {
+  const unique = Array.from(new Set(names.map((name) => name.trim()).filter(Boolean)))
+    .filter((name) => !prompt.includes(`@${name}`))
+  if (unique.length === 0) return prompt
+  return `参考${unique.map((name) => `@${name}`).join(' ')}。${prompt}`
+}
+
 export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities: ProjectEntities): BindResult {
   const catalog = listAssetEntities({ includeArchived: false })
   const characterAssets = catalog.filter((entity) => entity.type === 'character')
@@ -190,15 +197,22 @@ export function bindShotRowsToAssetCatalog(rows: ShotTableRow[], projectEntities
     }
 
     const fileIds = new Set(next.asset_catalog_file_ids)
+    const mentionNames: string[] = []
     addFileId(fileIds, matchedScene, next.scene_asset_variant_id)
+    if (matchedScene) mentionNames.push(matchedScene.display_name)
     for (const binding of next.character_bindings) {
-      addFileId(fileIds, catalog.find((entity) => entity.id === binding.asset_entity_id), binding.asset_variant_id)
+      const entity = catalog.find((item) => item.id === binding.asset_entity_id)
+      addFileId(fileIds, entity, binding.asset_variant_id)
+      if (entity) mentionNames.push(entity.display_name)
     }
     for (const propId of next.prop_ids) {
       const binding = next.prop_asset_bindings?.[propId]
-      addFileId(fileIds, catalog.find((entity) => entity.id === binding?.asset_entity_id), binding?.asset_variant_id)
+      const entity = catalog.find((item) => item.id === binding?.asset_entity_id)
+      addFileId(fileIds, entity, binding?.asset_variant_id)
+      if (entity) mentionNames.push(entity.display_name)
     }
     next.asset_catalog_file_ids = Array.from(fileIds)
+    next.prompt = prependPromptMentions(next.prompt, mentionNames)
     next.asset_binding_status = rowBoundCount > 0 || next.asset_catalog_file_ids.length > 0 ? 'auto' : 'unbound'
     next.asset_binding_note = next.asset_binding_status === 'auto'
       ? '系统根据资产名称、别名和变体自动预绑定，请人工确认。'

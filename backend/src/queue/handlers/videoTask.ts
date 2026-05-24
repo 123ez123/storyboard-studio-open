@@ -274,6 +274,7 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
         materials: shot.generation_context?.image.materials ?? [],
       },
       video: {
+        prompt: payload.body.prompt ?? shot.generation_context?.video.prompt ?? '',
         start: startSource,
         end: payload.body.mode === 'first-last-frame' ? endSource : undefined,
         materials: payload.body.materials ?? shot.generation_context?.video.materials ?? [],

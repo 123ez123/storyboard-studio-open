@@ -13,6 +13,7 @@ interface ParsedShot {
   description: string
   shot_type: ShotType
   prompt: string
+  dialogue: string
 }
 
 interface ScriptAnalysis {
@@ -26,10 +27,11 @@ interface ScriptAnalysis {
     shot_type: ShotType
     scene_name: string
     character_names: string[]
-    prop_names: string[]
-    prompt: string
-  }>
-}
+	    prop_names: string[]
+	    prompt: string
+	    video_prompt?: string
+	  }>
+	}
 
 
 export async function parseScript(
@@ -116,9 +118,10 @@ function getFallbackAnalysis(script: string): ScriptAnalysis {
           shot_type: 'wide',
           scene_name: '未知场景',
           character_names: [],
-          prop_names: [],
-          prompt: '动画分镜，全景定场镜头，电影感构图，专业灯光氛围',
-        },
+	          prop_names: [],
+	          prompt: '黑白手绘故事版，全景定场镜头，优先表现故事情绪、画面构图、主体位置、前中后景关系和明暗层次',
+	          video_prompt: '镜头从稳定的全景首帧开始，缓慢推进展示场景空间，环境光线轻微变化，保持电影感节奏。',
+	        },
       ],
     }
   }
@@ -135,9 +138,10 @@ function getFallbackAnalysis(script: string): ScriptAnalysis {
       shot_type: 'wide' as ShotType,
       scene_name: sceneName,
       character_names: [],
-      prop_names: [],
-      prompt: `动画分镜，画面内容：${p.slice(0, 100)}，电影感构图，专业灯光氛围`,
-    })),
+	      prop_names: [],
+	      prompt: `黑白手绘故事版，画面内容：${p.slice(0, 100)}，优先表现故事情绪、构图关系、主体位置、景别、视线引导和明暗层次`,
+	      video_prompt: `基于首帧画面，保持角色、场景和构图一致。镜头轻微推进或平移，人物保持自然细微动作，环境元素轻微运动，节奏稳定。`,
+	    })),
   }
 }
 
@@ -145,7 +149,8 @@ export function buildShotTableRow(
   analysisRow: ScriptAnalysis['rows'][0],
   projectCharacters: Character[],
   projectScenes: Scene[],
-  projectProps: Prop[]
+  projectProps: Prop[],
+  validReferenceIds?: Set<string>
 ): ShotTableRow {
   const scene = projectScenes.find((s) => s.name === analysisRow.scene_name)
   const characterBindings: CharacterBinding[] = analysisRow.character_names
@@ -171,15 +176,18 @@ export function buildShotTableRow(
     .filter((id): id is string => id !== undefined)
 
   const referenceAssetIds: string[] = []
-  if (scene?.asset_ids?.length) referenceAssetIds.push(scene.asset_ids[0])
+  const sceneAssetId = firstUsableAssetId(scene?.asset_ids, validReferenceIds)
+  if (sceneAssetId) referenceAssetIds.push(sceneAssetId)
   characterBindings.forEach((b) => {
     const char = projectCharacters.find((c) => c.id === b.character_id)
     const variant = char?.variants.find((v) => v.id === b.variant_id)
-    if (variant?.asset_ids?.length) referenceAssetIds.push(variant.asset_ids[0])
+    const assetId = firstUsableAssetId(variant?.asset_ids, validReferenceIds)
+    if (assetId) referenceAssetIds.push(assetId)
   })
   propIds.forEach((id) => {
     const prop = projectProps.find((p) => p.id === id)
-    if (prop?.asset_ids?.length) referenceAssetIds.push(prop.asset_ids[0])
+    const assetId = firstUsableAssetId(prop?.asset_ids, validReferenceIds)
+    if (assetId) referenceAssetIds.push(assetId)
   })
 
   const charCount = analysisRow.character_names.length
@@ -189,8 +197,21 @@ export function buildShotTableRow(
   else if (charCount === 3) level = 'B'
   else if (charCount === 0) level = 'C'
 
-  return {
-    id: `row_${Date.now()}_${analysisRow.index}`,
+	  const mentionPrefix = buildMentionPrefix([
+	    sceneAssetId ? scene?.name ?? '' : '',
+	    ...characterBindings.map((binding) => {
+	      const char = projectCharacters.find((item) => item.id === binding.character_id)
+	      const variant = char?.variants.find((item) => item.id === binding.variant_id)
+	      return firstUsableAssetId(variant?.asset_ids, validReferenceIds) ? char?.name ?? '' : ''
+	    }),
+	    ...propIds.map((id) => {
+	      const prop = projectProps.find((item) => item.id === id)
+	      return firstUsableAssetId(prop?.asset_ids, validReferenceIds) ? prop?.name ?? '' : ''
+	    }),
+	  ])
+	
+	  return {
+	    id: `row_${Date.now()}_${analysisRow.index}`,
     index: analysisRow.index,
     description: analysisRow.description,
     dialogue: analysisRow.dialogue ?? '',
@@ -198,11 +219,34 @@ export function buildShotTableRow(
     scene_id: scene?.id,
     character_bindings: characterBindings,
     prop_ids: propIds,
-    prompt: analysisRow.prompt,
-    reference_asset_ids: referenceAssetIds,
+	    prompt: mentionPrefix ? `${mentionPrefix}${analysisRow.prompt}` : analysisRow.prompt,
+	    video_prompt: analysisRow.video_prompt ?? buildFallbackVideoPrompt(analysisRow),
+	    reference_asset_ids: referenceAssetIds,
     level,
     confirmed: false,
-  }
+	  }
+	}
+
+function firstUsableAssetId(assetIds: string[] | undefined, validReferenceIds?: Set<string>) {
+  if (!assetIds?.length) return undefined
+  // 中文说明：历史实体里可能残留已经删除或迁移失败的 ref_id。这里跳过坏 ID，
+  // 避免分镜提交后视频生成拿到失效参考图，最终报“未找到项目资产”。
+  return assetIds.find((id) => !validReferenceIds || validReferenceIds.has(id))
+}
+
+function buildMentionPrefix(names: string[]) {
+  const unique = Array.from(new Set(names.map((name) => name.trim()).filter(Boolean)))
+  if (unique.length === 0) return ''
+  return `参考${unique.map((name) => `@${name}`).join(' ')}。`
+}
+
+function buildFallbackVideoPrompt(row: ScriptAnalysis['rows'][0]) {
+  const shotMotion = row.shot_type === 'tracking'
+    ? '镜头跟随主体运动，保持主体稳定在画面中心'
+    : row.shot_type === 'close' || row.shot_type === 'extreme-close'
+      ? '镜头保持近景稳定，加入轻微呼吸感和细微表情变化'
+      : '镜头轻微推进或平移，保持构图稳定'
+  return `基于首帧画面，保持角色、服装、场景和道具一致。${shotMotion}，人物动作自然连贯，环境元素轻微运动，节奏符合“${row.description}”的情绪。`
 }
 
 export function convertAnalysisToEntities(analysis: ScriptAnalysis): {
@@ -247,6 +291,7 @@ function getFallbackShots(script: string): ParsedShot[] {
         id: 'shot_001',
         description: '待填写场景描述',
         shot_type: 'wide',
+        dialogue: '',
         prompt: '动画分镜，全景定场镜头，电影感构图，专业灯光氛围',
       },
     ]
@@ -256,7 +301,7 @@ function getFallbackShots(script: string): ParsedShot[] {
     id: `shot_${String(i + 1).padStart(3, '0')}`,
     description: p.slice(0, 20),
     shot_type: 'wide' as ShotType,
+    dialogue: '',
     prompt: `动画分镜，画面内容：${p.slice(0, 100)}，电影感构图，专业灯光氛围`,
   }))
 }
-

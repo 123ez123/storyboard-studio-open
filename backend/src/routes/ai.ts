@@ -10,11 +10,12 @@ import {
   updateSceneEntity,
   updatePropEntity,
 } from '../routes/references.js'
-import type { ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
+import type { MaterialSource, ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
 import { currentAuthUser } from '../services/authRequest.js'
 import { createBackup } from '../services/backupService.js'
 import { bindShotRowsToAssetCatalog } from '../services/assetBindingMatcher.js'
 import { requireAdmin } from '../services/shotLockGuard.js'
+import { getAssetFile } from '../services/assetCatalogDb.js'
 
 export async function aiRoutes(fastify: FastifyInstance) {
   // 剧本解析 → 自动创建镜头（兼容旧接口）
@@ -131,8 +132,9 @@ export async function aiRoutes(fastify: FastifyInstance) {
         await writeRefs(project_id, refs)
       }
 
+      const validReferenceIds = new Set(refs.map((ref) => ref.id))
       const rawRows = analysis.rows.map((row) =>
-        buildShotTableRow(row, mergedCharacters, mergedScenes, mergedProps)
+        buildShotTableRow(row, mergedCharacters, mergedScenes, mergedProps, validReferenceIds)
       )
       const assetBinding = bindShotRowsToAssetCatalog(rawRows, {
         characters: mergedCharacters,
@@ -208,6 +210,8 @@ export async function aiRoutes(fastify: FastifyInstance) {
           // 保留已有 scene_id，否则从全局实体按名称查找
         }
 
+        const imageMaterials = buildGenerationMaterials(row)
+        const videoPrompt = row.video_prompt || buildVideoPromptFallback(row)
         const shot = await fsService.writeNewShot(project_id, {
           shot_code: String((index + 1) * 10).padStart(4, '0'),
           description: row.description,
@@ -222,6 +226,15 @@ export async function aiRoutes(fastify: FastifyInstance) {
           prop_asset_bindings: row.prop_asset_bindings,
           reference_ids: row.reference_asset_ids,
           asset_catalog_file_ids: row.asset_catalog_file_ids,
+          generation_context: {
+            image: {
+              materials: imageMaterials,
+            },
+            video: {
+              prompt: videoPrompt,
+              materials: imageMaterials,
+            },
+          },
           asset_binding_status: row.asset_binding_status,
           asset_binding_note: row.asset_binding_note,
         })
@@ -255,6 +268,46 @@ export async function aiRoutes(fastify: FastifyInstance) {
       return reply.code(500).send({ error: 'COMMIT_FAILED', message: msg })
     }
   })
+}
+
+function uniqueMaterials(materials: MaterialSource[]) {
+  const seen = new Set<string>()
+  return materials.filter((material) => {
+    const key = material.kind === 'asset'
+      ? `asset:${material.asset_id}`
+      : material.kind === 'asset-catalog-file'
+        ? `catalog:${material.file_id}`
+        : `version:${material.version}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+function buildGenerationMaterials(row: ShotTableRow): MaterialSource[] {
+  const legacyRefIds = new Set(
+    (row.asset_catalog_file_ids ?? [])
+      .map((fileId) => legacyRefIdFromCatalogFile(fileId))
+      .filter((refId): refId is string => Boolean(refId))
+  )
+
+  // 中文说明：正式镜头一创建，就把分镜表确认过的参考图放进生成卡槽，用户进精修页能直接看到并微调。
+  // 如果资产库文件本来就是从旧参考图迁移来的，同一张图只保留资产库版本，避免素材槽里出现两张一模一样的图。
+  return uniqueMaterials([
+    ...(row.asset_catalog_file_ids ?? []).map((fileId) => ({ kind: 'asset-catalog-file' as const, file_id: fileId })),
+    ...(row.reference_asset_ids ?? [])
+      .filter((assetId) => !legacyRefIds.has(assetId))
+      .map((assetId) => ({ kind: 'asset' as const, asset_id: assetId })),
+  ])
+}
+
+function legacyRefIdFromCatalogFile(fileId: string) {
+  const note = getAssetFile(fileId)?.note ?? ''
+  return note.match(/legacy_ref:([A-Za-z0-9_-]+)/)?.[1]
+}
+
+function buildVideoPromptFallback(row: ShotTableRow) {
+  return `基于首帧画面，保持角色、服装、场景和道具一致。镜头轻微推进或平移，人物动作自然连贯，环境元素轻微运动，节奏符合“${row.description}”的情绪。`
 }
 
 function mergeEntities<T>(existing: T[], incoming: T[], match: (a: T, b: T) => boolean): T[] {

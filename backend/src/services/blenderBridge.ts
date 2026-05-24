@@ -22,11 +22,13 @@ export interface BlenderWorkspace {
   contextPath: string
   scriptPath: string
   blendPath: string
+  backupPath?: string
 }
 
 export interface BlenderOpenResult extends BlenderWorkspace {
   opened: boolean
   executable?: string
+  reusedExistingBlend?: boolean
   message: string
 }
 
@@ -57,6 +59,29 @@ export interface BlenderOutputStatus {
   files: BlenderOutputFile[]
   latest: BlenderOutputFile | null
   message: string
+}
+
+async function fileExists(filePath: string) {
+  try {
+    const stat = await fs.stat(filePath)
+    return stat.isFile()
+  } catch {
+    return false
+  }
+}
+
+function backupTimestamp() {
+  return new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+}
+
+async function backupExistingBlend(workspace: BlenderWorkspace) {
+  if (!await fileExists(workspace.blendPath)) return undefined
+  const backupDir = path.join(workspace.workspacePath, 'backups')
+  await fs.mkdir(backupDir, { recursive: true })
+  const backupPath = path.join(backupDir, `shot_preview_backup_${backupTimestamp()}.blend`)
+  await fs.copyFile(workspace.blendPath, backupPath)
+  await fs.unlink(workspace.blendPath)
+  return backupPath
 }
 
 interface BlenderReferenceMedia {
@@ -547,7 +572,8 @@ async function writeWorkspaceContext(
   await fs.writeFile(workspace.scriptPath, buildBlenderScript(workspace.contextPath, workspace.blendPath), 'utf-8')
 }
 
-export async function prepareBlenderWorkspace(projectId: string, shotId: string) {
+export async function prepareBlenderWorkspace(projectId: string, shotId: string, options: { writeScript?: boolean } = {}) {
+  const writeScript = options.writeScript ?? true
   const [project, shot] = await Promise.all([
     fsService.readProject(projectId),
     fsService.readShot(projectId, shotId),
@@ -569,12 +595,49 @@ export async function prepareBlenderWorkspace(projectId: string, shotId: string)
   )
   const copiedCurrent = await copyCurrentVersion(projectId, shotId, shot, workspace)
   const referenceMedia = await collectBlenderReferences(projectId, shotId, shot, workspace)
-  await writeWorkspaceContext(project, shot, workspace, copiedCurrent, referenceMedia)
+  if (writeScript) {
+    await writeWorkspaceContext(project, shot, workspace, copiedCurrent, referenceMedia)
+  } else {
+    await fs.writeFile(workspace.contextPath, JSON.stringify({
+      project_id: project.id,
+      project_title: project.title,
+      shot_id: shot.id,
+      shot_code: shot.shot_code,
+      description: shot.description,
+      dialogue: shot.dialogue,
+      prompt: shot.prompt,
+      shot_type: shot.shot_type,
+      current_version: shot.current_version,
+      approved_version: shot.approved_version,
+      current_media: copiedCurrent,
+      reference_media: referenceMedia,
+      source_path: workspace.sourcePath,
+      output_path: workspace.outputPath,
+      existing_blend_preserved: true,
+    }, null, 2), 'utf-8')
+  }
   return workspace
 }
 
+export async function rebuildBlenderWorkspace(projectId: string, shotId: string) {
+  const workspace = blenderWorkspace(projectId, shotId)
+  await fs.mkdir(workspace.workspacePath, { recursive: true })
+  const backupPath = await backupExistingBlend(workspace)
+  const prepared = await prepareBlenderWorkspace(projectId, shotId, { writeScript: true })
+  return {
+    ...prepared,
+    backupPath,
+    message: backupPath
+      ? '已备份旧 Blender 工程，并准备好新的工程脚本。下次打开会创建新工程。'
+      : '没有旧 Blender 工程需要备份，已准备好新的工程脚本。',
+  }
+}
+
 export async function openBlenderForShot(projectId: string, shotId: string): Promise<BlenderOpenResult> {
-  const workspace = await prepareBlenderWorkspace(projectId, shotId)
+  const baseWorkspace = blenderWorkspace(projectId, shotId)
+  const shouldReuseExistingBlend = await fileExists(baseWorkspace.blendPath)
+  // 中文说明：返修时已有 .blend 就只更新 source/context/output，不重新跑初始化脚本，避免覆盖制作人员摆好的场景。
+  const workspace = await prepareBlenderWorkspace(projectId, shotId, { writeScript: !shouldReuseExistingBlend })
   const executable = await findBlenderExecutable()
   if (!executable) {
     return {
@@ -584,8 +647,11 @@ export async function openBlenderForShot(projectId: string, shotId: string): Pro
     }
   }
 
-  // 中文说明：这里固定只运行平台生成的脚本，不允许前端传脚本路径，避免变成任意命令执行入口。
-  const child = spawn(executable, ['--python', workspace.scriptPath], {
+  // 中文说明：第一次没有 .blend 时运行平台脚本创建工程；返修时直接打开旧 .blend，不清空场景。
+  const args = shouldReuseExistingBlend
+    ? [workspace.blendPath]
+    : ['--python', workspace.scriptPath]
+  const child = spawn(executable, args, {
     detached: true,
     stdio: 'ignore',
   })
@@ -595,7 +661,10 @@ export async function openBlenderForShot(projectId: string, shotId: string): Pro
     ...workspace,
     opened: true,
     executable,
-    message: '已打开 Blender。完成后把渲染图片或视频放到 output 文件夹，再回到页面导入成果。',
+    reusedExistingBlend: shouldReuseExistingBlend,
+    message: shouldReuseExistingBlend
+      ? '已打开之前的 Blender 工程，保留上次摆好的场景。参考图和上下文已更新到 source/context。'
+      : '已创建并打开新的 Blender 工程。完成后把渲染图片或视频放到 output 文件夹，再回到页面导入成果。',
   }
 }
 

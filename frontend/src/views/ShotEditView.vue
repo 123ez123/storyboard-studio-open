@@ -238,10 +238,11 @@
                 :catalog-assets="catalogAssets"
                 :active-slot="activeSlot"
                 :readonly="!canEditShot"
-                @activate-slot="setActiveSlot"
-                @update-start="updateVideoStart"
-                @update-end="updateVideoEnd"
-                @update-materials="updateVideoMaterials"
+                  @activate-slot="setActiveSlot"
+                  @update-prompt="updateVideoPrompt"
+                  @update-start="updateVideoStart"
+                  @update-end="updateVideoEnd"
+                  @update-materials="updateVideoMaterials"
               />
             </div>
 
@@ -255,6 +256,24 @@
                 <div>
                   <div class="label">Blender 预演</div>
                   <p class="mt-1 text-xs text-ink-muted">打开本机 Blender 制作构图或预演，再把 output 成果导入版本历史。</p>
+                </div>
+              </div>
+              <div
+                v-if="blenderStatus"
+                class="rounded-lg border p-3 text-xs leading-5"
+                :class="blenderStatus.configured ? 'border-success/25 bg-success-bg text-success' : 'border-warning/30 bg-warning-bg text-warning'"
+              >
+                <div class="font-medium">
+                  {{ blenderStatus.configured ? '已检测到 Blender' : '未检测到 Blender' }}
+                </div>
+                <div class="mt-1">
+                  {{ blenderStatus.message }}
+                </div>
+                <div v-if="blenderStatus.executable" class="mt-1 truncate opacity-80">
+                  路径：{{ blenderStatus.executable }}
+                </div>
+                <div v-else class="mt-1 opacity-80">
+                  可先用“只创建工作目录”或“打开文件夹”准备素材；需要直接打开 Blender 时，请安装 Blender，或在后端环境变量配置 BLENDER_EXECUTABLE。
                 </div>
               </div>
               <div v-if="blenderWorkspace" class="rounded-lg border border-line bg-bg-elevated/70 p-3 text-xs text-ink-muted space-y-1">
@@ -314,13 +333,20 @@
                   打开文件夹
                 </button>
               </div>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="grid grid-cols-3 gap-2">
                 <button
                   class="btn-secondary text-xs"
                   :disabled="!canEditShot || blenderBusy"
                   @click="handlePrepareBlenderWorkspace"
                 >
                   只创建工作目录
+                </button>
+                <button
+                  class="btn-secondary text-xs"
+                  :disabled="!canEditShot || blenderBusy"
+                  @click="handleRebuildBlenderWorkspace"
+                >
+                  重建工程
                 </button>
                 <button
                   class="btn-secondary text-xs"
@@ -452,7 +478,7 @@ import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useProjectSync } from '@/composables/useProjectSync'
-import { shotsApi, type BlenderOutputStatus, type BlenderWorkspaceResult } from '@/api/shots'
+import { shotsApi, type BlenderOutputStatus, type BlenderStatusResult, type BlenderWorkspaceResult } from '@/api/shots'
 import { refsApi } from '@/api/references'
 import { collabApi } from '@/api/collab'
 import { assetCatalogApi } from '@/api/assetCatalog'
@@ -484,6 +510,7 @@ const blenderMessage = ref('')
 const blenderMessageIsError = ref(false)
 const blenderWorkspace = ref<BlenderWorkspaceResult | null>(null)
 const blenderOutput = ref<BlenderOutputStatus | null>(null)
+const blenderStatus = ref<BlenderStatusResult | null>(null)
 let lockHeartbeatTimer: ReturnType<typeof setInterval> | null = null
 
 const LOCK_TTL_MS = 45000
@@ -728,28 +755,31 @@ watch(generationPanel, (value) => {
 }, { immediate: true })
 
 function buildGenerationContext(nextShot: Shot, patch: {
-  imageMaterials?: MaterialSource[]
-  videoStart?: MaterialSource | undefined
-  videoEnd?: MaterialSource | undefined
-  videoMaterials?: MaterialSource[]
+	  imageMaterials?: MaterialSource[]
+	  videoPrompt?: string
+	  videoStart?: MaterialSource | undefined
+	  videoEnd?: MaterialSource | undefined
+	  videoMaterials?: MaterialSource[]
 }) {
   return {
     image: {
       materials: patch.imageMaterials ?? nextShot.generation_context?.image.materials ?? [],
     },
-    video: {
-      start: patch.videoStart ?? nextShot.generation_context?.video.start,
-      end: patch.videoEnd ?? nextShot.generation_context?.video.end,
-      materials: patch.videoMaterials ?? nextShot.generation_context?.video.materials ?? [],
+	    video: {
+	      prompt: patch.videoPrompt ?? nextShot.generation_context?.video.prompt ?? '',
+	      start: patch.videoStart ?? nextShot.generation_context?.video.start,
+	      end: patch.videoEnd ?? nextShot.generation_context?.video.end,
+	      materials: patch.videoMaterials ?? nextShot.generation_context?.video.materials ?? [],
     },
   }
 }
 
 async function persistContext(patch: {
-  imageMaterials?: MaterialSource[]
-  videoStart?: MaterialSource | undefined
-  videoEnd?: MaterialSource | undefined
-  videoMaterials?: MaterialSource[]
+	  imageMaterials?: MaterialSource[]
+	  videoPrompt?: string
+	  videoStart?: MaterialSource | undefined
+	  videoEnd?: MaterialSource | undefined
+	  videoMaterials?: MaterialSource[]
 }) {
   if (!shot.value || !canEditShot.value) return
   const nextContext = buildGenerationContext(shot.value, patch)
@@ -796,6 +826,10 @@ async function updateImageMaterials(materials: MaterialSource[]) {
 
 async function updateVideoStart(material: MaterialSource | undefined) {
   await persistContext({ videoStart: material })
+}
+
+async function updateVideoPrompt(prompt: string) {
+  await persistContext({ videoPrompt: prompt })
 }
 
 async function updateVideoEnd(material: MaterialSource | undefined) {
@@ -1038,6 +1072,17 @@ function setBlenderMessage(message: string, isError = false) {
   blenderMessageIsError.value = isError
 }
 
+async function refreshBlenderStatus() {
+  try {
+    blenderStatus.value = await shotsApi.getBlenderStatus()
+  } catch (err) {
+    blenderStatus.value = {
+      configured: false,
+      message: getActionMessage(err, '检测 Blender 状态失败'),
+    }
+  }
+}
+
 async function handlePrepareBlenderWorkspace() {
   if (!shot.value || !canEditShot.value || blenderBusy.value) return
   blenderBusy.value = true
@@ -1052,16 +1097,45 @@ async function handlePrepareBlenderWorkspace() {
   }
 }
 
+async function handleRebuildBlenderWorkspace() {
+  if (!shot.value || !canEditShot.value || blenderBusy.value) return
+  const confirmed = window.confirm('重建会备份当前 shot_preview.blend，然后下次打开 Blender 时创建新工程。确定继续吗？')
+  if (!confirmed) return
+  blenderBusy.value = true
+  try {
+    blenderWorkspace.value = await shotsApi.rebuildBlender(props.id, props.shotId)
+    setBlenderMessage(blenderWorkspace.value.message)
+    await refreshBlenderOutputStatus()
+  } catch (err) {
+    setBlenderMessage(getActionMessage(err, '重建 Blender 工程失败'), true)
+  } finally {
+    blenderBusy.value = false
+  }
+}
+
 async function handleOpenBlender() {
   if (!shot.value || !canEditShot.value || blenderBusy.value) return
   blenderBusy.value = true
   try {
     blenderWorkspace.value = await shotsApi.openBlender(props.id, props.shotId)
+    if (blenderWorkspace.value.executable) {
+      blenderStatus.value = {
+        configured: true,
+        executable: blenderWorkspace.value.executable,
+        message: '已找到 Blender，可以从平台打开。',
+      }
+    }
     setBlenderMessage(blenderWorkspace.value.message)
     await refreshBlenderOutputStatus()
   } catch (err) {
     const data = (err as { response?: { data?: BlenderWorkspaceResult } }).response?.data
     if (data?.workspacePath) blenderWorkspace.value = data
+    if ((err as { response?: { data?: { error?: string; message?: string } } }).response?.data?.error === 'BLENDER_NOT_CONFIGURED') {
+      blenderStatus.value = {
+        configured: false,
+        message: data?.message || '没有找到 Blender。请安装 Blender，或配置 BLENDER_EXECUTABLE。',
+      }
+    }
     setBlenderMessage(getActionMessage(err, '打开 Blender 失败'), true)
     await refreshBlenderOutputStatus()
   } finally {
@@ -1150,6 +1224,7 @@ async function handleImportBlenderOutput() {
 
 onMounted(() => {
   restoreEditLayout()
+  void refreshBlenderStatus()
   void loadShot()
   window.addEventListener('ref-updated', onRefUpdated)
   window.addEventListener('toggle-asset-panel', onToggleAssetPanel)

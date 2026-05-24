@@ -444,17 +444,27 @@
               <span v-else class="text-xs text-ink-disabled">-</span>
             </td>
 
-            <!-- 提示词 -->
-            <td class="px-2 py-1.5 align-top">
-              <textarea
-                v-if="!readonly"
-                v-model="row.prompt"
-                class="textarea text-xs w-full"
-                rows="2"
-                placeholder="提示词"
-              />
-              <span v-else class="compact-prompt-cell text-ink-muted font-mono" :title="row.prompt">{{ row.prompt }}</span>
-            </td>
+	            <!-- 提示词 -->
+	            <td class="px-2 py-1.5 align-top">
+	              <div v-if="!readonly" class="space-y-1.5">
+	                <textarea
+	                  v-model="row.prompt"
+	                  class="textarea text-xs w-full"
+	                  rows="2"
+	                  placeholder="图片提示词"
+	                />
+	                <textarea
+	                  v-model="row.video_prompt"
+	                  class="textarea text-xs w-full"
+	                  rows="2"
+	                  placeholder="视频提示词"
+	                />
+	              </div>
+	              <div v-else class="space-y-1.5">
+	                <div class="compact-prompt-cell text-ink-muted font-mono" :title="row.prompt">{{ row.prompt }}</div>
+	                <div class="compact-prompt-cell text-ink-disabled font-mono" :title="row.video_prompt">视频：{{ row.video_prompt || '-' }}</div>
+	              </div>
+	            </td>
           </tr>
         </tbody>
       </table>
@@ -672,8 +682,9 @@ function cloneRows(rows: ShotTableRow[]): ShotTableRow[] {
     character_bindings: (row.character_bindings ?? []).map((binding) => ({ ...binding })),
     prop_ids: [...(row.prop_ids ?? [])],
     prop_asset_bindings: { ...(row.prop_asset_bindings ?? {}) },
-    reference_asset_ids: [...(row.reference_asset_ids ?? [])],
-    asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
+	    reference_asset_ids: [...(row.reference_asset_ids ?? [])],
+	    video_prompt: row.video_prompt ?? '',
+	    asset_catalog_file_ids: [...(row.asset_catalog_file_ids ?? [])],
     asset_binding_status: row.asset_binding_status ?? inferAssetBindingStatus(row),
     asset_binding_note: row.asset_binding_note ?? '',
   }))

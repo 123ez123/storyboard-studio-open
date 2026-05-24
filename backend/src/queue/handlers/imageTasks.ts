@@ -280,13 +280,8 @@ function uniqueMaterials(materials: MaterialSource[]) {
 }
 
 function prioritizeMaterials(materials: MaterialSource[]) {
-  // 中文说明：当前镜头版本图通常是 Blender、手绘或已生成版本，代表用户想“按这张图继续做”。
-  // 所以即使面板里还残留旧角色/场景资产，也要先把版本图传给模型。
-  return [...materials].sort((left, right) => {
-    const leftScore = left.kind === 'shot-version' ? 0 : 1
-    const rightScore = right.kind === 'shot-version' ? 0 : 1
-    return leftScore - rightScore
-  })
+  // 中文说明：编辑页的卡槽顺序就是用户的参考图优先级，后端不要再擅自把版本图排到最前面。
+  return [...materials]
 }
 
 function sanitizeMaterials(materials: MaterialSource[] | undefined, refs: RefAsset[]) {
@@ -391,6 +386,17 @@ function deriveReferenceIdsFromShot(
 
   const uniqueIds = uniqueAssetIds(ids)
   return uniqueIds.length > 0 ? uniqueIds : undefined
+}
+
+function applyBatchStoryboardStyle(prompt: string) {
+  return [
+    '【批量故事版风格】',
+    '生成黑白手绘故事版草图，不要生成彩色成片，不要追求真实渲染、精细材质、商业海报质感。',
+    '画面重点：故事情绪、镜头构图、角色站位、前景/中景/背景层次、明暗关系、视线引导、动作节奏。',
+    '视觉要求：黑白线稿，灰阶明暗，铅笔或炭笔质感，保留清晰主体轮廓和空间关系，适合导演审阅构图。',
+    '禁止：高饱和彩色、复杂纹理、过度精修、摄影级写实、过多装饰细节。',
+    prompt,
+  ].join('\n')
 }
 
 function deriveMaterialsFromShot(
@@ -510,7 +516,11 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
   const hasRequestedMaterials = Array.isArray(payload.body.materials)
   const requestedMaterials = sanitizeMaterials(payload.body.materials, refs) ?? []
   const existingImageMaterials = sanitizeMaterials(shot.generation_context?.image.materials, refs) ?? []
-  const promptMaterials = deriveShotVersionMaterialsFromPrompt(payload.body.prompt ?? shot.prompt, shot)
+  // 中文说明：编辑页手动生成时，@ 只能引用“图生图素材”卡槽里的图片。
+  // 不能再靠 @v6 这类文字反推版本图，否则会绕过用户清空/重放卡槽的操作。
+  const promptMaterials = payload.body.generation_source === 'manual'
+    ? []
+    : deriveShotVersionMaterialsFromPrompt(payload.body.prompt ?? shot.prompt, shot)
   const manualMaterials = prioritizeMaterials(uniqueMaterials([
     ...promptMaterials,
     ...(hasRequestedMaterials ? requestedMaterials : existingImageMaterials),
@@ -590,8 +600,12 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     usedTextOnlyFallbackModel,
     resolvedModel,
   })
-  let effectivePrompt = payload.body.prompt ?? shot.prompt
-  if (selectedRefs.length > 0) {
+	  let effectivePrompt = payload.body.prompt ?? shot.prompt
+	  if (payload.body.generation_source === 'batch') {
+	    // 中文说明：批量故事版阶段先服务导演看构图和情绪，不追求成片质感；单镜头精修仍可生成彩色高质量图。
+	    effectivePrompt = applyBatchStoryboardStyle(effectivePrompt)
+	  }
+	  if (selectedRefs.length > 0) {
     const identityPrompt = buildReferenceIdentityPrompt(selectedRefs)
     const consistencyNote = hasCharacterRefs
       ? '【重要：请严格参考提供的人物参考图，保持人物外貌、服装、发型、特征完全一致。同时参考场景和道具图的风格。】'
@@ -630,6 +644,7 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
         materials: hasRequestedMaterials ? requestedMaterials : shot.generation_context?.image.materials ?? [],
       },
       video: {
+        prompt: shot.generation_context?.video.prompt ?? '',
         start: shot.generation_context?.video.start,
         end: shot.generation_context?.video.end,
         materials: shot.generation_context?.video.materials ?? [],
@@ -647,7 +662,24 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     steps: result.steps,
   })
 
-  const updatedShot = await fsService.readShot(payload.projectId, payload.shotId)
+  const shotAfterImage = await fsService.readShot(payload.projectId, payload.shotId)
+  let updatedShot = shotAfterImage
+  if (!shotAfterImage.generation_context?.video.start) {
+    // 中文说明：故事版图片生成成功后，自动把新图放进视频首帧槽位；用户进视频面板即可微调并生成视频。
+    updatedShot = await fsService.updateShot(payload.projectId, payload.shotId, {
+      generation_context: {
+        image: {
+          materials: shotAfterImage.generation_context?.image.materials ?? [],
+        },
+        video: {
+          prompt: shotAfterImage.generation_context?.video.prompt ?? '',
+          start: { kind: 'shot-version', version },
+          end: shotAfterImage.generation_context?.video.end,
+          materials: shotAfterImage.generation_context?.video.materials ?? [],
+        },
+      },
+    })
+  }
   await reportProgress(100, { version, shot: updatedShot })
   return { version, shot: updatedShot }
 }

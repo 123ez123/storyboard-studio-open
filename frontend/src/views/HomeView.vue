@@ -42,13 +42,17 @@
           <div
             v-for="project in store.projects"
             :key="project.id"
-            class="card-hover p-0 overflow-hidden block group relative"
+            class="card-hover p-0 overflow-hidden block group relative cursor-pointer"
+            role="button"
+            tabindex="0"
+            @click="openProject(project.id)"
+            @keydown.enter.prevent="openProject(project.id)"
+            @keydown.space.prevent="openProject(project.id)"
           >
             <!-- 封面 -->
             <div
-              class="w-full bg-bg-base border-b border-line overflow-hidden relative cursor-pointer"
+              class="w-full bg-bg-base border-b border-line overflow-hidden relative"
               style="aspect-ratio:16/9;"
-              @click="router.push(`/project/${project.id}`)"
             >
               <img
                 v-if="project.thumbnail"
@@ -84,7 +88,7 @@
               <button
                 class="w-6 h-6 rounded-full bg-bg-overlay/80 backdrop-blur
                        flex items-center justify-center text-ink-muted hover:text-danger"
-                @click="deletingId = project.id"
+                @click.stop="deletingId = project.id"
               >
                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -100,14 +104,14 @@
                   v-model="editingTitle"
                   type="text"
                   class="input text-sm py-1 px-2 flex-1"
+                  @click.stop
                   @blur="saveRename(project)"
                   @keyup.enter="saveRename(project)"
                 />
               </div>
               <p
                 v-else
-                class="text-ink-primary text-sm font-medium truncate group-hover:text-brand-400 transition-colors cursor-pointer select-none"
-                @click="router.push(`/project/${project.id}`)"
+                class="text-ink-primary text-sm font-medium truncate group-hover:text-brand-400 transition-colors select-none"
                 @dblclick.prevent="startRename(project, $event)"
               >
                 {{ project.title }}
@@ -188,6 +192,11 @@ const createError = ref('')
 const deletingId = ref<string | null>(null)
 const editingId = ref<string | null>(null)
 const editingTitle = ref('')
+
+function openProject(projectId: string) {
+  // 中文说明：整个项目卡片都能进入项目，避免用户点到卡片空白区时看起来“没反应”。
+  router.push({ name: 'Storyboard', params: { id: projectId } })
+}
 
 onMounted(async () => {
   loading.value = true

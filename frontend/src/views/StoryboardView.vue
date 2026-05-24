@@ -82,7 +82,7 @@
           </svg>
           <span v-if="store.batchGenerating">提交中...</span>
           <span v-else-if="store.batchTotal > 0">{{ store.batchProgress }}/{{ store.batchTotal }}</span>
-          <span v-else>批量生成分镜</span>
+          <span v-else>批量生成黑白故事版</span>
         </button>
         <button
           v-if="canManageShots"
@@ -598,10 +598,10 @@
         @click.self="precheckDialog = null"
       >
         <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-lg p-6">
-          <h3 class="font-semibold text-ink-primary mb-2">批量生成确认</h3>
-          <p class="text-sm text-ink-secondary mb-4">
-            共 <span class="font-medium text-ink-primary">{{ precheckDialog.total }}</span> 个待生成镜头
-          </p>
+	          <h3 class="font-semibold text-ink-primary mb-2">批量生成黑白故事版</h3>
+	          <p class="text-sm text-ink-secondary mb-4">
+	            共 <span class="font-medium text-ink-primary">{{ precheckDialog.total }}</span> 个待生成镜头。此阶段会生成黑白手绘故事版，优先检查情绪、构图和镜头关系。
+	          </p>
 
           <div class="mb-4 space-y-2">
             <label class="label">批量生成模型</label>
