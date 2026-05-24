@@ -95,15 +95,15 @@ export function createRunningHubVideoProvider(provider: GenerateVideoOptions['mo
         throw new Error(`不支持的 RunningHub 视频模型: ${provider}`)
       }
 
-      const firstFrame = await uploadVideoInput(options.startImage)
+      const firstFrame = await uploadVideoInput(options.startImage, options.signal)
       const lastFrame = options.mode === 'first-last-frame' && options.endImage
-        ? await uploadVideoInput(options.endImage)
+        ? await uploadVideoInput(options.endImage, options.signal)
         : null
 
       // 中文说明：视频也走 RunningHub 异步任务，先上传首帧/尾帧，再按不同模型组装参数。
       const payload = buildRunningHubVideoPayload(provider, options, firstFrame.downloadUrl, lastFrame?.downloadUrl)
 
-      const submitted = await submitRunningHubTask(endpoint, payload)
+      const submitted = await submitRunningHubTask(endpoint, payload, options.signal)
       return {
         provider,
         jobId: submitted.taskId,
@@ -132,6 +132,7 @@ export function createRunningHubVideoProvider(provider: GenerateVideoOptions['mo
       }
 
       const resolved = await waitRunningHubTask(submission.jobId, {
+        signal: _options.signal,
         pollIntervalMs: config.runningHub.pollIntervalMs,
         timeoutMs: config.runningHub.resolveTimeoutMs,
       })

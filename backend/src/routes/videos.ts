@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.js'
-import { enqueueTask } from '../queue/queue.js'
+import { enqueueTask, listTasks } from '../queue/queue.js'
 import type { MaterialSource } from '../types/index.js'
 import type { VideoAspectRatio, VideoGenerateMode, VideoModel, VideoResolution } from '../services/videoGenerator.js'
 import { ensureShotEditLock } from '../services/shotLockGuard.js'
@@ -44,6 +44,18 @@ export async function videosRoutes(fastify: FastifyInstance) {
       try {
         const user = await ensureShotEditLock(request, reply, request.params.id, request.params.shotId)
         if (!user) return reply
+        const activeVideoTask = (await listTasks({
+          projectId: request.params.id,
+          shotId: request.params.shotId,
+        })).find((task) => task.type === 'video.generate' && (task.status === 'pending' || task.status === 'running'))
+        if (activeVideoTask) {
+          return reply.code(409).send({
+            error: 'VIDEO_TASK_ACTIVE',
+            message: '这个镜头已有视频任务在排队或生成中，请先等待完成或取消后再生成。',
+            taskId: activeVideoTask.id,
+            status: activeVideoTask.status,
+          })
+        }
         const task = await enqueueTask({
           type: 'video.generate',
           projectId: request.params.id,
@@ -53,6 +65,7 @@ export async function videosRoutes(fastify: FastifyInstance) {
             shotId: request.params.shotId,
             body: request.body,
           },
+          maxAttempts: 1,
         })
 
         recordSystemLog({

@@ -38,13 +38,13 @@ function createProviderMap(): Record<VideoModel, VideoProvider> {
   }
 }
 
-async function fetchBinary(url: string) {
+async function fetchBinary(url: string, signal?: AbortSignal) {
   if (url.startsWith('data:')) {
     const { mime, buffer } = decodeDataUrl(url)
     return { mime, buffer }
   }
 
-  const response = await fetch(url)
+  const response = await fetch(url, { signal })
   if (!response.ok) {
     throw new Error(`下载视频资源失败: ${response.status}`)
   }
@@ -76,10 +76,10 @@ export async function generateVideo(options: GenerateVideoOptions): Promise<Gene
 
   const submission = await provider.submit(options)
   const resolved = await provider.resolve(submission, options)
-  const video = await fetchBinary(resolved.videoUrl)
+  const video = await fetchBinary(resolved.videoUrl, options.signal)
 
   const posterSource = resolved.posterUrl
-    ? await fetchBinary(resolved.posterUrl)
+    ? await fetchBinary(resolved.posterUrl, options.signal)
     : decodeDataUrl(options.startImage.dataUrl)
 
   const fallbackSize = inferVideoDimensions(options.aspectRatio, options.resolution)

@@ -82,9 +82,13 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function getTaskByShotId(shotId: string) {
-    return taskList.value.find(
-      (task) => task.shotId === shotId && (task.status === 'pending' || task.status === 'running' || task.status === 'failed')
-    ) ?? null
+    const shotTasks = taskList.value.filter((task) => task.shotId === shotId)
+    const activeTask = shotTasks.find((task) => task.status === 'pending' || task.status === 'running')
+    if (activeTask) return activeTask
+
+    // 中文说明：旧的失败任务不能盖住后面成功生成的新版本；只有最新结束状态仍是失败时，卡片才显示失败。
+    const latestFinished = shotTasks.find((task) => task.status === 'done' || task.status === 'failed')
+    return latestFinished?.status === 'failed' ? latestFinished : null
   }
 
   async function cancelTask(taskId: string) {

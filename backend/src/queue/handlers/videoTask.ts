@@ -1,5 +1,6 @@
 import fs from 'fs/promises'
 import path from 'path'
+import sharp from 'sharp'
 import { config } from '../../config.js'
 import * as fsService from '../../services/fileSystem.js'
 import {
@@ -23,6 +24,8 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
 }
+
+const VIDEO_INPUT_MAX_PX = 1536
 
 function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined, resolution: VideoResolution | undefined) {
   const longEdge = resolution === '1080p' ? 1920 : resolution === '480p' ? 854 : 1280
@@ -89,14 +92,15 @@ async function loadShotVersionImage(projectId: string, shotId: string, version: 
   }
 
   const filePath = fsService.getMediaPath(projectId, shotId, target.filename)
-  const buffer = await fs.readFile(filePath)
+  const rawBuffer = await fs.readFile(filePath)
   const ext = path.extname(target.filename).toLowerCase()
   const mime = target.mime ?? IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+  const image = await normalizeVideoInputImage(rawBuffer, mime, target.filename)
 
   return {
-    filename: target.filename,
-    mime,
-    dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+    filename: image.filename,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${image.buffer.toString('base64')}`,
   }
 }
 
@@ -109,14 +113,15 @@ async function loadReferenceAssetImage(_projectId: string, assetId: string): Pro
   }
 
   const filePath = path.join(refsDir, target.filename)
-  const buffer = await fs.readFile(filePath)
+  const rawBuffer = await fs.readFile(filePath)
   const ext = path.extname(target.filename).toLowerCase()
   const mime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+  const image = await normalizeVideoInputImage(rawBuffer, mime, target.filename)
 
   return {
-    filename: target.filename,
-    mime,
-    dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+    filename: image.filename,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${image.buffer.toString('base64')}`,
   }
 }
 
@@ -126,14 +131,16 @@ async function loadAssetCatalogFileImage(fileId: string): Promise<VideoProviderI
     throw new Error('未找到资产库文件')
   }
 
-  const buffer = await fs.readFile(target.file_path)
-  const ext = path.extname(target.original_name || target.file_path).toLowerCase()
+  const rawBuffer = await fs.readFile(target.file_path)
+  const sourceName = target.original_name || path.basename(target.file_path)
+  const ext = path.extname(sourceName).toLowerCase()
   const mime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+  const image = await normalizeVideoInputImage(rawBuffer, mime, sourceName)
 
   return {
-    filename: target.original_name,
-    mime,
-    dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+    filename: image.filename,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${image.buffer.toString('base64')}`,
   }
 }
 
@@ -145,6 +152,30 @@ async function loadMaterialImage(projectId: string, shotId: string, material: Ma
     return loadAssetCatalogFileImage(material.file_id)
   }
   return loadShotVersionImage(projectId, shotId, material.version)
+}
+
+async function normalizeVideoInputImage(buffer: Buffer, mime: string, filename: string) {
+  try {
+    const metadata = await sharp(buffer).metadata()
+    const width = metadata.width ?? VIDEO_INPUT_MAX_PX * 2
+    const height = metadata.height ?? VIDEO_INPUT_MAX_PX * 2
+    if (width <= VIDEO_INPUT_MAX_PX && height <= VIDEO_INPUT_MAX_PX && mime !== 'image/webp') {
+      return { buffer, mime, filename }
+    }
+
+    // 中文说明：视频接口先要上传参考图；大图会拖慢上传甚至失败，所以统一压到适合图生视频的尺寸。
+    const resized = await sharp(buffer)
+      .resize(VIDEO_INPUT_MAX_PX, VIDEO_INPUT_MAX_PX, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 92 })
+      .toBuffer()
+    return {
+      buffer: resized,
+      mime: 'image/jpeg',
+      filename: filename.replace(/\.[^.]+$/, '') + '.jpg',
+    }
+  } catch {
+    return { buffer, mime, filename }
+  }
 }
 
 interface VideoGenerateTaskPayload {
@@ -204,6 +235,9 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
   const provider = config.video.placeholder
     ? createPlaceholderProvider({ provider: payload.body.model })
     : createProviderMap()[payload.body.model]
+  if (!provider) {
+    throw new Error(`不支持的视频模型：${payload.body.model}`)
+  }
 
   const options: GenerateVideoOptions = {
     model: payload.body.model,
@@ -216,6 +250,7 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
     aspectRatio: payload.body.aspect_ratio,
     resolution: payload.body.resolution,
     seed: payload.body.seed,
+    signal,
   }
 
   const submission = await provider.submit(options)

@@ -25,16 +25,21 @@
           v-model="localPrompt"
           class="textarea"
           rows="5"
-          placeholder="描述图像内容：人物动作、场景、光线、画风、镜头感... 输入 @ 可引用图片"
+          placeholder="描述图像内容：人物动作、场景、光线、画风、镜头感... 先把图片加入图生图素材卡槽，再输入 @ 引用"
           :disabled="readonly"
           @beforeinput="rememberHistoryPoint"
           @input="handlePromptInput"
           @keydown="handlePromptKeydown"
+          @scroll="handlePromptScroll"
           @blur="handlePromptBlur"
         />
         <div
           v-if="mentionOpen && mentionOptions.length > 0"
-          class="absolute left-0 right-0 top-full z-30 mt-2 max-h-72 overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
+          ref="mentionMenu"
+          class="fixed z-[160] max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
+          :style="mentionMenuStyle"
+          @wheel.stop
+          @touchmove.stop
         >
           <button
             v-for="option in mentionOptions"
@@ -109,7 +114,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
-import { MODEL_LABELS, type AssetCatalogEntity, type MaterialSource, type RefAsset, type Shot, type ShotType, type ShotVersion } from '@/types'
+import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot, ShotType } from '@/types'
 
 const props = withDefaults(defineProps<{
   shot: Shot
@@ -132,9 +137,11 @@ const store = useProjectStore()
 const saving = ref(false)
 const savedAt = ref('')
 const promptInput = ref<HTMLTextAreaElement | null>(null)
+const mentionMenu = ref<HTMLDivElement | null>(null)
 const mentionQuery = ref('')
 const mentionStart = ref(-1)
 const mentionOpen = ref(false)
+const mentionPosition = ref({ left: 0, top: 0 })
 
 const localPrompt = ref(props.shot.prompt)
 const localShotType = ref<ShotType>(props.shot.shot_type)
@@ -176,53 +183,20 @@ interface MentionOption {
 }
 
 const mentionSources = computed<MentionOption[]>(() => {
-  const boundIds = new Set(props.shot.asset_catalog_file_ids ?? [])
   const options: MentionOption[] = []
+  const used = new Set<string>()
 
-  const imageVersions = [...props.shot.versions]
-    .filter((version) => (version.media_type ?? 'image') === 'image' && version.status !== 'failed')
-    .sort((left, right) => right.version - left.version)
+  for (const material of props.imageMaterials) {
+    const key = materialOptionKey(material)
+    if (used.has(key)) continue
+    used.add(key)
 
-  for (const version of imageVersions) {
-    options.push({
-      key: `shot-version-${version.version}`,
-      label: `v${version.version}`,
-      meta: `当前镜头版本 · ${versionModelLabel(version)}`,
-      preview: store.getVersionAssetUrl(props.shot, version.version),
-      material: { kind: 'shot-version', version: version.version },
-    })
+    const option = buildMaterialMentionOption(material)
+    if (option) options.push(option)
   }
 
-  for (const entity of props.catalogAssets) {
-    for (const file of entity.files) {
-      if (file.file_type !== 'image' || file.status === 'deprecated' || !file.public_url) continue
-      options.push({
-        key: `catalog-${file.id}`,
-        label: entity.display_name,
-        meta: `${typeLabel(entity.type)} · ${file.display_name}`,
-        preview: file.public_url,
-        material: { kind: 'asset-catalog-file', file_id: file.id },
-      })
-    }
-  }
-
-  for (const asset of props.assets) {
-    options.push({
-      key: `asset-${asset.id}`,
-      label: asset.name,
-      meta: `项目资产 · ${asset.type === 'character' ? '人物' : asset.type === 'scene' ? '场景' : '道具'}`,
-      preview: `/images/refs/${asset.filename}`,
-      material: { kind: 'asset', asset_id: asset.id },
-    })
-  }
-
-  return options.sort((left, right) => {
-    if (left.material.kind === 'shot-version' && right.material.kind !== 'shot-version') return -1
-    if (left.material.kind !== 'shot-version' && right.material.kind === 'shot-version') return 1
-    const leftBound = left.material.kind === 'asset-catalog-file' && boundIds.has(left.material.file_id) ? 0 : 1
-    const rightBound = right.material.kind === 'asset-catalog-file' && boundIds.has(right.material.file_id) ? 0 : 1
-    return leftBound - rightBound || left.label.localeCompare(right.label, 'zh-CN')
-  })
+  // 中文说明：@ 只代表“当前卡槽里明确选中的参考图”，不能再从版本历史或全项目资产里自动捞图。
+  return options
 })
 
 const mentionOptions = computed(() => {
@@ -230,10 +204,14 @@ const mentionOptions = computed(() => {
   const filtered = query
     ? mentionSources.value.filter((option) => `${option.label} ${option.meta}`.toLowerCase().includes(query))
     : mentionSources.value
-  return filtered.slice(0, 10)
+  return filtered
 })
 
 const activeMentionKey = computed(() => mentionOptions.value[0]?.key ?? '')
+const mentionMenuStyle = computed(() => ({
+  left: `${mentionPosition.value.left}px`,
+  top: `${mentionPosition.value.top}px`,
+}))
 
 watch(() => props.shot, (s) => {
   const shotChanged = s.id !== currentShotId
@@ -255,12 +233,52 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   return '资产'
 }
 
-function versionModelLabel(version: ShotVersion) {
-  const label = MODEL_LABELS[version.model] ?? version.model
-  if (version.model === 'blender') return `Blender · v${version.version}`
-  if (version.source === 'sketch') return `手绘草图 · v${version.version}`
-  if (version.source === 'uploaded') return `上传图片 · v${version.version}`
-  return `${label} · v${version.version}`
+function assetTypeLabel(type: RefAsset['type']) {
+  if (type === 'character') return '人物'
+  if (type === 'scene') return '场景'
+  return '道具'
+}
+
+function materialOptionKey(material: MaterialSource) {
+  if (material.kind === 'asset') return `asset-${material.asset_id}`
+  if (material.kind === 'asset-catalog-file') return `catalog-${material.file_id}`
+  return `shot-version-${material.version}`
+}
+
+function buildMaterialMentionOption(material: MaterialSource): MentionOption | null {
+  if (material.kind === 'asset') {
+    const asset = props.assets.find((item) => item.id === material.asset_id)
+    return {
+      key: materialOptionKey(material),
+      label: asset?.name ?? '卡槽图片',
+      meta: asset ? `当前卡槽 · ${assetTypeLabel(asset.type)}` : '当前卡槽 · 项目资产',
+      preview: asset ? `/images/refs/${asset.filename}` : null,
+      material,
+    }
+  }
+
+  if (material.kind === 'asset-catalog-file') {
+    const entity = props.catalogAssets.find((item) => item.files.some((file) => file.id === material.file_id))
+    const file = entity?.files.find((item) => item.id === material.file_id)
+    if (file && (file.file_type !== 'image' || file.status === 'deprecated')) return null
+    return {
+      key: materialOptionKey(material),
+      label: entity?.display_name ?? file?.display_name ?? '卡槽图片',
+      meta: entity ? `当前卡槽 · ${typeLabel(entity.type)} · ${file?.display_name ?? '素材图'}` : '当前卡槽 · 素材图',
+      preview: file?.public_url ?? null,
+      material,
+    }
+  }
+
+  const version = props.shot.versions.find((item) => item.version === material.version)
+  if (version && ((version.media_type ?? 'image') !== 'image' || version.status === 'failed')) return null
+  return {
+    key: materialOptionKey(material),
+    label: `v${material.version}`,
+    meta: '当前卡槽 · 镜头版本',
+    preview: store.getVersionAssetUrl(props.shot, material.version),
+    material,
+  }
 }
 
 function currentSnapshot(): EditorSnapshot {
@@ -459,12 +477,82 @@ function updateMentionState() {
 
   mentionStart.value = atIndex
   mentionQuery.value = query
+  updateMentionPosition(el, cursor)
   mentionOpen.value = true
+  nextTick(() => updateMentionPosition(el, cursor))
+}
+
+function updateMentionPosition(el: HTMLTextAreaElement, cursor: number) {
+  const position = getTextareaCaretOffset(el, cursor)
+  const rect = el.getBoundingClientRect()
+  const menuWidth = 320
+  const menuHeight = mentionMenu.value?.offsetHeight || 320
+  const viewportPadding = 12
+  const rawLeft = rect.left + position.left
+  const rawTop = rect.top + position.top - menuHeight - 10
+  // 中文说明：@ 候选框固定在光标上方，滚动候选图片时不会把整个精修页带着滚走。
+  mentionPosition.value = {
+    left: Math.max(viewportPadding, Math.min(rawLeft, window.innerWidth - menuWidth - viewportPadding)),
+    top: Math.max(viewportPadding, rawTop),
+  }
+}
+
+function getTextareaCaretOffset(el: HTMLTextAreaElement, cursor: number) {
+  const style = window.getComputedStyle(el)
+  const mirror = document.createElement('div')
+  const properties = [
+    'boxSizing',
+    'width',
+    'fontFamily',
+    'fontSize',
+    'fontWeight',
+    'fontStyle',
+    'letterSpacing',
+    'textTransform',
+    'paddingTop',
+    'paddingRight',
+    'paddingBottom',
+    'paddingLeft',
+    'borderTopWidth',
+    'borderRightWidth',
+    'borderBottomWidth',
+    'borderLeftWidth',
+    'lineHeight',
+  ] as const
+
+  mirror.style.position = 'absolute'
+  mirror.style.visibility = 'hidden'
+  mirror.style.whiteSpace = 'pre-wrap'
+  mirror.style.wordBreak = 'break-word'
+  mirror.style.overflowWrap = 'break-word'
+  mirror.style.top = '0'
+  mirror.style.left = '-9999px'
+  properties.forEach((name) => {
+    mirror.style[name] = style[name]
+  })
+  mirror.textContent = el.value.slice(0, cursor)
+
+  const marker = document.createElement('span')
+  marker.textContent = '\u200b'
+  mirror.appendChild(marker)
+  document.body.appendChild(mirror)
+
+  const lineHeight = Number.parseFloat(style.lineHeight) || 20
+  const left = marker.offsetLeft - el.scrollLeft
+  const top = marker.offsetTop - el.scrollTop
+  mirror.remove()
+  return { left, top, lineHeight }
 }
 
 function handlePromptInput() {
   scheduleSave()
   updateMentionState()
+}
+
+function handlePromptScroll() {
+  if (!mentionOpen.value || !promptInput.value) return
+  const cursor = promptInput.value.selectionStart ?? localPrompt.value.length
+  updateMentionPosition(promptInput.value, cursor)
 }
 
 function handlePromptKeydown(event: KeyboardEvent) {

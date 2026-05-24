@@ -22,6 +22,7 @@ export interface GenerateVideoOptions {
   aspectRatio?: VideoAspectRatio
   resolution?: VideoResolution
   seed?: number
+  signal?: AbortSignal
 }
 
 export interface GenerateVideoResult {

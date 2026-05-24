@@ -86,17 +86,23 @@
           :disabled="readonly"
           @input="handlePromptInput"
           @keydown="handlePromptKeydown"
+          @scroll="handlePromptScroll"
           @blur="closeMentionLater"
         />
         <div
           v-if="mentionOpen && mentionOptions.length > 0"
-          class="absolute left-0 right-0 top-full z-30 mt-2 max-h-64 overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
+          ref="mentionMenu"
+          class="fixed z-[160] max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
+          :style="mentionMenuStyle"
+          @wheel.stop
+          @touchmove.stop
         >
           <button
             v-for="option in mentionOptions"
             :key="option.key"
             type="button"
-            class="grid w-full grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-bg-elevated"
+            class="grid w-full grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-3 px-3 py-2 text-left transition-colors"
+            :class="option.key === activeMentionKey ? 'bg-brand-50' : 'hover:bg-bg-elevated'"
             @mousedown.prevent="insertMention(option)"
             @click.prevent="insertMention(option)"
           >
@@ -162,7 +168,7 @@
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
       </svg>
-      <span>{{ readonly ? '只读不可生成' : loading ? '已入队...' : '生成 5 秒视频' }}</span>
+      <span>{{ readonly ? '只读不可生成' : loading ? '已入队...' : `生成 ${duration} 秒视频` }}</span>
     </button>
 
     <div v-if="!startMaterial" class="rounded-lg border border-warning/25 bg-warning-bg px-3 py-2 text-xs text-warning">
@@ -199,8 +205,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, ref, watch } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useTaskStore } from '@/stores/taskStore'
 import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot } from '@/types'
 import type { VideoAspectRatio, VideoGenerateModel, VideoGenerateMode, VideoResolution } from '@/api/shots'
 
@@ -284,18 +291,21 @@ const emit = defineEmits<{
 }>()
 
 const store = useProjectStore()
+const taskStore = useTaskStore()
 const model = ref<VideoGenerateModel>('runninghub_seedance_15_fast')
 const mode = ref<VideoGenerateMode>('single-frame')
 const aspectRatio = ref<VideoAspectRatio>('adaptive')
 const resolution = ref<VideoResolution>('720p')
 const duration = ref(5)
 const prompt = ref('')
-const loading = ref(false)
+const submitting = ref(false)
 const error = ref('')
 const promptInput = ref<HTMLTextAreaElement | null>(null)
+const mentionMenu = ref<HTMLDivElement | null>(null)
 const mentionOpen = ref(false)
 const mentionStart = ref(-1)
 const mentionQuery = ref('')
+const mentionPosition = ref({ left: 0, top: 0 })
 const startDropActive = ref(false)
 const endDropActive = ref(false)
 
@@ -309,10 +319,37 @@ const startMaterial = computed(() => props.shot.generation_context?.video.start)
 const endMaterial = computed(() => props.shot.generation_context?.video.end)
 const videoMaterials = computed(() => props.shot.generation_context?.video.materials ?? [])
 const endFrameEnabled = computed(() => model.value === 'runninghub_seedance_15_fast')
+const latestFinishedVideoTask = computed(() =>
+  taskStore.taskList.find((task) =>
+    task.shotId === props.shot.id &&
+    task.type === 'video.generate' &&
+    (task.status === 'done' || task.status === 'failed')
+  ) ?? null
+)
+const activeTask = computed(() => {
+  const active = taskStore.taskList.find((task) =>
+    task.shotId === props.shot.id &&
+    task.type === 'video.generate' &&
+    (task.status === 'pending' || task.status === 'running')
+  )
+  if (active) return active
+  return latestFinishedVideoTask.value?.status === 'failed' ? latestFinishedVideoTask.value : null
+})
+const loading = computed(() =>
+  submitting.value || (activeTask.value !== null && (activeTask.value.status === 'pending' || activeTask.value.status === 'running'))
+)
 
 const aspectRatioOptions = computed(() => model.value === 'runninghub_ltx_23' ? ltxRatios : seedanceRatios)
 const resolutionOptions = computed(() => model.value === 'runninghub_ltx_23' ? ltxResolutions : seedanceResolutions)
 const durationOptions = computed(() => model.value === 'runninghub_ltx_23' ? [5, 8, 10, 15, 20] : [4, 5, 6, 8, 10, 12])
+
+watch(() => activeTask.value?.status, (status) => {
+  if (status === 'failed') {
+    error.value = activeTask.value?.error || '视频生成失败'
+  } else if (status === 'done') {
+    error.value = ''
+  }
+})
 
 const mentionSources = computed<MentionOption[]>(() => {
   const materials = [startMaterial.value, endFrameEnabled.value ? endMaterial.value : undefined, ...videoMaterials.value]
@@ -341,8 +378,14 @@ const mentionOptions = computed(() => {
   const list = query
     ? mentionSources.value.filter((item) => `${item.label} ${item.meta}`.toLowerCase().includes(query))
     : mentionSources.value
-  return list.slice(0, 8)
+  return list
 })
+
+const activeMentionKey = computed(() => mentionOptions.value[0]?.key ?? '')
+const mentionMenuStyle = computed(() => ({
+  left: `${mentionPosition.value.left}px`,
+  top: `${mentionPosition.value.top}px`,
+}))
 
 const canGenerate = computed(() => !!startMaterial.value)
 const requestMode = computed<VideoGenerateMode>(() =>
@@ -486,7 +529,77 @@ function handlePromptInput(event: Event) {
   }
   mentionStart.value = cursor - match[2].length - 1
   mentionQuery.value = match[2]
+  updateMentionPosition(input, cursor)
   mentionOpen.value = true
+  nextTick(() => updateMentionPosition(input, cursor))
+}
+
+function handlePromptScroll() {
+  if (!mentionOpen.value || !promptInput.value) return
+  const cursor = promptInput.value.selectionStart ?? prompt.value.length
+  updateMentionPosition(promptInput.value, cursor)
+}
+
+function updateMentionPosition(el: HTMLTextAreaElement, cursor: number) {
+  const position = getTextareaCaretOffset(el, cursor)
+  const rect = el.getBoundingClientRect()
+  const menuWidth = 320
+  const menuHeight = mentionMenu.value?.offsetHeight || 320
+  const viewportPadding = 12
+  const rawLeft = rect.left + position.left
+  const rawTop = rect.top + position.top - menuHeight - 10
+  // 中文说明：视频 @ 面板和图片提示词一致，固定在光标上方；滚动候选图时不滚动整页。
+  mentionPosition.value = {
+    left: Math.max(viewportPadding, Math.min(rawLeft, window.innerWidth - menuWidth - viewportPadding)),
+    top: Math.max(viewportPadding, rawTop),
+  }
+}
+
+function getTextareaCaretOffset(el: HTMLTextAreaElement, cursor: number) {
+  const style = window.getComputedStyle(el)
+  const mirror = document.createElement('div')
+  const properties = [
+    'boxSizing',
+    'width',
+    'fontFamily',
+    'fontSize',
+    'fontWeight',
+    'fontStyle',
+    'letterSpacing',
+    'textTransform',
+    'paddingTop',
+    'paddingRight',
+    'paddingBottom',
+    'paddingLeft',
+    'borderTopWidth',
+    'borderRightWidth',
+    'borderBottomWidth',
+    'borderLeftWidth',
+    'lineHeight',
+  ] as const
+
+  mirror.style.position = 'absolute'
+  mirror.style.visibility = 'hidden'
+  mirror.style.whiteSpace = 'pre-wrap'
+  mirror.style.wordBreak = 'break-word'
+  mirror.style.overflowWrap = 'break-word'
+  mirror.style.top = '0'
+  mirror.style.left = '-9999px'
+  properties.forEach((name) => {
+    mirror.style[name] = style[name]
+  })
+  mirror.textContent = el.value.slice(0, cursor)
+
+  const marker = document.createElement('span')
+  marker.textContent = '\u200b'
+  mirror.appendChild(marker)
+  document.body.appendChild(mirror)
+
+  const lineHeight = Number.parseFloat(style.lineHeight) || 20
+  const left = marker.offsetLeft - el.scrollLeft
+  const top = marker.offsetTop - el.scrollTop
+  mirror.remove()
+  return { left, top, lineHeight }
 }
 
 function handlePromptKeydown(event: KeyboardEvent) {
@@ -525,7 +638,7 @@ function insertMention(option: MentionOption) {
 async function handleGenerate() {
   if (props.readonly || !startMaterial.value) return
 
-  loading.value = true
+  submitting.value = true
   error.value = ''
   try {
     await store.generateShotVideo(props.shot.id, {
@@ -543,7 +656,7 @@ async function handleGenerate() {
   } catch (err) {
     error.value = err instanceof Error ? err.message : '视频生成失败'
   } finally {
-    loading.value = false
+    submitting.value = false
   }
 }
 </script>
