@@ -19,13 +19,14 @@ import { entitiesRoutes } from './routes/entities.js'
 import { collabRoutes } from './routes/collab.js'
 import { authRoutes } from './routes/auth.js'
 import { systemLogsRoutes } from './routes/systemLogs.js'
+import { systemSettingsRoutes } from './routes/systemSettings.js'
 import { backupsRoutes } from './routes/backups.js'
 import { assetCatalogRoutes, managedAssetPublicRoot } from './routes/assetCatalog.js'
 import { editingExportRoutes } from './routes/editingExport.js'
 import { blenderRoutes } from './routes/blender.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
-import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
+import { configureTaskWorker, registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
 import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handlers/imageTasks.js'
 import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
 import { migrateToGlobalPool } from './services/migrationService.js'
@@ -34,6 +35,7 @@ import { initializeAuthDb } from './services/authDb.js'
 import type { LogEntry } from './services/logStream.js'
 import { recordSystemLog } from './services/systemLog.js'
 import { runStartupHealthCheck } from './services/startupHealth.js'
+import { readSystemSettings } from './services/systemSettings.js'
 
 // 捕获应用级 console 日志并广播到 SSE
 const _log = console.log.bind(console)
@@ -116,6 +118,11 @@ registerTaskHandler('image.generate', handleImageGenerateTask)
 registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
 const taskBootstrap = await bootstrapTaskQueue()
+const systemSettings = readSystemSettings()
+configureTaskWorker({
+  concurrency: systemSettings.runtime.task_queue_concurrency,
+  paused: systemSettings.runtime.task_queue_paused,
+})
 startTaskWorker()
 initializeAuthDb()
 await runStartupHealthCheck(taskBootstrap.recoveredInterruptedTasks)
@@ -182,6 +189,7 @@ await fastify.register(
     await app.register(collabRoutes)
     await app.register(authRoutes)
     await app.register(systemLogsRoutes)
+    await app.register(systemSettingsRoutes)
     await app.register(backupsRoutes)
     await app.register(assetCatalogRoutes)
     await app.register(editingExportRoutes)

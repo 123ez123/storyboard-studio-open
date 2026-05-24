@@ -17,7 +17,7 @@ function currentUser(request: FastifyRequest) {
   return authDb.getUserByToken(bearerToken(request)) ?? authDb.getDevUser()
 }
 
-function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
+export function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
   const user = currentUser(request)
   if (!user) {
     reply.code(401).send({ error: 'UNAUTHORIZED', message: '请先登录' })

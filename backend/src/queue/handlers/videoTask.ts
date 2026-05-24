@@ -2,6 +2,7 @@ import fs from 'fs/promises'
 import path from 'path'
 import sharp from 'sharp'
 import { config } from '../../config.js'
+import { readSystemSettings } from '../../services/systemSettings.js'
 import * as fsService from '../../services/fileSystem.js'
 import {
   createPlaceholderProvider,
@@ -202,7 +203,8 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
   if (!payload?.projectId || !payload?.shotId) {
     throw new Error('无效的视频生成任务参数')
   }
-  if (!config.video.enabled) {
+  const runtimeSettings = readSystemSettings().runtime
+  if (!runtimeSettings.video_enabled) {
     throw new Error('视频生成功能未启用')
   }
 
@@ -232,7 +234,7 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
   await reportProgress(20)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
-  const provider = config.video.placeholder
+  const provider = runtimeSettings.video_placeholder
     ? createPlaceholderProvider({ provider: payload.body.model })
     : createProviderMap()[payload.body.model]
   if (!provider) {

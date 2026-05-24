@@ -27,6 +27,8 @@ const handlers = new Map<TaskRecord['type'], TaskWorkerHandler>()
 const runningControllers = new Map<string, AbortController>()
 
 let started = false
+let paused = false
+let currentConcurrency = DEFAULT_CONCURRENCY
 let loopPromise: Promise<void> | null = null
 let stopSyncCancelledTasks: (() => void) | null = null
 
@@ -230,8 +232,13 @@ async function runTask(task: TaskRecord) {
 
 async function runLoop() {
   while (started) {
+    if (paused) {
+      await sleep(500)
+      continue
+    }
+
     const activeCount = runningControllers.size
-    if (activeCount >= DEFAULT_CONCURRENCY) {
+    if (activeCount >= currentConcurrency) {
       await sleep(200)
       continue
     }
@@ -258,7 +265,7 @@ export function registerTaskHandler(type: TaskRecord['type'], handler: TaskWorke
 export function startTaskWorker() {
   if (started) return
   started = true
-  console.log(`[task-worker] started with concurrency=${DEFAULT_CONCURRENCY}`)
+  console.log(`[task-worker] started with concurrency=${currentConcurrency}`)
   stopSyncCancelledTasks = syncCancelledTasks()
   loopPromise = runLoop()
 }
@@ -272,6 +279,29 @@ export async function stopTaskWorker() {
   }
   await loopPromise
   loopPromise = null
+}
+
+export function configureTaskWorker(options: { concurrency?: number; paused?: boolean }) {
+  if (options.concurrency !== undefined) {
+    const next = Math.floor(Number(options.concurrency))
+    if (Number.isFinite(next) && next > 0) {
+      currentConcurrency = Math.min(100, next)
+    }
+  }
+  if (options.paused !== undefined) {
+    paused = options.paused
+  }
+  // 中文说明：这里调整的是“接下来新任务”的调度；已经 running 的任务不会被强行中断。
+  console.log(`[task-worker] configured concurrency=${currentConcurrency} paused=${paused}`)
+}
+
+export function getTaskWorkerStatus() {
+  return {
+    started,
+    paused,
+    concurrency: currentConcurrency,
+    running_count: runningControllers.size,
+  }
 }
 
 export function syncCancelledTasks() {

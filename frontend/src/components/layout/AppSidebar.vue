@@ -105,6 +105,21 @@
       </svg>
     </router-link>
 
+    <!-- 系统设置（管理员） -->
+    <router-link
+      v-if="auth.isAdmin"
+      to="/admin/settings"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.path === '/admin/settings' }"
+      aria-label="系统设置"
+      data-tooltip="系统设置"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 8.5a3.5 3.5 0 110 7 3.5 3.5 0 010-7z"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19.4 15a1.7 1.7 0 00.34 1.88l.05.05a2 2 0 01-2.83 2.83l-.05-.05A1.7 1.7 0 0015 19.4a1.7 1.7 0 00-1 .6l-.04.05a2 2 0 01-3.92 0L10 20a1.7 1.7 0 00-1-.6 1.7 1.7 0 00-1.88.34l-.05.05a2 2 0 01-2.83-2.83l.05-.05A1.7 1.7 0 004.6 15a1.7 1.7 0 00-.6-1l-.05-.04a2 2 0 010-3.92L4 10a1.7 1.7 0 00.6-1 1.7 1.7 0 00-.34-1.88l-.05-.05a2 2 0 012.83-2.83l.05.05A1.7 1.7 0 009 4.6a1.7 1.7 0 001-.6l.04-.05a2 2 0 013.92 0L14 4a1.7 1.7 0 001 .6 1.7 1.7 0 001.88-.34l.05-.05a2 2 0 012.83 2.83l-.05.05A1.7 1.7 0 0019.4 9c.2.37.4.7.6 1l.05.04a2 2 0 010 3.92L20 14c-.2.3-.4.63-.6 1z"/>
+      </svg>
+    </router-link>
+
     <!-- 数据备份（管理员） -->
     <router-link
       v-if="auth.isAdmin"
