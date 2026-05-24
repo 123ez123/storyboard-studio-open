@@ -109,11 +109,14 @@ export interface ShotVersion {
     | 'runninghub_seedance_fast'
     | 'runninghub_ltx_23'
     | 'runninghub_seedance_15_fast'
+    | 'runninghub_seedance_20'
+    | 'runninghub_veo_31_fast'
+    | 'runninghub_video_x'
   media_type?: 'image' | 'video'
   mime?: string
   poster_filename?: string
   duration_ms?: number
-  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio' | 'runninghub_seedance' | 'runninghub_seedance_fast' | 'runninghub_ltx_23' | 'runninghub_seedance_15_fast'
+  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio' | 'runninghub_seedance' | 'runninghub_seedance_fast' | 'runninghub_ltx_23' | 'runninghub_seedance_15_fast' | 'runninghub_seedance_20' | 'runninghub_veo_31_fast' | 'runninghub_video_x'
   provider_job_id?: string
   status?: 'completed' | 'processing' | 'failed'
   seed?: number | null

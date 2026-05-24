@@ -751,7 +751,7 @@ const headerTitle = computed(() => {
 })
 
 watch(generationPanel, (value) => {
-  activeSlot.value = value === 'image' ? 'image-materials' : 'video-start'
+  activeSlot.value = value === 'image' ? 'image-materials' : 'video-materials'
 }, { immediate: true })
 
 function buildGenerationContext(nextShot: Shot, patch: {
@@ -761,14 +761,17 @@ function buildGenerationContext(nextShot: Shot, patch: {
 	  videoEnd?: MaterialSource | undefined
 	  videoMaterials?: MaterialSource[]
 }) {
+  const hasPatch = (key: keyof typeof patch) => Object.prototype.hasOwnProperty.call(patch, key)
   return {
     image: {
       materials: patch.imageMaterials ?? nextShot.generation_context?.image.materials ?? [],
     },
 	    video: {
 	      prompt: patch.videoPrompt ?? nextShot.generation_context?.video.prompt ?? '',
-	      start: patch.videoStart ?? nextShot.generation_context?.video.start,
-	      end: patch.videoEnd ?? nextShot.generation_context?.video.end,
+	      // 中文说明：这里必须区分“没有传这个字段”和“明确传 undefined 删除素材”。
+	      // 否则用户点移除首帧/尾帧时，undefined 会被 ?? 合并回旧素材，导致删不掉。
+	      start: hasPatch('videoStart') ? patch.videoStart : nextShot.generation_context?.video.start,
+	      end: hasPatch('videoEnd') ? patch.videoEnd : nextShot.generation_context?.video.end,
 	      materials: patch.videoMaterials ?? nextShot.generation_context?.video.materials ?? [],
     },
   }
@@ -803,6 +806,19 @@ function setActiveSlot(slot: ActiveSlot) {
   activeSlot.value = slot
 }
 
+function materialKey(material: MaterialSource) {
+  if (material.kind === 'asset') return `asset:${material.asset_id}`
+  if (material.kind === 'asset-catalog-file') return `catalog:${material.file_id}`
+  return `version:${material.version}`
+}
+
+function getVideoGlobalMaterials() {
+  const video = shot.value?.generation_context?.video
+  if (!video) return []
+  if (video.materials?.length) return video.materials
+  return [video.start, video.end].filter((item): item is MaterialSource => !!item)
+}
+
 function handleAssignMaterial(material: MaterialSource) {
   if (!shot.value || !activeSlot.value || !canEditShot.value) return
   if (activeSlot.value === 'image-materials') {
@@ -817,7 +833,9 @@ function handleAssignMaterial(material: MaterialSource) {
     void updateVideoEnd(material)
     return
   }
-  void updateVideoMaterials([...(shot.value.generation_context?.video.materials ?? []), material])
+  const current = getVideoGlobalMaterials()
+  if (current.some((item) => materialKey(item) === materialKey(material))) return
+  void updateVideoMaterials([...current, material].slice(0, 7))
 }
 
 async function updateImageMaterials(materials: MaterialSource[]) {

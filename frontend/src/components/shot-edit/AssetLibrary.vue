@@ -33,7 +33,7 @@
           : 'border-line opacity-60 cursor-not-allowed'"
         style="aspect-ratio: 1 / 1;"
         :draggable="canAssignFile(item.file) && !readonly"
-        :title="canAssignFile(item.file) ? `${item.entity.display_name} · 单击或拖拽投放` : '当前只支持图片/参考图作为生成素材'"
+        :title="canAssignFile(item.file) ? `${assetCardTitle(item)} · 单击或拖拽投放` : '当前只支持图片/参考图作为生成素材'"
         @click="assignFile(item.file)"
         @dragstart="handleDragStart($event, item.file)"
       >
@@ -49,8 +49,8 @@
           {{ fileTypeLabel(item.file.file_type) }}
         </div>
         <div class="absolute inset-x-0 bottom-0 bg-black/70 px-1.5 py-1">
-          <span class="block truncate text-[10px] text-white/90">{{ item.entity.display_name }}</span>
-          <span class="block truncate text-[9px] text-white/60">{{ item.file.display_name }}</span>
+          <span class="block truncate text-[10px] text-white/90">{{ assetCardTitle(item) }}</span>
+          <span v-if="assetCardSubtitle(item)" class="block truncate text-[9px] text-white/60">{{ assetCardSubtitle(item) }}</span>
         </div>
         <div
           v-if="canAssignFile(item.file)"
@@ -256,6 +256,21 @@ function typeLabel(type: AssetCatalogType) {
 
 function fileTypeLabel(type: AssetFileType) {
   return FILE_TYPE_LABELS[type] ?? type
+}
+
+function normalizeName(value?: string) {
+  return (value ?? '').trim().toLowerCase()
+}
+
+function assetCardTitle(item: { entity: AssetCatalogEntity; file: AssetCatalogFile }) {
+  return item.entity.display_name || item.file.display_name || '未命名资产'
+}
+
+function assetCardSubtitle(item: { entity: AssetCatalogEntity; file: AssetCatalogFile }) {
+  const fileName = item.file.display_name?.trim()
+  // 中文说明：文件名和资产名一样时不重复展示，避免卡片上看起来像两个名字。
+  if (!fileName || normalizeName(fileName) === normalizeName(item.entity.display_name)) return ''
+  return fileName
 }
 
 function visibleFiles(entity: AssetCatalogEntity) {

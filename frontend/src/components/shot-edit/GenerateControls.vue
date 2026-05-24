@@ -301,7 +301,7 @@ function getMaterialTitle(material: MaterialSource) {
   }
   if (material.kind === 'asset-catalog-file') {
     const item = getCatalogFile(material)
-    return item ? `${item.entity.display_name} · ${item.file.display_name}` : '资产库文件'
+    return item ? (item.entity.display_name || item.file.display_name || '资产库文件') : '资产库文件'
   }
   return `镜头版本 v${material.version}`
 }
@@ -311,7 +311,13 @@ function getMaterialMeta(material: MaterialSource) {
     const asset = getAsset(material)
     return asset ? `资产 · ${asset.type === 'character' ? '人物' : asset.type === 'scene' ? '场景' : '道具'}` : '资产'
   }
-  if (material.kind === 'asset-catalog-file') return '资产库绑定'
+  if (material.kind === 'asset-catalog-file') {
+    const item = getCatalogFile(material)
+    const fileName = item?.file.display_name?.trim()
+    const entityName = item?.entity.display_name?.trim()
+    if (fileName && fileName.toLowerCase() !== (entityName ?? '').toLowerCase()) return `资产库绑定 · ${fileName}`
+    return '资产库绑定'
+  }
   return '历史版本图片'
 }
 

@@ -2,76 +2,89 @@
   <div class="space-y-4">
     <div>
       <div class="mb-2 flex items-center justify-between gap-3">
-        <label class="label">视频参考图</label>
-        <span class="text-xs text-ink-muted">先放首帧，再写运动提示词</span>
+        <label class="label">全局参考图</label>
+        <span class="text-xs text-ink-muted">{{ referenceHint }}</span>
       </div>
 
-      <div class="grid gap-3 md:grid-cols-2">
-        <div
-          class="rounded-xl border border-dashed p-3 transition-all"
-          :class="slotClass('video-start', startDropActive)"
-          @click="activateSlot('video-start')"
-          @dragover.prevent="handleSlotDragOver('video-start')"
-          @dragleave="startDropActive = false"
-          @drop.prevent="handleSlotDrop($event, 'video-start')"
-        >
-          <div class="mb-2 flex items-center justify-between gap-2 text-xs">
-            <span class="font-medium text-ink-secondary">首帧参考图</span>
-            <span v-if="activeSlot === 'video-start'" class="rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] text-brand-300">当前槽位</span>
+      <div
+        class="rounded-xl border border-dashed p-3 transition-all"
+        :class="slotClass('video-materials', materialsDropActive)"
+        @click="activateSlot('video-materials')"
+        @dragover.prevent="handleSlotDragOver('video-materials')"
+        @dragleave="materialsDropActive = false"
+        @drop.prevent="handleSlotDrop($event, 'video-materials')"
+      >
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <span class="text-xs text-ink-muted">
+            {{ activeSlot === 'video-materials' ? '已激活，点击左侧资产或下方版本即可投放' : '点击激活后，从左侧资产库或下方版本投放' }}
+          </span>
+          <button
+            v-if="globalMaterials.length"
+            type="button"
+            class="text-xs text-brand-400 hover:text-brand-300 disabled:opacity-40"
+            :disabled="readonly"
+            @click.stop="clearGlobalMaterials"
+          >
+            清空
+          </button>
+        </div>
+
+        <div v-if="globalMaterials.length > 0" class="flex flex-wrap gap-2">
+          <div
+            v-for="(material, index) in globalMaterials"
+            :key="buildMaterialKey(material, index)"
+            class="group relative h-16 w-16 rounded-lg border border-line bg-bg-base p-0.5 transition-colors hover:border-brand-500"
+            :title="getMaterialTitle(material)"
+          >
+            <img
+              v-if="getMaterialPreview(material)"
+              :src="getMaterialPreview(material) || ''"
+              :alt="getMaterialTitle(material)"
+              class="h-full w-full rounded-md object-cover bg-bg-elevated"
+            />
+            <div v-else class="flex h-full w-full items-center justify-center rounded-md bg-bg-elevated text-xs text-ink-muted">
+              图
+            </div>
+            <span class="absolute left-1 top-1 rounded bg-black/60 px-1 text-[9px] text-white/90">{{ index + 1 }}</span>
             <button
-              v-else-if="startMaterial"
               type="button"
-              class="text-ink-muted hover:text-danger disabled:opacity-40"
+              class="absolute -right-1.5 -top-1.5 hidden h-5 w-5 rounded-full bg-bg-panel text-xs text-ink-muted shadow-card hover:text-danger disabled:opacity-40 group-hover:block"
               :disabled="readonly"
-              @click.stop="updateStart(undefined)"
+              @click.stop="removeGlobalMaterial(index)"
             >
-              移除
+              ×
             </button>
+            <div class="pointer-events-none absolute left-0 top-full z-40 mt-2 hidden w-56 rounded-xl border border-line bg-bg-panel p-2 shadow-2xl group-hover:block">
+              <img
+                v-if="getMaterialPreview(material)"
+                :src="getMaterialPreview(material) || ''"
+                alt=""
+                class="h-28 w-full rounded-lg object-cover bg-bg-elevated"
+              />
+              <div v-else class="flex h-28 w-full items-center justify-center rounded-lg bg-bg-elevated text-sm text-ink-muted">
+                暂无预览
+              </div>
+              <div class="mt-2 truncate text-sm font-medium text-ink-primary">{{ getMaterialTitle(material) }}</div>
+              <div class="truncate text-xs text-ink-muted">{{ getMaterialMeta(material) }}</div>
+            </div>
           </div>
-          <MaterialPreview
-            v-if="startMaterial"
-            :preview="getMaterialPreview(startMaterial) ?? ''"
-            :title="getMaterialTitle(startMaterial)"
-            :meta="getMaterialMeta(startMaterial)"
-          />
-          <div v-else class="flex min-h-[5.5rem] items-center justify-center rounded-lg bg-bg-elevated px-3 text-center text-sm text-ink-muted">
-            点击后从资产库投放，或从左侧版本拖入图片
+          <div
+            v-if="globalMaterials.length < referenceLimit"
+            class="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-line bg-bg-elevated px-2 text-center text-[10px] text-ink-muted"
+          >
+            可继续添加
           </div>
         </div>
 
-        <div
-          class="rounded-xl border border-dashed p-3 transition-all"
-          :class="slotClass('video-end', endDropActive, !endFrameEnabled)"
-          @click="endFrameEnabled && activateSlot('video-end')"
-          @dragover.prevent="endFrameEnabled && handleSlotDragOver('video-end')"
-          @dragleave="endDropActive = false"
-          @drop.prevent="endFrameEnabled && handleSlotDrop($event, 'video-end')"
-        >
-          <div class="mb-2 flex items-center justify-between gap-2 text-xs">
-            <span class="font-medium text-ink-secondary">尾帧参考图</span>
-            <span v-if="!endFrameEnabled" class="rounded-full border border-line px-2 py-0.5 text-[10px] text-ink-muted">当前模型不需要</span>
-            <span v-else-if="activeSlot === 'video-end'" class="rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] text-brand-300">当前槽位</span>
-            <button
-              v-else-if="endMaterial"
-              type="button"
-              class="text-ink-muted hover:text-danger disabled:opacity-40"
-              :disabled="readonly"
-              @click.stop="updateEnd(undefined)"
-            >
-              移除
-            </button>
-          </div>
-          <MaterialPreview
-            v-if="endMaterial"
-            :preview="getMaterialPreview(endMaterial) ?? ''"
-            :title="getMaterialTitle(endMaterial)"
-            :meta="getMaterialMeta(endMaterial)"
-          />
-          <div v-else class="flex min-h-[5.5rem] items-center justify-center rounded-lg bg-bg-elevated px-3 text-center text-sm text-ink-muted">
-            Seedance 可选；LTX 只用首帧
-          </div>
+        <div v-else class="flex min-h-20 items-center justify-center rounded-lg bg-bg-elevated px-3 text-center text-sm text-ink-muted">
+          先投放参考图，再写视频提示词
         </div>
       </div>
+
+      <div v-if="overflowMaterials.length" class="mt-2 rounded-lg border border-warning/25 bg-warning-bg px-3 py-2 text-xs text-warning">
+        当前模型最多使用 {{ referenceLimit }} 张参考图，已自动只提交前 {{ referenceLimit }} 张。
+      </div>
+
     </div>
 
     <div>
@@ -171,8 +184,11 @@
       <span>{{ readonly ? '只读不可生成' : loading ? '已入队...' : `生成 ${duration} 秒视频` }}</span>
     </button>
 
-    <div v-if="!startMaterial" class="rounded-lg border border-warning/25 bg-warning-bg px-3 py-2 text-xs text-warning">
-      请选择首帧参考图后再生成视频。
+    <div v-if="globalMaterials.length === 0" class="rounded-lg border border-warning/25 bg-warning-bg px-3 py-2 text-xs text-warning">
+      请先选择全局参考图后再生成视频。
+    </div>
+    <div v-else-if="promptTooShort" class="rounded-lg border border-warning/25 bg-warning-bg px-3 py-2 text-xs text-warning">
+      视频提示词至少需要 5 个字。
     </div>
     <div v-if="error" class="rounded-lg border border-danger/20 bg-danger-bg px-3 py-2 text-xs text-danger">
       {{ error }}
@@ -205,7 +221,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTaskStore } from '@/stores/taskStore'
 import type { AssetCatalogEntity, MaterialSource, RefAsset, Shot } from '@/types'
@@ -225,31 +241,17 @@ interface MentionOption {
   preview: string | null
 }
 
-const MaterialPreview = defineComponent({
-  props: {
-    preview: { type: String, default: '' },
-    title: { type: String, required: true },
-    meta: { type: String, required: true },
-  },
-  setup(props) {
-    return () => h('div', { class: 'flex min-h-[5.5rem] items-center gap-3 rounded-lg border border-line bg-bg-base p-2' }, [
-      props.preview
-        ? h('img', { src: props.preview, alt: props.title, class: 'h-16 w-16 rounded object-cover bg-bg-elevated' })
-        : h('div', { class: 'flex h-16 w-16 items-center justify-center rounded bg-bg-elevated text-xs text-ink-muted' }, '图'),
-      h('div', { class: 'min-w-0 flex-1' }, [
-        h('div', { class: 'truncate text-sm text-ink-primary' }, props.title),
-        h('div', { class: 'text-xs text-ink-muted' }, props.meta),
-      ]),
-    ])
-  },
-})
+const MAX_GLOBAL_REFERENCES = 7
 
 const modelOptions: Array<{ value: VideoGenerateModel; label: string }> = [
+  { value: 'runninghub_video_x', label: 'RH 全能视频 X' },
+  { value: 'runninghub_seedance_20', label: 'RH Seedance 2.0' },
+  { value: 'runninghub_veo_31_fast', label: 'RH Veo 3.1 Fast' },
   { value: 'runninghub_seedance_15_fast', label: 'RH Seedance 1.5 Pro Fast' },
   { value: 'runninghub_ltx_23', label: 'RH LTX 2.3' },
 ]
 
-const seedanceRatios: Array<SelectOption<VideoAspectRatio>> = [
+const seedance20Ratios: Array<SelectOption<VideoAspectRatio>> = [
   { value: 'adaptive', label: '自动匹配' },
   { value: '16:9', label: '16:9 横屏' },
   { value: '9:16', label: '9:16 竖屏' },
@@ -259,12 +261,40 @@ const seedanceRatios: Array<SelectOption<VideoAspectRatio>> = [
   { value: '21:9', label: '21:9 宽银幕' },
 ]
 
-const ltxRatios: Array<SelectOption<VideoAspectRatio>> = [
+const veoRatios: Array<SelectOption<VideoAspectRatio>> = [
   { value: '16:9', label: '16:9 横屏' },
   { value: '9:16', label: '9:16 竖屏' },
 ]
 
-const seedanceResolutions: Array<SelectOption<VideoResolution>> = [
+const videoXRatios: Array<SelectOption<VideoAspectRatio>> = [
+  { value: '16:9', label: '16:9 横屏' },
+  { value: '9:16', label: '9:16 竖屏' },
+  { value: '1:1', label: '1:1 方图' },
+  { value: '2:3', label: '2:3 竖构图' },
+  { value: '3:2', label: '3:2 横构图' },
+]
+
+const seedance20Resolutions: Array<SelectOption<VideoResolution>> = [
+  { value: '480p', label: '480p' },
+  { value: '720p', label: '720p' },
+  { value: 'native1080p', label: '原生 1080p' },
+  { value: '1080p', label: '1080p' },
+  { value: '2k', label: '2K' },
+  { value: '4k', label: '4K' },
+]
+
+const veoResolutions: Array<SelectOption<VideoResolution>> = [
+  { value: '720p', label: '720p' },
+  { value: '1080p', label: '1080p' },
+  { value: '4k', label: '4K' },
+]
+
+const videoXResolutions: Array<SelectOption<VideoResolution>> = [
+  { value: '480p', label: '480p' },
+  { value: '720p', label: '720p' },
+]
+
+const seedance15Resolutions: Array<SelectOption<VideoResolution>> = [
   { value: '720p', label: '720p' },
   { value: '1080p', label: '1080p' },
 ]
@@ -293,11 +323,11 @@ const emit = defineEmits<{
 
 const store = useProjectStore()
 const taskStore = useTaskStore()
-const model = ref<VideoGenerateModel>('runninghub_seedance_15_fast')
+const model = ref<VideoGenerateModel>('runninghub_video_x')
 const mode = ref<VideoGenerateMode>('single-frame')
-const aspectRatio = ref<VideoAspectRatio>('adaptive')
-const resolution = ref<VideoResolution>('720p')
-const duration = ref(5)
+const aspectRatio = ref<VideoAspectRatio>('16:9')
+const resolution = ref<VideoResolution>('480p')
+const duration = ref(6)
 const prompt = ref('')
 let promptSaveTimer: number | null = null
 const submitting = ref(false)
@@ -310,6 +340,7 @@ const mentionQuery = ref('')
 const mentionPosition = ref({ left: 0, top: 0 })
 const startDropActive = ref(false)
 const endDropActive = ref(false)
+const materialsDropActive = ref(false)
 
 const imageVersions = computed(() =>
   [...props.shot.versions]
@@ -320,7 +351,24 @@ const imageVersions = computed(() =>
 const startMaterial = computed(() => props.shot.generation_context?.video.start)
 const endMaterial = computed(() => props.shot.generation_context?.video.end)
 const videoMaterials = computed(() => props.shot.generation_context?.video.materials ?? [])
-const endFrameEnabled = computed(() => model.value === 'runninghub_seedance_15_fast')
+const globalMaterials = computed(() => {
+  const saved = videoMaterials.value
+  if (saved.length > 0) return saved
+  return [startMaterial.value, endMaterial.value].filter((item): item is MaterialSource => !!item)
+})
+const referenceLimit = computed(() => {
+  if (model.value === 'runninghub_veo_31_fast') return 3
+  if (model.value === 'runninghub_video_x') return 7
+  return 1
+})
+const activeGlobalMaterials = computed(() => globalMaterials.value.slice(0, referenceLimit.value))
+const overflowMaterials = computed(() => globalMaterials.value.slice(referenceLimit.value))
+const referenceHint = computed(() => {
+  if (model.value === 'runninghub_seedance_20' || model.value === 'runninghub_seedance_15_fast' || model.value === 'runninghub_ltx_23') return '该模型使用第 1 张参考图'
+  if (model.value === 'runninghub_veo_31_fast') return '最多 3 张'
+  return '最多 7 张'
+})
+const endFrameEnabled = computed(() => false)
 const latestFinishedVideoTask = computed(() =>
   taskStore.taskList.find((task) =>
     task.shotId === props.shot.id &&
@@ -341,9 +389,25 @@ const loading = computed(() =>
   submitting.value || (activeTask.value !== null && (activeTask.value.status === 'pending' || activeTask.value.status === 'running'))
 )
 
-const aspectRatioOptions = computed(() => model.value === 'runninghub_ltx_23' ? ltxRatios : seedanceRatios)
-const resolutionOptions = computed(() => model.value === 'runninghub_ltx_23' ? ltxResolutions : seedanceResolutions)
-const durationOptions = computed(() => model.value === 'runninghub_ltx_23' ? [5, 8, 10, 15, 20] : [4, 5, 6, 8, 10, 12])
+const aspectRatioOptions = computed(() => {
+  if (model.value === 'runninghub_veo_31_fast' || model.value === 'runninghub_ltx_23') return veoRatios
+  if (model.value === 'runninghub_video_x') return videoXRatios
+  return seedance20Ratios
+})
+const resolutionOptions = computed(() => {
+  if (model.value === 'runninghub_veo_31_fast') return veoResolutions
+  if (model.value === 'runninghub_video_x') return videoXResolutions
+  if (model.value === 'runninghub_seedance_15_fast') return seedance15Resolutions
+  if (model.value === 'runninghub_ltx_23') return ltxResolutions
+  return seedance20Resolutions
+})
+const durationOptions = computed(() => {
+  if (model.value === 'runninghub_veo_31_fast') return [8]
+  if (model.value === 'runninghub_video_x') return Array.from({ length: 25 }, (_, index) => index + 6)
+  if (model.value === 'runninghub_ltx_23') return [5, 8, 10, 15, 20]
+  if (model.value === 'runninghub_seedance_15_fast') return [4, 5, 6, 8, 10, 12]
+  return Array.from({ length: 12 }, (_, index) => index + 4)
+})
 
 watch(() => activeTask.value?.status, (status) => {
   if (status === 'failed') {
@@ -354,8 +418,7 @@ watch(() => activeTask.value?.status, (status) => {
 })
 
 const mentionSources = computed<MentionOption[]>(() => {
-  const materials = [startMaterial.value, endFrameEnabled.value ? endMaterial.value : undefined, ...videoMaterials.value]
-    .filter((item): item is MaterialSource => !!item)
+  const materials = activeGlobalMaterials.value
   const seen = new Set<string>()
   const options: MentionOption[] = []
 
@@ -389,10 +452,10 @@ const mentionMenuStyle = computed(() => ({
   top: `${mentionPosition.value.top}px`,
 }))
 
-const canGenerate = computed(() => !!startMaterial.value)
-const requestMode = computed<VideoGenerateMode>(() =>
-  endFrameEnabled.value && endMaterial.value ? 'first-last-frame' : 'single-frame'
-)
+const effectivePrompt = computed(() => (prompt.value || props.shot.generation_context?.video.prompt || props.shot.prompt || '').trim())
+const promptTooShort = computed(() => effectivePrompt.value.length < 5)
+const canGenerate = computed(() => activeGlobalMaterials.value.length > 0 && !promptTooShort.value)
+const requestMode = computed<VideoGenerateMode>(() => 'single-frame')
 
 watch(model, syncModelLimits)
 
@@ -412,14 +475,34 @@ watch(
 )
 
 function syncModelLimits() {
-  if (model.value === 'runninghub_ltx_23') {
-    mode.value = 'single-frame'
+  mode.value = 'single-frame'
+  if (model.value === 'runninghub_veo_31_fast') {
     if (!['16:9', '9:16'].includes(aspectRatio.value)) aspectRatio.value = '16:9'
+    if (!['720p', '1080p', '4k'].includes(resolution.value)) resolution.value = '720p'
+    duration.value = 8
+    return
+  }
+  if (model.value === 'runninghub_ltx_23') {
+    if (!['16:9', '9:16'].includes(aspectRatio.value)) aspectRatio.value = '16:9'
+    if (!['480p', '720p', '1080p'].includes(resolution.value)) resolution.value = '480p'
     if (![5, 8, 10, 15, 20].includes(duration.value)) duration.value = 5
     return
   }
-  if (resolution.value === '480p') resolution.value = '720p'
-  if (![4, 5, 6, 8, 10, 12].includes(duration.value)) duration.value = 5
+  if (model.value === 'runninghub_seedance_15_fast') {
+    if (!['adaptive', '16:9', '4:3', '1:1', '3:4', '9:16', '21:9'].includes(aspectRatio.value)) aspectRatio.value = 'adaptive'
+    if (!['720p', '1080p'].includes(resolution.value)) resolution.value = '720p'
+    if (![4, 5, 6, 8, 10, 12].includes(duration.value)) duration.value = 5
+    return
+  }
+  if (model.value === 'runninghub_video_x') {
+    if (!['2:3', '3:2', '1:1', '16:9', '9:16'].includes(aspectRatio.value)) aspectRatio.value = '16:9'
+    if (!['480p', '720p'].includes(resolution.value)) resolution.value = '480p'
+    duration.value = Math.min(30, Math.max(6, Math.round(duration.value || 6)))
+    return
+  }
+  if (!['adaptive', '16:9', '4:3', '1:1', '3:4', '9:16', '21:9'].includes(aspectRatio.value)) aspectRatio.value = 'adaptive'
+  if (!['480p', '720p', 'native1080p', '1080p', '2k', '4k'].includes(resolution.value)) resolution.value = '720p'
+  duration.value = Math.min(15, Math.max(4, Math.round(duration.value || 5)))
 }
 
 function slotClass(slot: Exclude<ActiveSlot, null>, active: boolean, disabled = false) {
@@ -432,6 +515,10 @@ function materialKey(material: MaterialSource) {
   if (material.kind === 'asset') return `asset:${material.asset_id}`
   if (material.kind === 'asset-catalog-file') return `catalog:${material.file_id}`
   return `version:${material.version}`
+}
+
+function buildMaterialKey(material: MaterialSource, index: number) {
+  return `${materialKey(material)}:${index}`
 }
 
 function getAsset(material: MaterialSource) {
@@ -462,7 +549,7 @@ function getMaterialTitle(material: MaterialSource) {
   if (material.kind === 'asset') return getAsset(material)?.name ?? '项目资产'
   if (material.kind === 'asset-catalog-file') {
     const item = getCatalogFile(material)
-    return item ? `${item.entity.display_name} · ${item.file.display_name}` : '资产库文件'
+    return item ? (item.entity.display_name || item.file.display_name || '资产库文件') : '资产库文件'
   }
   return `镜头版本 v${material.version}`
 }
@@ -472,7 +559,13 @@ function getMaterialMeta(material: MaterialSource) {
     const asset = getAsset(material)
     return asset ? `视频参考 · ${asset.type === 'character' ? '人物' : asset.type === 'scene' ? '场景' : '道具'}` : '视频参考 · 项目资产'
   }
-  if (material.kind === 'asset-catalog-file') return '视频参考 · 资产库图片'
+  if (material.kind === 'asset-catalog-file') {
+    const item = getCatalogFile(material)
+    const fileName = item?.file.display_name?.trim()
+    const entityName = item?.entity.display_name?.trim()
+    if (fileName && fileName.toLowerCase() !== (entityName ?? '').toLowerCase()) return `视频参考 · 资产库图片 · ${fileName}`
+    return '视频参考 · 资产库图片'
+  }
   return '视频参考 · 历史版本图片'
 }
 
@@ -504,21 +597,52 @@ function updateEnd(material: MaterialSource | undefined) {
   emit('update-end', material)
 }
 
+function updateMaterials(materials: MaterialSource[]) {
+  if (props.readonly) return
+  emit('update-materials', materials)
+}
+
+function addGlobalMaterial(material: MaterialSource) {
+  const current = globalMaterials.value
+  if (current.some((item) => materialKey(item) === materialKey(material))) return
+  updateMaterials([...current, material].slice(0, MAX_GLOBAL_REFERENCES))
+}
+
+function removeGlobalMaterial(index: number) {
+  if (videoMaterials.value.length === 0) {
+    if (index === 0) updateStart(undefined)
+    if (index === 1) updateEnd(undefined)
+  }
+  updateMaterials(globalMaterials.value.filter((_, itemIndex) => itemIndex !== index))
+}
+
+function clearGlobalMaterials() {
+  updateStart(undefined)
+  updateEnd(undefined)
+  updateMaterials([])
+}
+
 function handleSlotDragOver(slot: Exclude<ActiveSlot, null>) {
   if (props.readonly) return
   activateSlot(slot)
   if (slot === 'video-start') startDropActive.value = true
   if (slot === 'video-end') endDropActive.value = true
+  if (slot === 'video-materials') materialsDropActive.value = true
 }
 
 function handleSlotDrop(event: DragEvent, slot: Exclude<ActiveSlot, null>) {
   startDropActive.value = false
   endDropActive.value = false
+  materialsDropActive.value = false
   if (props.readonly) return
   const raw = event.dataTransfer?.getData('application/storyboard-material') || event.dataTransfer?.getData('text/plain')
   if (!raw) return
   const material = normalizeMaterial(raw)
   if (!material) return
+  if (slot === 'video-materials') {
+    addGlobalMaterial(material)
+    return
+  }
   if (slot === 'video-start') updateStart(material)
   if (slot === 'video-end') updateEnd(material)
 }
@@ -526,11 +650,15 @@ function handleSlotDrop(event: DragEvent, slot: Exclude<ActiveSlot, null>) {
 function assignVersionByClick(version: number) {
   if (props.readonly) return
   const material: MaterialSource = { kind: 'shot-version', version }
+  if (props.activeSlot === 'video-materials') {
+    addGlobalMaterial(material)
+    return
+  }
   if (props.activeSlot === 'video-end' && endFrameEnabled.value) {
     updateEnd(material)
     return
   }
-  updateStart(material)
+  addGlobalMaterial(material)
 }
 
 function handlePromptInput(event: Event) {
@@ -655,18 +783,19 @@ function insertMention(option: MentionOption) {
 }
 
 async function handleGenerate() {
-  if (props.readonly || !startMaterial.value) return
+  if (props.readonly || !canGenerate.value) return
 
   submitting.value = true
   error.value = ''
   try {
+    const references = activeGlobalMaterials.value
     await store.generateShotVideo(props.shot.id, {
       model: model.value,
       mode: requestMode.value,
-      prompt: prompt.value || props.shot.generation_context?.video.prompt || props.shot.prompt,
-      start_material: startMaterial.value,
-      end_material: endFrameEnabled.value ? endMaterial.value : undefined,
-      materials: videoMaterials.value,
+      prompt: effectivePrompt.value,
+      start_material: references[0],
+      end_material: undefined,
+      materials: references.slice(1),
       duration: duration.value,
       aspect_ratio: aspectRatio.value,
       resolution: resolution.value,

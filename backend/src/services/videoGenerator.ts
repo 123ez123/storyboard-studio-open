@@ -12,12 +12,14 @@ import {
 } from './video-providers/index.js'
 
 function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined, resolution: VideoResolution | undefined) {
-  const longEdge = resolution === '1080p' ? 1920 : resolution === '480p' ? 854 : 1280
-  const shortEdge = resolution === '1080p' ? 1080 : resolution === '480p' ? 480 : 720
+  const longEdge = resolution === '4k' ? 3840 : resolution === '2k' ? 2560 : resolution === '1080p' || resolution === 'native1080p' ? 1920 : resolution === '480p' ? 854 : 1280
+  const shortEdge = resolution === '4k' ? 2160 : resolution === '2k' ? 1440 : resolution === '1080p' || resolution === 'native1080p' ? 1080 : resolution === '480p' ? 480 : 720
   if (aspectRatio === '9:16') return { width: shortEdge, height: longEdge }
   if (aspectRatio === '1:1') return { width: shortEdge, height: shortEdge }
   if (aspectRatio === '4:3') return { width: Math.round(shortEdge * 4 / 3), height: shortEdge }
   if (aspectRatio === '3:4') return { width: shortEdge, height: Math.round(shortEdge * 4 / 3) }
+  if (aspectRatio === '2:3') return { width: Math.round(shortEdge * 2 / 3), height: shortEdge }
+  if (aspectRatio === '3:2') return { width: longEdge, height: Math.round(longEdge * 2 / 3) }
   if (aspectRatio === '21:9') return { width: longEdge, height: Math.round(longEdge * 9 / 21) }
   return { width: longEdge, height: shortEdge }
 }
@@ -35,6 +37,9 @@ function createProviderMap(): Record<VideoModel, VideoProvider> {
   return {
     runninghub_ltx_23: createRunningHubVideoProvider('runninghub_ltx_23'),
     runninghub_seedance_15_fast: createRunningHubVideoProvider('runninghub_seedance_15_fast'),
+    runninghub_seedance_20: createRunningHubVideoProvider('runninghub_seedance_20'),
+    runninghub_veo_31_fast: createRunningHubVideoProvider('runninghub_veo_31_fast'),
+    runninghub_video_x: createRunningHubVideoProvider('runninghub_video_x'),
   }
 }
 

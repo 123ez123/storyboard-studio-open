@@ -261,10 +261,15 @@ function buildMaterialMentionOption(material: MaterialSource): MentionOption | n
     const entity = props.catalogAssets.find((item) => item.files.some((file) => file.id === material.file_id))
     const file = entity?.files.find((item) => item.id === material.file_id)
     if (file && (file.file_type !== 'image' || file.status === 'deprecated')) return null
+    const fileName = file?.display_name?.trim()
+    const entityName = entity?.display_name?.trim()
+    const shouldShowFileName = fileName && fileName.toLowerCase() !== (entityName ?? '').toLowerCase()
     return {
       key: materialOptionKey(material),
       label: entity?.display_name ?? file?.display_name ?? '卡槽图片',
-      meta: entity ? `当前卡槽 · ${typeLabel(entity.type)} · ${file?.display_name ?? '素材图'}` : '当前卡槽 · 素材图',
+      meta: entity
+        ? `当前卡槽 · ${typeLabel(entity.type)}${shouldShowFileName ? ` · ${fileName}` : ''}`
+        : '当前卡槽 · 素材图',
       preview: file?.public_url ?? null,
       material,
     }

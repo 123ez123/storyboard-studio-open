@@ -4,9 +4,12 @@ import type { MaterialSource, ReferenceMode, Shot, ShotType } from '@/types'
 export type VideoGenerateModel =
   | 'runninghub_ltx_23'
   | 'runninghub_seedance_15_fast'
+  | 'runninghub_seedance_20'
+  | 'runninghub_veo_31_fast'
+  | 'runninghub_video_x'
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
-export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | 'adaptive'
-export type VideoResolution = '480p' | '720p' | '1080p'
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | '2:3' | '3:2' | 'adaptive'
+export type VideoResolution = '480p' | '720p' | 'native1080p' | '1080p' | '2k' | '4k'
 
 export interface BlenderWorkspaceResult {
   workspacePath: string
