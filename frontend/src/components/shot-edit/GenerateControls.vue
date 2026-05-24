@@ -26,10 +26,9 @@
         </div>
 
         <div v-if="materials.length > 0" class="flex flex-wrap gap-2">
-          <button
+          <div
             v-for="(material, index) in materials"
             :key="buildMaterialKey(material, index)"
-            type="button"
             class="group relative h-12 w-12 rounded-lg border border-line bg-bg-base p-0.5 text-left transition-colors hover:border-brand-500"
             :title="getMaterialTitle(material)"
           >
@@ -43,6 +42,7 @@
               图
             </div>
             <button
+              type="button"
               class="absolute -right-1.5 -top-1.5 hidden h-5 w-5 rounded-full bg-bg-panel text-xs text-ink-muted shadow-card hover:text-danger disabled:opacity-40 group-hover:block"
               :disabled="readonly"
               @click.stop="removeMaterial(index)"
@@ -62,7 +62,7 @@
               <div class="mt-2 truncate text-sm font-medium text-ink-primary">{{ getMaterialTitle(material) }}</div>
               <div class="truncate text-xs text-ink-muted">{{ getMaterialMeta(material) }}</div>
             </div>
-          </button>
+          </div>
         </div>
         <div v-else class="py-2 text-center text-xs text-ink-muted">
           暂无素材，可点击激活后从左侧资产库投放。

@@ -184,7 +184,8 @@ export const shotsApi = {
 
   approve: (projectId: string, shotId: string, version: number) =>
     client
-      .patch<Shot>(`/projects/${projectId}/shots/${shotId}/approve/${version}`)
+      // 中文说明：Fastify 在 application/json 下不接受空 PATCH body；传空对象避免导演通过按钮被 400 拦截。
+      .patch<Shot>(`/projects/${projectId}/shots/${shotId}/approve/${version}`, {})
       .then((r) => r.data),
 
   openVersionFolder: (projectId: string, shotId: string, version: number) =>
