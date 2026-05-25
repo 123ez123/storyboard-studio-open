@@ -197,7 +197,9 @@ export async function saveArtDesignVersion(projectId: string, itemId: string, im
       height: meta.height,
     }
     item.versions.push(version)
-    item.status = 'generated'
+    // 中文说明：新生成的图默认作为当前候选，用户满意时可以直接入库；不满意再改提示词重做。
+    item.selected_version = version.version
+    item.status = 'selected'
     item.updated_at = new Date().toISOString()
     return { item, version }
   })

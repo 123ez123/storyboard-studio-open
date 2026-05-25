@@ -37,6 +37,9 @@ export const artDesignApi = {
       ...(options ?? {}),
     }).then((response) => response.data),
 
+  publish: (projectId: string, itemId: string) =>
+    client.post<{ entity?: AssetCatalogEntity; item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/publish`).then((response) => response.data),
+
   submitReview: (projectId: string, itemId: string) =>
     client.post<{ item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/submit-review`).then((response) => response.data),
 

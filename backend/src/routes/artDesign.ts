@@ -19,6 +19,7 @@ import {
   createAssetFileRecord,
   createAssetVariant,
   getAssetEntity,
+  listAssetEntities,
 } from '../services/assetCatalogDb.js'
 import { managedAssetPublicRoot } from './assetCatalog.js'
 import { requireAuthUser } from '../services/authRequest.js'
@@ -28,11 +29,11 @@ import { enqueueTask } from '../queue/queue.js'
 import { recordSystemLog } from '../services/systemLog.js'
 import { broadcast } from '../services/sse.js'
 
-function requireArtDesigner(request: FastifyRequest, reply: FastifyReply) {
+function requireArtOperator(request: FastifyRequest, reply: FastifyReply) {
   const user = requireAuthUser(request, reply)
   if (!user) return null
-  if (user.role !== 'admin' && user.role !== 'asset_artist') {
-    reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或美术可以制作美术资产' })
+  if (user.role !== 'admin' && user.role !== 'asset_artist' && user.role !== 'director') {
+    reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员、美术或导演可以制作美术资产' })
     return null
   }
   return user
@@ -75,12 +76,55 @@ function status(value: unknown): ArtDesignStatus | undefined {
     : undefined
 }
 
+function normalizedAssetName(value: string) {
+  return value.toLowerCase().replace(/[\s"'“”‘’【】[\]{}()（）:：,，.。_\-—/\\|]+/g, '').trim()
+}
+
+function matchingAvailableAsset(type: ArtDesignType, name: string) {
+  const expected = normalizedAssetName(name)
+  if (!expected) return null
+  return listAssetEntities({ type }).find((entity) => {
+    const names = [entity.display_name, ...entity.aliases.map((alias) => alias.alias)]
+    const exactName = names.some((candidate) => normalizedAssetName(candidate) === expected)
+    const hasApprovedImage = entity.files.some((file) => file.file_type === 'image' && file.status === 'approved')
+    return exactName && hasApprovedImage
+  }) ?? null
+}
+
+function prepareAutomaticDecisions(board: Awaited<ReturnType<typeof readArtDesignBoard>>) {
+  let changed = false
+  const items = board.items.map((item) => {
+    // 中文说明：只自动处理尚未操作的卡片，保护用户已生成、已忽略或已入库的结果。
+    if (item.decision !== 'pending' || item.versions.length > 0 || item.status === 'submitted') return item
+    changed = true
+    const existing = matchingAvailableAsset(item.type, item.name)
+    if (existing) {
+      // 中文说明：名称或别名严格一致且已有可用图片时自动跳过生成，直接复用资产库内容。
+      return {
+        ...item,
+        decision: 'reuse' as const,
+        status: 'submitted' as const,
+        existing_entity_id: existing.id,
+        submitted_entity_id: existing.id,
+        updated_at: new Date().toISOString(),
+      }
+    }
+    return {
+      ...item,
+      decision: 'new_asset' as const,
+      status: 'ready_to_generate' as const,
+      updated_at: new Date().toISOString(),
+    }
+  })
+  return { changed, board: { ...board, items } }
+}
+
 async function enqueueArtGeneration(projectId: string, itemId: string, body: GenerateImageBody) {
   const board = await readArtDesignBoard(projectId)
   const item = board.items.find((candidate) => candidate.id === itemId)
   if (!item) throw new Error('ART_ITEM_NOT_FOUND')
   if (!isGeneratableDecision(item.decision)) throw new Error('ART_ITEM_NOT_CONFIRMED')
-  if (item.status === 'review' || item.status === 'submitted') throw new Error('ART_ITEM_LOCKED_FOR_REVIEW')
+  if (item.status === 'submitted') throw new Error('ART_ITEM_ALREADY_PUBLISHED')
   if (!item.prompt.trim()) throw new Error('ART_PROMPT_REQUIRED')
   // 中文说明：排队和执行中的状态由任务队列显示。不要提前把卡片永久写成“生成中”，
   // 否则外部模型失败后用户会看到一张无法恢复的卡片；只有成功产出图片才写回版本状态。
@@ -115,7 +159,9 @@ async function publishApprovedItem(projectId: string, itemId: string, user: Auth
     return getAssetEntity(item.existing_entity_id)
   }
   if (!isGeneratableDecision(item.decision)) throw new Error('ART_ITEM_NOT_CONFIRMED')
-  if (!item.selected_version) throw new Error('SELECTED_VERSION_REQUIRED')
+  // 中文说明：旧版本流程生成过图片但未默认选图；新流程直接把最新一张作为确认入库候选，避免用户多点一步。
+  const selectedVersionNumber = item.selected_version ?? item.versions[item.versions.length - 1]?.version
+  if (!selectedVersionNumber) throw new Error('SELECTED_VERSION_REQUIRED')
 
   let entity = item.decision === 'new_variant' && item.existing_entity_id
     ? getAssetEntity(item.existing_entity_id)
@@ -142,7 +188,7 @@ async function publishApprovedItem(projectId: string, itemId: string, user: Auth
       })
     : undefined
 
-  const selected = await resolveArtDesignVersionPath(projectId, item.id, item.selected_version)
+  const selected = await resolveArtDesignVersionPath(projectId, item.id, selectedVersionNumber)
   const targetDir = path.join(managedAssetPublicRoot(), entity.type, entity.id)
   await fs.mkdir(targetDir, { recursive: true })
   const filename = `art_${nanoid(8)}_${cleanFilename(selected.version.filename)}`
@@ -195,7 +241,9 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
     if (!requireArtViewer(request, reply)) return reply
     try {
       await fsService.readProject(request.params.id)
-      return readArtDesignBoard(request.params.id)
+      const prepared = prepareAutomaticDecisions(await readArtDesignBoard(request.params.id))
+      if (prepared.changed) await writeArtDesignBoard(prepared.board)
+      return prepared.board
     } catch {
       return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
     }
@@ -204,14 +252,15 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string }; Body: { script?: string; style_preset?: string } }>(
     '/projects/:id/art-design/extract',
     async (request, reply) => {
-      const user = requireArtDesigner(request, reply)
+      const user = requireArtOperator(request, reply)
       if (!user) return reply
       const project = await fsService.readProject(request.params.id)
       const script = request.body?.script?.trim() || project.script.trim()
       if (!script) return reply.code(400).send({ error: 'SCRIPT_REQUIRED', message: '当前项目还没有剧本，请先在分镜页录入剧本' })
       const analysis = await analyzeScript(script, request.body?.style_preset ?? project.settings.style_preset)
       const current = await readArtDesignBoard(project.id)
-      const board = mergeExtractedArtItems(current, buildExtractedArtItems(analysis), script)
+      const prepared = prepareAutomaticDecisions(mergeExtractedArtItems(current, buildExtractedArtItems(analysis), script))
+      const board = prepared.board
       await writeArtDesignBoard(board)
       recordSystemLog({
         request,
@@ -244,17 +293,19 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
       selected_version?: number
     }
   }>('/projects/:id/art-design/items/:itemId', async (request, reply) => {
-    if (!requireArtDesigner(request, reply)) return reply
+    if (!requireArtOperator(request, reply)) return reply
     const current = (await readArtDesignBoard(request.params.id)).items.find((item) => item.id === request.params.itemId)
     if (!current) return reply.code(404).send({ error: 'NOT_FOUND', message: '美术卡片不存在' })
     const nextDecision = request.body.decision === undefined ? current.decision : decision(request.body.decision)
     if (!nextDecision) return reply.code(400).send({ error: 'INVALID_DECISION', message: '处理方式不正确' })
     const selectedStatus = request.body.status === undefined ? undefined : status(request.body.status)
     if (request.body.status !== undefined && selectedStatus !== 'selected') {
-      return reply.code(400).send({ error: 'INVALID_STATUS', message: '美术只能选择待提交审核的图片版本' })
+      return reply.code(400).send({ error: 'INVALID_STATUS', message: '请选择一张已生成的图片作为入库候选' })
     }
-    if (current.status === 'review' || current.status === 'submitted') {
-      return reply.code(409).send({ error: 'ART_ITEM_LOCKED_FOR_REVIEW', message: '该卡片已提交审核或已发布，不能继续修改' })
+    const recreatingMatchedAsset = current.status === 'submitted' && current.decision === 'reuse' &&
+      (nextDecision === 'new_asset' || nextDecision === 'new_variant')
+    if (current.status === 'submitted' && !recreatingMatchedAsset) {
+      return reply.code(409).send({ error: 'ART_ITEM_ALREADY_PUBLISHED', message: '该卡片已加入资产库，不能继续修改' })
     }
     if (selectedStatus === 'selected' && !current.versions.some((version) => version.version === request.body.selected_version)) {
       return reply.code(400).send({ error: 'INVALID_SELECTED_VERSION', message: '请选择当前卡片已生成的图片版本' })
@@ -298,7 +349,7 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string; itemId: string }; Body: GenerateImageBody }>(
     '/projects/:id/art-design/items/:itemId/generate',
     async (request, reply) => {
-      const user = requireArtDesigner(request, reply)
+      const user = requireArtOperator(request, reply)
       if (!user) return reply
       try {
         const task = await enqueueArtGeneration(request.params.id, request.params.itemId, request.body ?? {})
@@ -313,7 +364,7 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
   fastify.post<{ Params: { id: string }; Body: { item_ids?: string[]; model?: string; imageSize?: string; aspectRatio?: GenerateImageBody['aspectRatio'] } }>(
     '/projects/:id/art-design/generate-batch',
     async (request, reply) => {
-      const user = requireArtDesigner(request, reply)
+      const user = requireArtOperator(request, reply)
       if (!user) return reply
       const ids = Array.from(new Set(request.body?.item_ids ?? []))
       if (!ids.length) return reply.code(400).send({ error: 'NO_ITEMS', message: '请先勾选要生成的美术卡片' })
@@ -322,16 +373,16 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
         const item = board.items.find((candidate) => candidate.id === itemId)
         return !item || !isGeneratableDecision(item.decision) || !item.prompt.trim()
       })
-      // 中文说明：先整批检查，防止只提交了前半批任务后才发现重复资产未确认。
+      // 中文说明：先整批检查，防止部分任务已经送出后才发现列表里混入了不可生成项。
       if (hasUnconfirmedItem) {
-        return reply.code(400).send({ error: 'ITEM_NOT_READY', message: '批量生成中包含尚未人工确认的卡片' })
+        return reply.code(400).send({ error: 'ITEM_NOT_READY', message: '批量生成中包含不能生成的卡片' })
       }
       const tasks = []
       for (const itemId of ids) {
         try {
           tasks.push(await enqueueArtGeneration(request.params.id, itemId, request.body ?? {}))
         } catch {
-          return reply.code(400).send({ error: 'ITEM_NOT_READY', message: '批量生成中包含尚未人工确认的卡片' })
+          return reply.code(400).send({ error: 'ITEM_NOT_READY', message: '批量生成中包含不能生成的卡片' })
         }
       }
       recordSystemLog({
@@ -350,9 +401,44 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
   )
 
   fastify.post<{ Params: { id: string; itemId: string } }>(
+    '/projects/:id/art-design/items/:itemId/publish',
+    async (request, reply) => {
+      const user = requireArtOperator(request, reply)
+      if (!user) return reply
+      try {
+        const entity = await publishApprovedItem(request.params.id, request.params.itemId, user)
+        const item = (await readArtDesignBoard(request.params.id)).items.find((candidate) => candidate.id === request.params.itemId)
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'asset',
+          action: 'publish_art_asset',
+          result: 'success',
+          project_id: request.params.id,
+          message: '美术图片加入资产库成功',
+          cn_message: `${user.name} 将美术资产 ${item?.name ?? ''} 加入正式资产库。`,
+          detail: { item_id: request.params.itemId, entity_id: entity?.id },
+        })
+        broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
+        return { entity, item }
+      } catch (error) {
+        const code = error instanceof Error ? error.message : 'PUBLISH_FAILED'
+        const messages: Record<string, string> = {
+          ART_ITEM_NOT_FOUND: '美术卡片不存在',
+          EXISTING_ENTITY_REQUIRED: '未找到可复用的已有资产',
+          SELECTED_VERSION_REQUIRED: '请先生成并选择一张满意图片',
+          ART_ITEM_NOT_CONFIRMED: '当前卡片不能加入资产库',
+        }
+        return reply.code(400).send({ error: code, message: messages[code] ?? '加入资产库失败' })
+      }
+    }
+  )
+
+  fastify.post<{ Params: { id: string; itemId: string } }>(
     '/projects/:id/art-design/items/:itemId/submit-review',
     async (request, reply) => {
-      const user = requireArtDesigner(request, reply)
+      const user = requireArtOperator(request, reply)
       if (!user) return reply
       try {
         const item = await submitItemForReview(request.params.id, request.params.itemId)

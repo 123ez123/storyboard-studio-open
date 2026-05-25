@@ -22,7 +22,7 @@ import {
 import type { RefAsset } from '../types/index.js'
 
 function canManageAssetCatalog(user: AuthUser) {
-  // 中文说明：正式资产必须经过美术流程的导演审核后发布；管理员仅保留数据修复入口。
+  // 中文说明：新增美术资产走“美术资产”页直接确认入库；这里保留给管理员维护历史数据。
   return user.role === 'admin'
 }
 
@@ -30,7 +30,7 @@ function requireAssetManager(request: FastifyRequest, reply: FastifyReply) {
   const user = requireAuthUser(request, reply)
   if (!user) return null
   if (!canManageAssetCatalog(user)) {
-    reply.code(403).send({ error: 'FORBIDDEN', message: '正式资产请通过美术制作并由导演审核发布，只有管理员可以直接维护资产库' })
+    reply.code(403).send({ error: 'FORBIDDEN', message: '新增资产请在美术资产页生成后确认入库；只有管理员可以直接维护资产库数据' })
     return null
   }
   return user

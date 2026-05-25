@@ -74,14 +74,14 @@
       </svg>
     </button>
 
-    <!-- 美术制作独立于分镜；导演进入此页审核，通过后的资产分镜才能使用。 -->
+    <!-- 美术资产页：缺少的资产直接生成入库，已有资产自动跳过。 -->
     <router-link
       v-if="navigationProjectId && auth.canAccessArtWorkflow"
       :to="`/project/${navigationProjectId}/art-design`"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.name === 'ArtDesign' }"
-      :aria-label="auth.canReviewShots && !auth.canManageAssets ? '美术审核' : '美术制作'"
-      :data-tooltip="auth.canReviewShots && !auth.canManageAssets ? '美术审核' : '美术制作'"
+      aria-label="美术资产"
+      data-tooltip="美术资产"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 20a8 8 0 100-16 7 7 0 00-1 13.93c.8.16 1.5-.45 1.5-1.27v-.31c0-.75.6-1.35 1.35-1.35H15a5 5 0 005-5c0-3.31-3.58-6-8-6"/>
@@ -151,7 +151,7 @@
       </svg>
     </router-link>
 
-    <!-- 正式资产库的直接维护仅供管理员修复数据；美术新增资产应走导演审核发布。 -->
+    <!-- 正式资产库直接维护仅供管理员修复数据；新增内容在美术资产页确认入库。 -->
     <router-link
       v-if="auth.isAdmin"
       to="/admin/assets"

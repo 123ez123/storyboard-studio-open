@@ -1,81 +1,98 @@
 <template>
   <div class="min-h-screen pt-11 dot-grid">
-    <AppHeader title="美术制作">
+    <AppHeader title="美术资产">
       <template #actions>
         <button class="btn-secondary text-xs px-3 py-1.5" :disabled="loading || extracting" @click="loadData">
           刷新
         </button>
-        <button v-if="canEditArt" class="btn-primary text-xs px-3 py-1.5" :disabled="extracting" @click="extractFromScript">
-          {{ extracting ? '提取中...' : '从当前剧本提取' }}
+        <button v-if="canOperateArt" class="btn-primary text-xs px-3 py-1.5" :disabled="extracting" @click="extractFromScript">
+          {{ extracting ? '提取中...' : '从剧本提取资产' }}
         </button>
       </template>
     </AppHeader>
 
     <main class="max-w-[1700px] mx-auto px-6 py-6 space-y-5">
-      <section class="card p-4 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 class="text-sm font-semibold text-ink-primary">{{ canEditArt ? '美术资产草稿工作台' : '导演美术审核台' }}</h2>
-          <p class="mt-1 text-xs text-ink-muted">美术提交审核后由导演确认；只有导演通过的正式资产，后续分镜生产才可使用。</p>
-        </div>
-        <div class="flex flex-wrap gap-2 text-xs">
-          <span class="rounded-full bg-bg-elevated border border-line px-3 py-1">总计 {{ items.length }}</span>
-          <span class="rounded-full bg-warning-bg text-warning border border-warning/20 px-3 py-1">待核对 {{ countStatus('pending') }}</span>
-          <span class="rounded-full bg-brand-50 text-brand-400 border border-brand-500/20 px-3 py-1">待生成 {{ eligibleItems.length }}</span>
-          <span class="rounded-full bg-warning-bg text-warning border border-warning/20 px-3 py-1">待导演审核 {{ countInReview }}</span>
-          <span class="rounded-full bg-success-bg text-success border border-success/20 px-3 py-1">已发布 {{ countSubmitted }}</span>
+      <section class="card overflow-hidden">
+        <div class="p-5 flex flex-wrap items-center justify-between gap-5">
+          <div>
+            <h2 class="text-lg font-semibold text-ink-primary">缺少的资产，直接生成</h2>
+            <p class="mt-1 text-sm text-ink-muted">资产库里已有的内容会自动跳过；新图满意后确认入库，分镜即可使用。</p>
+          </div>
+          <div class="flex gap-3 text-sm">
+            <div class="rounded-xl bg-brand-50 border border-brand-500/15 px-4 py-2">
+              <div class="text-[11px] text-ink-muted">待处理</div>
+              <div class="text-lg font-semibold text-brand-400">{{ workItems.length }}</div>
+            </div>
+            <div class="rounded-xl bg-success-bg border border-success/15 px-4 py-2">
+              <div class="text-[11px] text-ink-muted">自动跳过</div>
+              <div class="text-lg font-semibold text-success">{{ skippedItems.length }}</div>
+            </div>
+            <div class="rounded-xl bg-bg-elevated border border-line px-4 py-2">
+              <div class="text-[11px] text-ink-muted">已入库</div>
+              <div class="text-lg font-semibold text-ink-primary">{{ publishedItems.length }}</div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section v-if="items.length && canEditArt" class="card p-4 flex flex-wrap items-end gap-3">
-        <div>
-          <label class="label">资产类型</label>
-          <select v-model="filterType" class="input text-sm min-w-28">
-            <option value="">全部</option>
-            <option value="character">人物</option>
-            <option value="scene">场景</option>
-            <option value="prop">道具</option>
-          </select>
+      <section v-if="items.length && canOperateArt" class="card p-4 space-y-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-for="type in FILTER_TYPES"
+            :key="type.value"
+            class="rounded-full border px-4 py-2 text-sm transition-colors"
+            :class="filterType === type.value ? 'border-brand-500 bg-brand-50 text-brand-400' : 'border-line text-ink-secondary hover:text-ink-primary'"
+            @click="filterType = type.value"
+          >
+            {{ type.label }} <span class="ml-1 text-xs opacity-70">{{ countWorkType(type.value) }}</span>
+          </button>
+          <div class="flex-1" />
+          <button class="btn-secondary text-sm" :disabled="!visibleGeneratableItems.length" @click="selectAllVisible">
+            {{ allVisibleSelected ? '取消全选' : '全选当前列表' }}
+          </button>
+          <button class="btn-secondary text-sm" :disabled="!selectedEligibleIds.length" @click="ignoreSelected">
+            忽略选中
+          </button>
+          <button class="btn-primary text-sm px-5" :disabled="batchSubmitting || !selectedEligibleIds.length" @click="batchGenerate">
+            {{ batchSubmitting ? '提交中...' : `批量生成 (${selectedEligibleIds.length})` }}
+          </button>
         </div>
-        <div>
-          <label class="label">生成模型</label>
-          <select v-model="generateOptions.model" class="input text-sm min-w-48">
-            <option v-for="model in ART_IMAGE_MODELS" :key="model.value" :value="model.value">
-              {{ model.label }}
-            </option>
-          </select>
+
+        <div class="flex flex-wrap items-center gap-3 text-sm">
+          <span v-if="selectedEligibleIds.length" class="text-ink-secondary">
+            已选 {{ selectedEligibleIds.length }} 张，将消耗生图额度
+          </span>
+          <span v-else class="text-ink-muted">待生成资产会自动选中，也可以手动排除不需要的项目。</span>
+          <details class="ml-auto rounded-lg border border-line bg-bg-elevated px-3 py-2">
+            <summary class="cursor-pointer text-sm text-ink-secondary">生成设置</summary>
+            <div class="pt-3 flex flex-wrap gap-3 sm:min-w-[460px]">
+              <div class="flex-1">
+                <label class="label">模型</label>
+                <select v-model="generateOptions.model" class="input text-sm">
+                  <option v-for="model in ART_IMAGE_MODELS" :key="model.value" :value="model.value">{{ model.label }}</option>
+                </select>
+              </div>
+              <div v-if="usesResolution" class="w-24">
+                <label class="label">清晰度</label>
+                <select v-model="generateOptions.imageSize" class="input text-sm">
+                  <option value="1k">1K</option>
+                  <option value="2k">2K</option>
+                  <option value="4k">4K</option>
+                </select>
+              </div>
+              <div class="w-32">
+                <label class="label">画幅</label>
+                <select v-model="generateOptions.aspectRatio" class="input text-sm">
+                  <option value="16:9">16:9 横屏</option>
+                  <option value="1:1">1:1</option>
+                  <option value="3:2">3:2</option>
+                  <option value="2:3">2:3</option>
+                </select>
+              </div>
+              <p class="basis-full text-xs text-ink-muted">{{ selectedModelDesc }}</p>
+            </div>
+          </details>
         </div>
-        <div v-if="usesResolution">
-          <label class="label">清晰度</label>
-          <select v-model="generateOptions.imageSize" class="input text-sm min-w-24">
-            <option value="1k">1K</option>
-            <option value="2k">2K</option>
-            <option value="4k">4K</option>
-          </select>
-        </div>
-        <div>
-          <label class="label">画幅</label>
-          <select v-model="generateOptions.aspectRatio" class="input text-sm min-w-32">
-            <option value="1:1">1:1 设定图</option>
-            <option value="3:2">3:2 横图</option>
-            <option value="2:3">2:3 竖图</option>
-            <option value="16:9">16:9 横屏</option>
-          </select>
-        </div>
-        <div class="flex-1" />
-        <label class="flex items-center gap-2 text-xs text-ink-secondary pb-2">
-          <input type="checkbox" :checked="allEligibleSelected" class="accent-brand-500" @change="toggleAllEligible" />
-          选择全部待生成
-        </label>
-        <button class="btn-primary text-sm" :disabled="batchSubmitting || selectedEligibleIds.length === 0" @click="batchGenerate">
-          {{ batchSubmitting ? '提交中...' : `确认批量生成 (${selectedEligibleIds.length})` }}
-        </button>
-        <p class="basis-full text-xs text-ink-muted">{{ selectedModelDesc }}</p>
-        <p v-if="selectedEligibleIds.length" class="basis-full text-xs text-warning">
-          本次会真实生成 {{ selectedEligibleIds.length }} 张图片（全新资产 {{ selectedNewAssetCount }} 张，新变体 {{ selectedVariantCount }} 张），会消耗生图额度。请先删除重复项，并确认可复用资产已改为复用。
-        </p>
-        <p v-if="modelNeedsReference" class="basis-full text-xs text-warning">
-          该模型需要参考图：制作已有资产的新变体会沿用此模型；制作全新资产首图时，系统会自动改用文生图模型起稿。
-        </p>
       </section>
 
       <div v-if="message" class="rounded-lg border border-success/25 bg-success-bg px-4 py-3 text-sm text-success">{{ message }}</div>
@@ -84,193 +101,147 @@
       <div v-if="loading" class="flex justify-center py-24">
         <div class="h-7 w-7 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
       </div>
-      <section v-else-if="items.length === 0" class="card p-12 text-center">
-        <p class="text-ink-primary font-medium">还没有美术清单</p>
-        <p class="text-sm text-ink-muted mt-2">点击“从当前剧本提取”，系统会先建立可编辑草稿，不会改动现有分镜卡片。</p>
+      <section v-else-if="items.length === 0" class="card p-14 text-center">
+        <p class="text-lg text-ink-primary font-medium">还没有资产清单</p>
+        <p class="text-sm text-ink-muted mt-2">从剧本提取后，系统会自动排除资产库已有内容，只留下需要生成的新资产。</p>
       </section>
 
-      <section v-else class="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        <article v-for="item in visibleItems" :key="item.id" class="card p-4 space-y-4" :class="item.status === 'removed' ? 'opacity-60' : ''">
-          <div class="flex items-start gap-3">
-            <input
-              v-if="canEditArt"
-              type="checkbox"
-              class="mt-1 accent-brand-500"
-              :checked="selectedIds.has(item.id)"
-              :disabled="!canGenerate(item)"
-              title="只允许勾选已确认需要生成的卡片"
-              @change="toggleSelected(item)"
-            />
-            <div class="flex-1 grid grid-cols-[7rem_1fr] gap-2">
-              <select v-model="item.type" class="input text-sm" :disabled="itemReadOnly(item)">
-                <option value="character">人物</option>
-                <option value="scene">场景</option>
-                <option value="prop">道具</option>
-              </select>
-              <input v-model="item.name" class="input text-sm font-medium" :disabled="itemReadOnly(item)" placeholder="资产名称" />
+      <section v-else-if="visibleWorkItems.length" class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-ink-primary">待生成 / 待入库</h3>
+          <span class="text-xs text-ink-muted">{{ visibleWorkItems.length }} 项</span>
+        </div>
+        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <article v-for="item in visibleWorkItems" :key="item.id" class="card overflow-hidden">
+            <div class="p-4 flex items-center gap-3">
+              <input
+                v-if="canOperateArt && canGenerate(item)"
+                type="checkbox"
+                class="accent-brand-500"
+                :checked="selectedIds.has(item.id)"
+                @change="toggleSelected(item)"
+              />
+              <span class="rounded-full bg-bg-elevated border border-line px-2 py-1 text-[11px] text-ink-secondary">{{ typeLabel(item.type) }}</span>
+              <h4 class="flex-1 truncate font-medium text-ink-primary">{{ item.name }}</h4>
+              <span class="rounded-full border px-2.5 py-1 text-[11px]" :class="statusClass(item)">{{ statusLabel(item) }}</span>
             </div>
-            <span class="rounded-full border px-2.5 py-1 text-xs shrink-0" :class="statusClass(item)">
-              {{ statusLabel(item) }}
-            </span>
-          </div>
 
-          <div class="grid sm:grid-cols-[1fr_9rem] gap-3">
-            <div>
-              <label class="label">剧本提取描述，可修改</label>
-              <textarea v-model="item.description" class="input min-h-[68px] text-sm" :disabled="itemReadOnly(item)" placeholder="人物外形、场景结构或道具特点" />
+            <div class="mx-4 rounded-xl overflow-hidden border border-line bg-bg-elevated aspect-video">
+              <img
+                v-if="selectedVersion(item)"
+                :src="selectedVersion(item)?.public_url"
+                class="w-full h-full object-cover"
+                :alt="item.name"
+              />
+              <div v-else class="h-full flex flex-col items-center justify-center text-ink-muted gap-2">
+                <svg class="w-7 h-7 opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M4 16l4-4 4 4 3-3 5 5M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                </svg>
+                <span class="text-xs">等待生成</span>
+              </div>
             </div>
-            <div>
-              <label class="label">状态/变体</label>
-              <input v-model="item.variant_name" class="input text-sm" :disabled="itemReadOnly(item)" placeholder="默认 / 夜晚 / 战斗服" />
-            </div>
-          </div>
 
-          <div class="rounded-lg border border-line bg-bg-elevated/50 p-3 space-y-3">
-            <label class="label">生成前人工确认</label>
-            <div class="grid md:grid-cols-[10.5rem_1fr] gap-2">
-              <select v-model="item.decision" class="input text-sm" :disabled="itemReadOnly(item)" @change="decisionChanged(item)">
-                <option value="pending">待核对</option>
-                <option value="reuse">使用已有资产</option>
-                <option value="new_variant">为已有资产做新变体</option>
-                <option value="new_asset">制作全新资产</option>
-                <option value="removed">本次不需要</option>
-              </select>
-              <select
-                v-if="item.decision === 'reuse' || item.decision === 'new_variant'"
-                v-model="item.existing_entity_id"
-                class="input text-sm"
-                :disabled="itemReadOnly(item)"
-                @change="existingEntityChanged(item)"
+            <p class="px-4 pt-3 text-xs text-ink-muted truncate">{{ item.description || '暂无描述' }}</p>
+
+            <div v-if="canOperateArt" class="p-4 flex gap-2">
+              <button class="btn-secondary text-sm flex-1" :disabled="generatingIds.has(item.id) || !canGenerate(item)" @click="testGenerate(item)">
+                {{ generatingIds.has(item.id) ? '生成中...' : item.versions.length ? '重新生成' : '生成图片' }}
+              </button>
+              <button
+                v-if="item.versions.length"
+                class="btn-primary text-sm flex-1"
+                :disabled="publishingIds.has(item.id)"
+                @click="publishItem(item)"
               >
-                <option value="">选择资产库中的资产...</option>
-                <option v-for="asset in catalogByType(item.type)" :key="asset.id" :value="asset.id">
-                  {{ asset.display_name }}{{ likelySame(item, asset) ? '（名称可能重复）' : '' }}
-                </option>
-              </select>
-              <p v-else class="px-3 py-2 text-xs text-ink-muted">
-                {{ matchingAssets(item).length ? `发现 ${matchingAssets(item).length} 个名称接近的已有资产，请确认是否确实需要新制。` : '资产库未发现同名项。' }}
-              </p>
+                {{ publishingIds.has(item.id) ? '入库中...' : '确认入库' }}
+              </button>
             </div>
 
-            <div v-if="selectedExistingEntity(item)" class="rounded-lg border border-line bg-bg-panel p-3 space-y-3">
-              <div class="flex items-center justify-between gap-3">
-                <p class="text-xs text-ink-secondary">已选资产：{{ selectedExistingEntity(item)?.display_name }}</p>
-                <span class="text-[11px] text-ink-muted">请看图确认是否重复</span>
-              </div>
-              <div v-if="previewFiles(selectedExistingEntity(item)!).length" class="flex gap-2 overflow-x-auto">
-                <figure
-                  v-for="file in previewFiles(selectedExistingEntity(item)!)"
-                  :key="file.id"
-                  class="w-20 shrink-0"
-                >
-                  <img :src="file.public_url" class="w-20 h-20 rounded-lg border border-line object-cover bg-bg-elevated" :alt="file.display_name" />
-                  <figcaption class="mt-1 text-[10px] text-ink-muted truncate">{{ fileVariantLabel(selectedExistingEntity(item)!, file) }}</figcaption>
-                </figure>
-              </div>
-              <p v-else class="text-xs text-ink-muted">该资产暂时没有可预览的已审核图片。</p>
-              <div v-if="item.decision === 'new_variant' && referenceVariants(selectedExistingEntity(item)!).length">
-                <label class="label">选择本次生成参考的已有变体</label>
-                <select v-model="item.existing_variant_id" class="input text-sm" :disabled="itemReadOnly(item)">
-                  <option value="">自动选择默认/最新可用图</option>
-                  <option v-for="variant in referenceVariants(selectedExistingEntity(item)!)" :key="variant.id" :value="variant.id">
-                    {{ variant.name }}{{ variant.is_default ? '（默认）' : '' }}
-                  </option>
-                </select>
-              </div>
-            </div>
-
-            <div v-else-if="matchingAssets(item).length" class="rounded-lg border border-warning/25 bg-warning-bg/30 p-3 space-y-3">
-              <p class="text-xs text-warning">发现名称相近资产，请先看已有图再决定是否重新生成：</p>
-              <div v-for="asset in matchingAssets(item).slice(0, 3)" :key="asset.id" class="flex items-center gap-3">
-                <img
-                  v-if="previewFiles(asset)[0]?.public_url"
-                  :src="previewFiles(asset)[0].public_url"
-                  class="w-14 h-14 rounded-lg border border-line object-cover bg-bg-elevated"
-                  :alt="asset.display_name"
-                />
-                <div v-else class="w-14 h-14 rounded-lg border border-line bg-bg-elevated" />
-                <div class="flex-1 min-w-0">
-                  <p class="text-sm text-ink-primary truncate">{{ asset.display_name }}</p>
-                  <div class="mt-1.5 flex gap-2">
-                    <button v-if="canEditArt" class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'reuse')">直接使用</button>
-                    <button v-if="canEditArt" class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'new_variant')">做新变体</button>
-                  </div>
+            <details class="border-t border-line px-4 py-3">
+              <summary class="cursor-pointer text-sm text-ink-secondary">编辑描述与提示词</summary>
+              <div class="mt-3 space-y-3">
+                <div class="grid grid-cols-[7rem_1fr] gap-2">
+                  <select v-model="item.type" class="input text-sm">
+                    <option value="character">人物</option>
+                    <option value="scene">场景</option>
+                    <option value="prop">道具</option>
+                  </select>
+                  <input v-model="item.name" class="input text-sm" placeholder="资产名称" />
                 </div>
+                <textarea v-model="item.description" class="input min-h-[64px] text-sm" placeholder="外形、空间或道具特点" />
+                <textarea v-model="item.prompt" class="input min-h-[104px] text-sm leading-relaxed" placeholder="生成提示词" />
+                <div v-if="item.versions.length > 1" class="flex gap-2 overflow-x-auto">
+                  <button
+                    v-for="version in item.versions"
+                    :key="version.version"
+                    class="w-24 aspect-video rounded-lg overflow-hidden border shrink-0"
+                    :class="item.selected_version === version.version ? 'border-brand-500' : 'border-line'"
+                    @click="selectVersion(item, version.version)"
+                  >
+                    <img :src="version.public_url" class="w-full h-full object-cover" :alt="`${item.name} v${version.version}`" />
+                  </button>
+                </div>
+                <div v-if="possibleMatches(item).length" class="rounded-lg border border-warning/20 bg-warning-bg/30 p-3">
+                  <p class="text-xs text-warning">发现相近名称的旧资产，确认不是同一个再生成：</p>
+                  <p class="mt-1 text-xs text-ink-secondary">{{ possibleMatches(item).map((asset) => asset.display_name).join('、') }}</p>
+                </div>
+                <button class="btn-secondary text-sm" :disabled="savingIds.has(item.id)" @click="saveItem(item)">
+                  {{ savingIds.has(item.id) ? '保存中...' : '保存编辑' }}
+                </button>
               </div>
-            </div>
-          </div>
-
-          <div>
-            <label class="label">美术生成提示词，可修改后测试</label>
-            <textarea v-model="item.prompt" class="input min-h-[108px] text-sm leading-relaxed" :disabled="itemReadOnly(item)" />
-          </div>
-
-          <div v-if="canEditArt" class="flex flex-wrap gap-2">
-            <button class="btn-secondary text-sm" :disabled="savingIds.has(item.id) || itemReadOnly(item)" @click="saveItem(item)">
-              {{ savingIds.has(item.id) ? '保存中...' : '保存修改' }}
-            </button>
-            <button
-              class="btn-primary text-sm"
-              :disabled="generatingIds.has(item.id) || !canGenerate(item)"
-              @click="testGenerate(item)"
-            >
-              {{ generatingIds.has(item.id) || item.status === 'generating' ? '生成中...' : '测试生成' }}
-            </button>
-            <button
-              v-if="item.decision === 'reuse' && !itemReadOnly(item)"
-              class="btn-primary text-sm"
-              :disabled="!item.existing_entity_id"
-              @click="submitForReview(item)"
-            >
-              提交导演确认
-            </button>
-          </div>
-
-          <div v-if="item.versions.length" class="border-t border-line pt-3">
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs text-ink-muted">测试/生成结果，选择满意图后入库</span>
-              <button
-                v-if="canEditArt && !itemReadOnly(item)"
-                class="btn-primary text-xs px-3 py-1.5"
-                :disabled="!item.selected_version || submittingIds.has(item.id)"
-                @click="submitForReview(item)"
-              >
-                {{ submittingIds.has(item.id) ? '提交中...' : '提交导演审核' }}
-              </button>
-            </div>
-            <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
-              <button
-                v-for="version in item.versions"
-                :key="version.version"
-                class="relative overflow-hidden rounded-lg border bg-bg-elevated aspect-video"
-                :class="item.selected_version === version.version ? 'border-brand-500 ring-1 ring-brand-500/50' : 'border-line'"
-                :disabled="itemReadOnly(item)"
-                @click="selectVersion(item, version.version)"
-              >
-                <img :src="version.public_url" class="w-full h-full object-cover" :alt="`${item.name} v${version.version}`" />
-                <span class="absolute left-1 bottom-1 rounded bg-black/60 text-white text-[10px] px-1.5 py-0.5">v{{ version.version }}</span>
-                <span v-if="item.selected_version === version.version" class="absolute right-1 top-1 rounded bg-brand-500 text-white text-[10px] px-1.5 py-0.5">已选</span>
-              </button>
-            </div>
-          </div>
-
-          <div v-if="item.status === 'review' || item.status === 'changes_requested' || item.status === 'submitted'" class="rounded-lg border border-line bg-bg-elevated/50 p-3 space-y-3">
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-sm font-medium text-ink-primary">导演审核</span>
-              <span class="text-xs text-ink-muted">{{ item.reviewer_name ? `审核人：${item.reviewer_name}` : '等待导演处理' }}</span>
-            </div>
-            <p v-if="item.review_note" class="text-sm text-ink-secondary whitespace-pre-wrap">意见：{{ item.review_note }}</p>
-            <div v-if="item.status === 'review' && canReviewArt" class="space-y-2">
-              <textarea v-model="reviewNotes[item.id]" class="input min-h-[64px] text-sm" placeholder="通过可选填备注；退回修改时必须填写意见" />
-              <div class="flex gap-2">
-                <button class="btn-primary text-sm" :disabled="reviewingIds.has(item.id)" @click="reviewItem(item, 'approve')">导演通过并发布</button>
-                <button class="btn-secondary text-sm" :disabled="reviewingIds.has(item.id)" @click="reviewItem(item, 'changes_requested')">退回修改</button>
-              </div>
-            </div>
-            <p v-else-if="item.status === 'review'" class="text-xs text-warning">已提交导演审核，审核期间不可继续修改。</p>
-          </div>
-        </article>
+            </details>
+          </article>
+        </div>
       </section>
+
+      <section v-else class="card p-10 text-center">
+        <p class="text-ink-primary font-medium">当前筛选下没有待生成资产</p>
+        <p class="mt-2 text-sm text-ink-muted">已有资产已自动跳过；切换分类可查看其他内容。</p>
+      </section>
+
+      <details v-if="skippedItems.length" class="card p-4">
+        <summary class="cursor-pointer text-sm font-medium text-success">已在资产库，自动跳过生成（{{ skippedItems.length }}）</summary>
+        <div class="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div v-for="item in skippedItems" :key="item.id" class="rounded-xl border border-line bg-bg-elevated/50 p-3 flex items-center gap-3">
+            <img
+              v-if="previewFiles(selectedExistingEntity(item))[0]?.public_url"
+              :src="previewFiles(selectedExistingEntity(item))[0]?.public_url"
+              class="w-16 h-12 rounded-lg object-cover border border-line"
+              :alt="item.name"
+            />
+            <div v-else class="w-16 h-12 rounded-lg bg-bg-elevated border border-line" />
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-medium text-ink-primary truncate">{{ item.name }}</p>
+              <p class="text-xs text-success">已匹配正式资产</p>
+            </div>
+            <button v-if="canOperateArt" class="text-xs text-brand-400" @click="remakeExisting(item)">重新制作</button>
+          </div>
+        </div>
+      </details>
+
+      <details v-if="publishedItems.length" class="card p-4">
+        <summary class="cursor-pointer text-sm font-medium text-ink-secondary">本项目已加入资产库（{{ publishedItems.length }}）</summary>
+        <div class="mt-4 grid gap-3 md:grid-cols-3 xl:grid-cols-4">
+          <div v-for="item in publishedItems" :key="item.id" class="rounded-xl border border-line bg-bg-elevated/50 p-3">
+            <img v-if="selectedVersion(item)" :src="selectedVersion(item)?.public_url" class="w-full aspect-video rounded-lg object-cover" :alt="item.name" />
+            <p class="mt-2 text-sm text-ink-primary truncate">{{ item.name }}</p>
+          </div>
+        </div>
+      </details>
+
+      <details v-if="ignoredItems.length" class="card p-4">
+        <summary class="cursor-pointer text-sm font-medium text-ink-muted">已忽略（{{ ignoredItems.length }}）</summary>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button
+            v-for="item in ignoredItems"
+            :key="item.id"
+            class="rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm text-ink-secondary hover:text-ink-primary"
+            @click="restoreIgnored(item)"
+          >
+            {{ item.name }} · 恢复
+          </button>
+        </div>
+      </details>
     </main>
   </div>
 </template>
@@ -283,7 +254,7 @@ import { artDesignApi } from '@/api/artDesign'
 import { assetCatalogApi } from '@/api/assetCatalog'
 import { tasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/authStore'
-import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity, AssetCatalogFile } from '@/types'
+import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity } from '@/types'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -297,155 +268,103 @@ const filterType = ref<'' | ArtDesignType>('')
 const selectedIds = ref(new Set<string>())
 const savingIds = ref(new Set<string>())
 const generatingIds = ref(new Set<string>())
-const submittingIds = ref(new Set<string>())
-const reviewingIds = ref(new Set<string>())
-const reviewNotes = reactive<Record<string, string>>({})
+const publishingIds = ref(new Set<string>())
 const trackedTasks = ref(new Map<string, string>())
 const message = ref('')
 const error = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
+const FILTER_TYPES: Array<{ value: '' | ArtDesignType; label: string }> = [
+  { value: '', label: '全部' },
+  { value: 'character', label: '人物' },
+  { value: 'scene', label: '场景' },
+  { value: 'prop', label: '道具' },
+]
+
 const generateOptions = reactive({
-  // 中文说明：与当前分镜批量生成的默认选择保持一致，资产变体可以直接复用同一套模型效果。
   model: 'rh-image-g-2',
   imageSize: '2k',
-  // 中文说明：资产设定图默认使用横屏，便于导演在审核和后续分镜阶段统一查看。
   aspectRatio: '16:9' as '1:1' | '2:3' | '3:2' | '16:9',
 })
 
 const ART_IMAGE_MODELS = [
-  { value: '', label: '使用后端默认模型', desc: '读取后端 .env 中配置的生图模型。' },
-  { value: 'nano-banana', label: 'Plato Nano', desc: '适合已有参考图的美术变体制作。' },
-  { value: 'gpt-image-2', label: 'Plato GP2', desc: '支持文字直接生成首张设定图。' },
-  { value: 'rh-image-x-official', label: 'RH X 官方', desc: 'RunningHub 文生图官方稳定版。' },
+  { value: 'rh-image-g-2', label: 'RH G-2 低价', desc: '默认模型，支持全新资产和参考图变体。' },
+  { value: 'rh-image-x-official', label: 'RH X 官方', desc: 'RunningHub 文生图稳定版。' },
   { value: 'rh-image-x', label: 'RH X 低价', desc: 'RunningHub 文生图低价版。' },
-  { value: 'rh-image-v2-official', label: 'RH V2 官方', desc: 'RunningHub 图生图官方稳定版，需要参考图。' },
-  { value: 'rh-image-v2', label: 'RH V2 低价', desc: 'RunningHub 图生图低价版，需要参考图。' },
-  { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: 'RunningHub PRO 图生图官方稳定版，需要参考图。' },
-  { value: 'rh-image-pro', label: 'RH PRO 低价', desc: 'RunningHub PRO 图生图低价版，需要参考图。' },
-  { value: 'rh-image-g-2', label: 'RH G-2 低价', desc: '当前分镜默认模型，支持文字起稿和参考图变体。' },
-  { value: 'rh-image-g-1.5-official', label: 'RH G-1.5 官方', desc: 'RunningHub G-1.5 图生图官方版，需要参考图。' },
+  { value: 'gpt-image-2', label: 'Plato GP2', desc: '支持文字生成首张设定图。' },
+  { value: 'nano-banana', label: 'Plato Nano', desc: '适合参考图变体。' },
+  { value: 'rh-image-v2-official', label: 'RH V2 官方', desc: '图生图模型，需要参考图。' },
+  { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: '图生图模型，需要参考图。' },
 ]
-const REFERENCE_MODEL_VALUES = new Set([
-  'nano-banana',
-  'rh-image-v2-official',
-  'rh-image-v2',
-  'rh-image-pro-official',
-  'rh-image-pro',
-  'rh-image-g-1.5-official',
-])
-const RESOLUTION_MODEL_VALUES = new Set([
-  'nano-banana',
-  'rh-image-v2-official',
-  'rh-image-v2',
-  'rh-image-pro-official',
-  'rh-image-pro',
-  'rh-image-g-2',
-])
+const RESOLUTION_MODEL_VALUES = new Set(['nano-banana', 'rh-image-v2-official', 'rh-image-pro-official', 'rh-image-g-2'])
 
 const items = computed(() => board.value?.items ?? [])
-const visibleItems = computed(() => filterType.value ? items.value.filter((item) => item.type === filterType.value) : items.value)
-const eligibleItems = computed(() => items.value.filter(canGenerate))
-const selectedEligibleIds = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id)).map((item) => item.id))
-const selectedNewAssetCount = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id) && item.decision === 'new_asset').length)
-const selectedVariantCount = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id) && item.decision === 'new_variant').length)
-const allEligibleSelected = computed(() => eligibleItems.value.length > 0 && selectedEligibleIds.value.length === eligibleItems.value.length)
-const countSubmitted = computed(() => items.value.filter((item) => item.status === 'submitted').length)
-const countInReview = computed(() => items.value.filter((item) => item.status === 'review').length)
-const canEditArt = computed(() => auth.canManageAssets)
-const canReviewArt = computed(() => auth.canReviewShots)
-const selectedModelDesc = computed(() => ART_IMAGE_MODELS.find((item) => item.value === generateOptions.model)?.desc ?? '')
-const modelNeedsReference = computed(() => REFERENCE_MODEL_VALUES.has(generateOptions.model))
+const canOperateArt = computed(() => auth.canAccessArtWorkflow)
+const workItems = computed(() => items.value.filter((item) => item.decision !== 'reuse' && item.decision !== 'removed' && item.status !== 'submitted'))
+const skippedItems = computed(() => items.value.filter((item) => item.decision === 'reuse' && Boolean(item.existing_entity_id)))
+const publishedItems = computed(() => items.value.filter((item) => item.status === 'submitted' && item.decision !== 'reuse'))
+const ignoredItems = computed(() => items.value.filter((item) => item.decision === 'removed'))
+const visibleWorkItems = computed(() => filterType.value ? workItems.value.filter((item) => item.type === filterType.value) : workItems.value)
+const visibleGeneratableItems = computed(() => visibleWorkItems.value.filter(canGenerate))
+const selectedEligibleIds = computed(() => visibleGeneratableItems.value.filter((item) => selectedIds.value.has(item.id)).map((item) => item.id))
+const allVisibleSelected = computed(() => visibleGeneratableItems.value.length > 0 && selectedEligibleIds.value.length === visibleGeneratableItems.value.length)
 const usesResolution = computed(() => RESOLUTION_MODEL_VALUES.has(generateOptions.model))
+const selectedModelDesc = computed(() => ART_IMAGE_MODELS.find((item) => item.value === generateOptions.model)?.desc ?? '')
+
+function typeLabel(type: ArtDesignType) {
+  return type === 'character' ? '人物' : type === 'scene' ? '场景' : '道具'
+}
+
+function countWorkType(type: '' | ArtDesignType) {
+  return type ? workItems.value.filter((item) => item.type === type).length : workItems.value.length
+}
 
 function requestGenerateOptions() {
   return {
-    model: generateOptions.model || undefined,
+    model: generateOptions.model,
     imageSize: usesResolution.value ? generateOptions.imageSize : undefined,
     aspectRatio: generateOptions.aspectRatio,
   }
 }
 
-function isSubmitted(item: ArtDesignItem) {
-  return item.status === 'submitted'
-}
-
-function itemReadOnly(item: ArtDesignItem) {
-  return !canEditArt.value || item.status === 'review' || isSubmitted(item)
-}
-
 function canGenerate(item: ArtDesignItem) {
-  return canEditArt.value && !itemReadOnly(item) && (item.decision === 'new_asset' || item.decision === 'new_variant') &&
-    (item.decision !== 'new_variant' || Boolean(item.existing_entity_id))
+  return canOperateArt.value && item.status !== 'submitted' && item.decision !== 'reuse' && item.decision !== 'removed'
 }
 
-function countStatus(decision: ArtDesignItem['decision']) {
-  return items.value.filter((item) => item.decision === decision).length
-}
-
-function catalogByType(type: ArtDesignType) {
-  return catalog.value.filter((asset) => asset.type === type)
+function selectedVersion(item: ArtDesignItem) {
+  const selected = item.versions.find((version) => version.version === item.selected_version)
+  return selected ?? item.versions[item.versions.length - 1]
 }
 
 function normalize(value: string) {
   return value.toLowerCase().replace(/[\s"'“”‘’【】[\]{}()（）:：,，.。_\-—/\\|]+/g, '').trim()
 }
 
-function likelySame(item: ArtDesignItem, asset: AssetCatalogEntity) {
-  const left = normalize(item.name)
-  const right = normalize(asset.display_name)
-  return Boolean(left && right && (left === right || left.includes(right) || right.includes(left)))
-}
-
-function matchingAssets(item: ArtDesignItem) {
-  return catalogByType(item.type).filter((asset) => likelySame(item, asset))
+function possibleMatches(item: ArtDesignItem) {
+  const current = normalize(item.name)
+  return catalog.value.filter((asset) => asset.type === item.type && asset.id !== item.existing_entity_id).filter((asset) => {
+    const name = normalize(asset.display_name)
+    return current && name && current !== name && (current.includes(name) || name.includes(current))
+  }).slice(0, 3)
 }
 
 function selectedExistingEntity(item: ArtDesignItem) {
   return catalog.value.find((asset) => asset.id === item.existing_entity_id)
 }
 
-function previewFiles(asset: AssetCatalogEntity) {
-  return asset.files.filter((file) => file.file_type === 'image' && file.status === 'approved' && Boolean(file.public_url)).slice(0, 4)
-}
-
-function fileVariantLabel(asset: AssetCatalogEntity, file: AssetCatalogFile) {
-  return asset.variants.find((variant) => variant.id === file.variant_id)?.name ?? '默认图片'
-}
-
-function referenceVariants(asset: AssetCatalogEntity) {
-  return asset.variants.filter((variant) => asset.files.some((file) =>
-    file.variant_id === variant.id && file.file_type === 'image' && file.status === 'approved'
-  ))
-}
-
-async function chooseExisting(item: ArtDesignItem, asset: AssetCatalogEntity, nextDecision: 'reuse' | 'new_variant') {
-  item.decision = nextDecision
-  item.existing_entity_id = asset.id
-  item.existing_variant_id = undefined
-  selectedIds.value.delete(item.id)
-  await saveItem(item)
+function previewFiles(asset?: AssetCatalogEntity) {
+  return asset?.files.filter((file) => file.file_type === 'image' && file.status === 'approved' && Boolean(file.public_url)).slice(0, 1) ?? []
 }
 
 function statusLabel(item: ArtDesignItem) {
-  if (item.status === 'submitted') return item.decision === 'reuse' ? '导演已确认' : '导演通过/已发布'
-  if (item.status === 'review') return '待导演审核'
-  if (item.status === 'changes_requested') return '导演退回修改'
-  if (item.status === 'generating') return '生成中'
-  if (item.status === 'selected') return '已选图'
-  if (item.versions.length) return '待选图'
-  if (item.decision === 'pending') return '待核对'
-  if (item.decision === 'removed') return '已移除'
-  if (item.decision === 'reuse') return '待关联'
+  if (generatingIds.value.has(item.id)) return '生成中'
+  if (item.versions.length) return '可入库'
   return '待生成'
 }
 
 function statusClass(item: ArtDesignItem) {
-  if (item.status === 'submitted') return 'border-success/30 bg-success-bg text-success'
-  if (item.status === 'review') return 'border-warning/30 bg-warning-bg text-warning'
-  if (item.status === 'changes_requested') return 'border-danger/30 bg-danger-bg text-danger'
-  if (item.status === 'generating') return 'border-brand-500/30 bg-brand-50 text-brand-400'
-  if (item.versions.length || item.status === 'selected') return 'border-warning/30 bg-warning-bg text-warning'
+  if (generatingIds.value.has(item.id)) return 'border-brand-500/30 bg-brand-50 text-brand-400'
+  if (item.versions.length) return 'border-success/30 bg-success-bg text-success'
   return 'border-line bg-bg-elevated text-ink-secondary'
 }
 
@@ -455,18 +374,20 @@ function replaceItem(updated: ArtDesignItem) {
   if (index >= 0) board.value.items[index] = updated
 }
 
+function preselectNewAssets() {
+  selectedIds.value = new Set(workItems.value.filter((item) => canGenerate(item) && item.versions.length === 0).map((item) => item.id))
+}
+
 async function loadData() {
   loading.value = true
   error.value = ''
   try {
-    const [nextBoard, assets] = await Promise.all([
-      artDesignApi.getBoard(projectId.value),
-      assetCatalogApi.listEntities(),
-    ])
+    const [nextBoard, assets] = await Promise.all([artDesignApi.getBoard(projectId.value), assetCatalogApi.listEntities()])
     board.value = nextBoard
     catalog.value = assets
+    preselectNewAssets()
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '读取美术工作台失败'
+    error.value = reason instanceof Error ? reason.message : '读取美术资产失败'
   } finally {
     loading.value = false
   }
@@ -475,11 +396,11 @@ async function loadData() {
 async function extractFromScript() {
   extracting.value = true
   error.value = ''
-  message.value = ''
   try {
     board.value = await artDesignApi.extract(projectId.value)
     catalog.value = await assetCatalogApi.listEntities()
-    message.value = '已从当前剧本生成美术草稿。请逐张核对重复资产与提示词后再生成。'
+    preselectNewAssets()
+    message.value = `提取完成：${workItems.value.length} 项等待生成，${skippedItems.value.length} 项已在资产库并自动跳过。`
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '从剧本提取失败'
   } finally {
@@ -498,27 +419,13 @@ async function saveItem(item: ArtDesignItem) {
       variant_name: item.variant_name,
       prompt: item.prompt,
       decision: item.decision,
-      existing_entity_id: item.existing_entity_id ?? '',
-      existing_variant_id: item.existing_variant_id ?? '',
     })
     replaceItem(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '保存失败'
   } finally {
     savingIds.value.delete(item.id)
   }
-}
-
-async function decisionChanged(item: ArtDesignItem) {
-  if (item.decision !== 'reuse' && item.decision !== 'new_variant') {
-    item.existing_entity_id = undefined
-    item.existing_variant_id = undefined
-  }
-  selectedIds.value.delete(item.id)
-  await saveItem(item)
-}
-
-function existingEntityChanged(item: ArtDesignItem) {
-  // 中文说明：换了资产实体后，旧实体的变体不能继续作为生成参考。
-  item.existing_variant_id = undefined
 }
 
 function toggleSelected(item: ArtDesignItem) {
@@ -527,11 +434,23 @@ function toggleSelected(item: ArtDesignItem) {
   else selectedIds.value.add(item.id)
 }
 
-function toggleAllEligible() {
-  if (allEligibleSelected.value) {
-    eligibleItems.value.forEach((item) => selectedIds.value.delete(item.id))
-  } else {
-    eligibleItems.value.forEach((item) => selectedIds.value.add(item.id))
+function selectAllVisible() {
+  if (allVisibleSelected.value) visibleGeneratableItems.value.forEach((item) => selectedIds.value.delete(item.id))
+  else visibleGeneratableItems.value.forEach((item) => selectedIds.value.add(item.id))
+}
+
+async function ignoreSelected() {
+  const targets = visibleGeneratableItems.value.filter((item) => selectedIds.value.has(item.id))
+  error.value = ''
+  try {
+    for (const item of targets) {
+      const updated = await artDesignApi.updateItem(projectId.value, item.id, { decision: 'removed' })
+      replaceItem(updated)
+      selectedIds.value.delete(item.id)
+    }
+    message.value = `已忽略 ${targets.length} 项，不会参与批量生成。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '忽略资产失败'
   }
 }
 
@@ -541,78 +460,69 @@ async function testGenerate(item: ArtDesignItem) {
   error.value = ''
   try {
     await saveItem(item)
-    const result = await artDesignApi.generate(projectId.value, item.id, requestGenerateOptions())
-    trackedTasks.value.set(result.taskId, item.id)
-    message.value = `${item.name} 已提交测试生成，可继续修改提示词后再次测试。`
+    const task = await artDesignApi.generate(projectId.value, item.id, requestGenerateOptions())
+    trackedTasks.value.set(task.taskId, item.id)
+    selectedIds.value.delete(item.id)
   } catch (reason) {
     generatingIds.value.delete(item.id)
-    error.value = reason instanceof Error ? reason.message : '提交测试生成失败'
+    error.value = reason instanceof Error ? reason.message : '提交生成失败'
   }
 }
 
 async function batchGenerate() {
   if (!selectedEligibleIds.value.length) return
-  // 中文说明：批量生图会真实消耗额度，送单前再次让美术确认已清除重复资产。
-  if (!window.confirm(`将真实生成 ${selectedEligibleIds.value.length} 张图片，其中全新资产 ${selectedNewAssetCount.value} 张、新变体 ${selectedVariantCount.value} 张。\n\n请确认已删除重复项并检查可复用资产。继续后会消耗生图额度。`)) return
+  if (!window.confirm(`确认批量生成 ${selectedEligibleIds.value.length} 项资产？生成会消耗额度。`)) return
   batchSubmitting.value = true
   error.value = ''
   try {
-    for (const item of eligibleItems.value.filter((candidate) => selectedIds.value.has(candidate.id))) {
-      await saveItem(item)
-      generatingIds.value.add(item.id)
-    }
-    const result = await artDesignApi.generateBatch(projectId.value, selectedEligibleIds.value, requestGenerateOptions())
-    result.tasks.forEach((task, index) => trackedTasks.value.set(task.taskId, selectedEligibleIds.value[index]))
-    message.value = `已提交 ${result.tasks.length} 张确认后的美术卡片进行批量生成。`
+    const targets = visibleGeneratableItems.value.filter((item) => selectedIds.value.has(item.id))
+    for (const item of targets) await saveItem(item)
+    const result = await artDesignApi.generateBatch(projectId.value, targets.map((item) => item.id), requestGenerateOptions())
+    result.tasks.forEach((task, index) => {
+      trackedTasks.value.set(task.taskId, targets[index].id)
+      generatingIds.value.add(targets[index].id)
+      selectedIds.value.delete(targets[index].id)
+    })
+    message.value = `已提交 ${result.tasks.length} 项资产生成，完成后可直接确认入库。`
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '批量生成提交失败'
+    error.value = reason instanceof Error ? reason.message : '批量生成失败'
   } finally {
     batchSubmitting.value = false
   }
 }
 
 async function selectVersion(item: ArtDesignItem, version: number) {
-  const updated = await artDesignApi.updateItem(projectId.value, item.id, {
-    selected_version: version,
-    status: 'selected',
-  })
+  const updated = await artDesignApi.updateItem(projectId.value, item.id, { selected_version: version, status: 'selected' })
   replaceItem(updated)
 }
 
-async function submitForReview(item: ArtDesignItem) {
-  submittingIds.value.add(item.id)
+async function publishItem(item: ArtDesignItem) {
+  publishingIds.value.add(item.id)
   error.value = ''
   try {
-    await saveItem(item)
-    const result = await artDesignApi.submitReview(projectId.value, item.id)
-    replaceItem(result.item)
-    message.value = item.decision === 'reuse'
-      ? `${item.name} 已提交导演确认，导演通过后本项目才会采用该已有资产。`
-      : `${item.name} 已提交导演审核，通过后才会发布到正式资产库。`
+    const result = await artDesignApi.publish(projectId.value, item.id)
+    if (result.item) replaceItem(result.item)
+    catalog.value = await assetCatalogApi.listEntities()
+    message.value = `${item.name} 已加入资产库，分镜现在可以使用这项资产。`
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '提交导演审核失败'
+    error.value = reason instanceof Error ? reason.message : '加入资产库失败'
   } finally {
-    submittingIds.value.delete(item.id)
+    publishingIds.value.delete(item.id)
   }
 }
 
-async function reviewItem(item: ArtDesignItem, action: 'approve' | 'changes_requested') {
-  reviewingIds.value.add(item.id)
-  error.value = ''
-  try {
-    const result = await artDesignApi.review(projectId.value, item.id, action, reviewNotes[item.id])
-    replaceItem(result.item)
-    if (action === 'approve') {
-      catalog.value = await assetCatalogApi.listEntities()
-      message.value = `${item.name} 已由导演审核通过，并发布到正式资产库。`
-    } else {
-      message.value = `${item.name} 已退回美术修改。`
-    }
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '导演审核操作失败'
-  } finally {
-    reviewingIds.value.delete(item.id)
-  }
+async function remakeExisting(item: ArtDesignItem) {
+  const updated = await artDesignApi.updateItem(projectId.value, item.id, { decision: 'new_asset' })
+  replaceItem(updated)
+  selectedIds.value.add(item.id)
+  message.value = `${item.name} 已移入待生成列表。`
+}
+
+async function restoreIgnored(item: ArtDesignItem) {
+  const updated = await artDesignApi.updateItem(projectId.value, item.id, { decision: 'new_asset' })
+  replaceItem(updated)
+  selectedIds.value.add(item.id)
+  message.value = `${item.name} 已恢复并选中，可参与批量生成。`
 }
 
 async function pollGeneratingTasks() {
@@ -627,7 +537,7 @@ async function pollGeneratingTasks() {
       } else if (task.status === 'failed' || task.status === 'cancelled') {
         trackedTasks.value.delete(taskId)
         generatingIds.value.delete(itemId)
-        error.value = `美术图片生成失败：${task.error || '请检查模型配置和余额。'}`
+        error.value = `图片生成失败：${task.error || '请检查模型配置和余额。'}`
       }
     } catch {
       trackedTasks.value.delete(taskId)
