@@ -16,7 +16,6 @@
           'border-transparent hover:border-line-hover': ver.version !== shot.current_version,
         }"
         :draggable="!readonly && !isVideo(ver)"
-        :disabled="readonly"
         style="width: 96px; aspect-ratio: 16/9;"
         @click="selectVersion(ver.version)"
         @contextmenu.prevent="openContextMenu($event, ver.version)"
@@ -119,7 +118,7 @@ function handleDragStart(event: DragEvent, ver: ShotVersion) {
 }
 
 function selectVersion(version: number) {
-  if (props.readonly) return
+  // 中文说明：只读用户也需要浏览历史成果；只限制删除和拖拽，不限制预览。
   emit('selectVersion', version)
 }
 

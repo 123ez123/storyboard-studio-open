@@ -18,7 +18,23 @@
 
     <!-- 画笔设置（手绘/修稿模式显示） -->
     <div v-if="mode === 'draw' || mode === 'mark'" class="flex items-center gap-3 flex-wrap">
-      <div class="flex items-center gap-1.5">
+      <div v-if="mode === 'draw'" class="flex items-center gap-1 p-1 rounded-lg border border-line bg-bg-elevated">
+        <button
+          v-for="tool in SKETCH_TOOLS"
+          :key="tool.value"
+          class="px-2.5 py-1 text-xs rounded-md transition-colors"
+          :class="sketchTool === tool.value
+            ? 'bg-brand-50 text-brand-400'
+            : 'text-ink-secondary hover:text-ink-primary hover:bg-bg-overlay'"
+          :disabled="readonly"
+          :title="tool.title"
+          @click="setSketchTool(tool.value)"
+        >
+          {{ tool.label }}
+        </button>
+      </div>
+
+      <div v-if="mode !== 'draw' || sketchTool !== 'text'" class="flex items-center gap-1.5">
         <span class="text-xs text-ink-muted">粗细</span>
         <input
           v-model.number="brushSize"
@@ -28,6 +44,17 @@
           @input="updateBrush"
         />
         <span class="text-xs text-ink-muted font-mono w-6">{{ brushSize }}</span>
+      </div>
+
+      <div v-if="mode === 'draw' && sketchTool === 'text'" class="flex items-center gap-1.5">
+        <span class="text-xs text-ink-muted">字号</span>
+        <input
+          v-model.number="textSize"
+          type="range" min="14" max="64"
+          class="w-20 h-1.5 accent-brand-500"
+          :disabled="readonly"
+        />
+        <span class="text-xs text-ink-muted font-mono w-6">{{ textSize }}</span>
       </div>
 
       <div v-if="mode === 'draw'" class="flex items-center gap-1.5">
@@ -57,14 +84,14 @@
 
     <!-- 视频预览 -->
     <div
-      v-if="isVideoCurrent && currentMediaUrl"
+      v-show="isVideoCurrent && currentMediaUrl"
       class="relative rounded-lg overflow-hidden bg-black"
       :class="props.fillParent ? 'min-h-0 flex-1' : ''"
       :style="containerStyle"
       @contextmenu.prevent="openCurrentContextMenu"
     >
       <video
-        :src="currentMediaUrl"
+        :src="currentMediaUrl || undefined"
         :poster="currentPosterUrl || undefined"
         class="w-full h-full object-contain"
         controls
@@ -81,7 +108,7 @@
 
     <!-- 画布容器 -->
     <div
-      v-else
+      v-show="!isVideoCurrent || !currentMediaUrl"
       ref="canvasContainer"
       class="relative rounded-lg overflow-hidden bg-black"
       :class="props.fillParent ? 'min-h-0 flex-1' : ''"
@@ -89,6 +116,18 @@
       @contextmenu.prevent="openCurrentContextMenu"
     >
       <canvas ref="canvasEl" />
+      <input
+        v-if="textEditor.open"
+        ref="textInputEl"
+        v-model="textEditor.value"
+        class="absolute z-30 rounded-md border border-brand-500 bg-bg-panel/95 px-2 py-1 text-sm text-ink-primary shadow-xl outline-none"
+        :style="{ left: `${textEditor.x}px`, top: `${textEditor.y}px`, width: '220px' }"
+        placeholder="输入文字，回车确认"
+        @pointerdown.stop
+        @keydown.enter.prevent="commitTextAnnotation"
+        @keydown.esc.prevent="cancelTextEditor"
+        @blur="commitTextAnnotation"
+      />
       <div v-if="isGenerating" class="edit-canvas-glass-overlay">
         <div class="edit-canvas-glass-panel" aria-hidden="true">
           <span />
@@ -241,11 +280,20 @@ import { shotsApi } from '@/api/shots'
 import type { Shot, ShotVersion } from '@/types'
 
 type CanvasMode = 'view' | 'draw' | 'mark'
+type SketchTool = 'pen' | 'rect' | 'ellipse' | 'arrow' | 'text'
 
 const MODES = [
   { value: 'view' as CanvasMode, label: '查看' },
   { value: 'draw' as CanvasMode, label: '手绘草图' },
-  { value: 'mark' as CanvasMode, label: '修稿标记' },
+  // 中文说明：修稿标记流程尚未与导演退回意见打通，先隐藏入口，保留底层能力供后续升级。
+]
+
+const SKETCH_TOOLS = [
+  { value: 'pen' as SketchTool, label: '画笔', title: '自由绘画' },
+  { value: 'rect' as SketchTool, label: '方框', title: '拖拽框选区域' },
+  { value: 'ellipse' as SketchTool, label: '圆圈', title: '拖拽圈选区域' },
+  { value: 'arrow' as SketchTool, label: '箭头', title: '拖拽指向问题位置' },
+  { value: 'text' as SketchTool, label: '文字', title: '点击画面输入文字标注' },
 ]
 
 const SKETCH_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ffffff', '#000000']
@@ -264,7 +312,9 @@ const { task, label: taskLabel } = useTaskBadge(props.shot.id)
 const canvasEl = ref<HTMLCanvasElement | null>(null)
 const canvasContainer = ref<HTMLDivElement | null>(null)
 const mode = ref<CanvasMode>('view')
+const sketchTool = ref<SketchTool>('pen')
 const brushSize = ref(10)
+const textSize = ref(28)
 const brushColor = ref('#ef4444')
 const savingSketch = ref(false)
 const markSaving = ref(false)
@@ -277,10 +327,22 @@ const viewerPanY = ref(0)
 const viewerDragging = ref(false)
 const viewerDragStart = ref({ x: 0, y: 0, panX: 0, panY: 0 })
 const contextMenu = ref({ open: false, x: 0, y: 0 })
+const textInputEl = ref<HTMLInputElement | null>(null)
+const textEditor = ref({
+  open: false,
+  x: 0,
+  y: 0,
+  canvasX: 0,
+  canvasY: 0,
+  value: '',
+})
 
 let fabricCanvas: any = null
 let Fabric: any = null
 let resizeObserver: ResizeObserver | null = null
+let activeShape: any = null
+let shapeStart = { x: 0, y: 0 }
+let shapeDrawing = false
 
 const containerStyle = computed(() => ({
   width: '100%',
@@ -397,6 +459,9 @@ async function initFabric() {
     }
 
     fabricCanvas.freeDrawingBrush = new PencilBrush(fabricCanvas)
+    fabricCanvas.on('mouse:down', startShapeDrawing)
+    fabricCanvas.on('mouse:move', continueShapeDrawing)
+    fabricCanvas.on('mouse:up', finishShapeDrawing)
     updateBrush()
     applyMode()
     resizeObserver = new ResizeObserver(() => resizeFabricCanvas())
@@ -408,12 +473,24 @@ async function initFabric() {
 
 function applyMode() {
   if (!fabricCanvas || isVideoCurrent.value) return
-  fabricCanvas.isDrawingMode = !props.readonly && (mode.value === 'draw' || mode.value === 'mark')
+  const useFreeDrawing = mode.value === 'mark' || (mode.value === 'draw' && sketchTool.value === 'pen')
+  fabricCanvas.isDrawingMode = !props.readonly && useFreeDrawing
+  fabricCanvas.defaultCursor = !props.readonly && mode.value === 'draw' && sketchTool.value !== 'pen'
+    ? 'crosshair'
+    : 'default'
   if (mode.value === 'draw' || mode.value === 'mark') updateBrush()
+}
+
+function setSketchTool(tool: SketchTool) {
+  if (props.readonly) return
+  cancelTextEditor()
+  sketchTool.value = tool
+  applyMode()
 }
 
 function setMode(m: CanvasMode) {
   if (props.readonly && m !== 'view') return
+  cancelTextEditor()
   mode.value = m
   if (m === 'mark') {
     brushColor.value = 'rgba(239,68,68,0.85)'
@@ -429,11 +506,145 @@ function updateBrush() {
   fabricCanvas.freeDrawingBrush.width = brushSize.value
 }
 
+function getCanvasPoint(event: any) {
+  return fabricCanvas.getScenePoint
+    ? fabricCanvas.getScenePoint(event.e)
+    : fabricCanvas.getPointer(event.e)
+}
+
+function annotationStyle() {
+  return {
+    fill: 'transparent',
+    stroke: brushColor.value,
+    strokeWidth: brushSize.value,
+    selectable: false,
+    evented: false,
+    objectCaching: false,
+    // 中文说明：标识草图图形，切换背景图时保留，清空草图时可以准确移除。
+    isSketchAnnotation: true,
+  }
+}
+
+function createArrow(start: { x: number; y: number }, end: { x: number; y: number }) {
+  const angle = Math.atan2(end.y - start.y, end.x - start.x)
+  const headLength = Math.max(12, brushSize.value * 2.2)
+  const left = {
+    x: end.x - headLength * Math.cos(angle - Math.PI / 6),
+    y: end.y - headLength * Math.sin(angle - Math.PI / 6),
+  }
+  const right = {
+    x: end.x - headLength * Math.cos(angle + Math.PI / 6),
+    y: end.y - headLength * Math.sin(angle + Math.PI / 6),
+  }
+  return new Fabric.Polyline([start, end, left, end, right], annotationStyle())
+}
+
+function createShape(end: { x: number; y: number }) {
+  const left = Math.min(shapeStart.x, end.x)
+  const top = Math.min(shapeStart.y, end.y)
+  const width = Math.abs(end.x - shapeStart.x)
+  const height = Math.abs(end.y - shapeStart.y)
+  if (sketchTool.value === 'rect') {
+    return new Fabric.Rect({ left, top, width, height, ...annotationStyle() })
+  }
+  if (sketchTool.value === 'ellipse') {
+    return new Fabric.Ellipse({ left, top, rx: width / 2, ry: height / 2, ...annotationStyle() })
+  }
+  return createArrow(shapeStart, end)
+}
+
+function cancelTextEditor() {
+  textEditor.value.open = false
+  textEditor.value.value = ''
+}
+
+function openTextEditor(point: { x: number; y: number }) {
+  if (textEditor.value.open) {
+    commitTextAnnotation()
+    return
+  }
+  const maxX = Math.max(8, (canvasContainer.value?.clientWidth ?? 228) - 228)
+  const maxY = Math.max(8, (canvasContainer.value?.clientHeight ?? 42) - 42)
+  textEditor.value = {
+    open: true,
+    x: Math.max(8, Math.min(point.x, maxX)),
+    y: Math.max(8, Math.min(point.y, maxY)),
+    canvasX: point.x,
+    canvasY: point.y,
+    value: '',
+  }
+  void nextTick(() => textInputEl.value?.focus())
+}
+
+function commitTextAnnotation() {
+  if (!textEditor.value.open) return
+  const text = textEditor.value.value.trim()
+  if (text && fabricCanvas && Fabric) {
+    // 中文说明：文字也作为草图批注对象保存，和方框、箭头共用同一套清除与版本逻辑。
+    const label = new Fabric.Textbox(text, {
+      left: textEditor.value.canvasX,
+      top: textEditor.value.canvasY,
+      width: Math.max(100, Math.min(280, fabricCanvas.width - textEditor.value.canvasX - 12)),
+      fontSize: textSize.value,
+      fontFamily: 'sans-serif',
+      fontWeight: 500,
+      fill: brushColor.value,
+      selectable: false,
+      evented: false,
+      objectCaching: false,
+      isSketchAnnotation: true,
+    })
+    fabricCanvas.add(label)
+    fabricCanvas.renderAll()
+  }
+  cancelTextEditor()
+}
+
+function startShapeDrawing(event: any) {
+  if (
+    props.readonly ||
+    isVideoCurrent.value ||
+    mode.value !== 'draw' ||
+    sketchTool.value === 'pen'
+  ) return
+  const point = getCanvasPoint(event)
+  if (sketchTool.value === 'text') {
+    openTextEditor({ x: point.x, y: point.y })
+    return
+  }
+  shapeStart = { x: point.x, y: point.y }
+  shapeDrawing = true
+  activeShape = createShape(shapeStart)
+  fabricCanvas.add(activeShape)
+}
+
+function continueShapeDrawing(event: any) {
+  if (!shapeDrawing || !activeShape) return
+  const point = getCanvasPoint(event)
+  fabricCanvas.remove(activeShape)
+  activeShape = createShape({ x: point.x, y: point.y })
+  fabricCanvas.add(activeShape)
+  fabricCanvas.renderAll()
+}
+
+function finishShapeDrawing(event: any) {
+  if (!shapeDrawing) return
+  const point = getCanvasPoint(event)
+  const distance = Math.hypot(point.x - shapeStart.x, point.y - shapeStart.y)
+  if (distance < 4 && activeShape) {
+    fabricCanvas.remove(activeShape)
+  }
+  activeShape = null
+  shapeDrawing = false
+  fabricCanvas.renderAll()
+}
+
 function clearCanvas() {
   if (props.readonly) return
   if (!fabricCanvas) return
+  cancelTextEditor()
   const objects = fabricCanvas.getObjects()
-  const bgObjs = objects.filter((o: any) => !o.selectable && !o.evented)
+  const bgObjs = objects.filter((o: any) => o.type === 'image' && !o.selectable && !o.evented)
   fabricCanvas.clear()
   bgObjs.forEach((o: any) => fabricCanvas.add(o))
   fabricCanvas.renderAll()
@@ -530,6 +741,7 @@ function handleViewerKeydown(event: KeyboardEvent) {
 async function saveSketch() {
   if (props.readonly) return
   if (!fabricCanvas) return
+  commitTextAnnotation()
   savingSketch.value = true
   error.value = ''
   try {
@@ -566,8 +778,11 @@ async function handleMarkSave() {
 
 watch([imageUrl, isVideoCurrent], async () => {
   if (!fabricCanvas || !Fabric || isVideoCurrent.value) return
+  // 中文说明：视频和图片版本切换时保留同一个画布，切回图片后先恢复尺寸再装载图片。
+  await nextTick()
+  resizeFabricCanvas()
   const objects = fabricCanvas.getObjects()
-  const drawPaths = objects.filter((o: any) => o.selectable || o.evented || o.type === 'path')
+  const drawPaths = objects.filter((o: any) => o.selectable || o.evented || o.type === 'path' || o.isSketchAnnotation)
   fabricCanvas.clear()
   await addCurrentImageToCanvas()
   drawPaths.forEach((p: any) => fabricCanvas.add(p))
@@ -577,6 +792,7 @@ watch([imageUrl, isVideoCurrent], async () => {
 watch(isVideoCurrent, (value) => {
   if (!fabricCanvas) return
   if (value) {
+    cancelTextEditor()
     fabricCanvas.isDrawingMode = false
   } else {
     applyMode()
@@ -585,6 +801,7 @@ watch(isVideoCurrent, (value) => {
 
 watch(() => props.readonly, (readonly) => {
   if (readonly) {
+    cancelTextEditor()
     mode.value = 'view'
   }
   applyMode()

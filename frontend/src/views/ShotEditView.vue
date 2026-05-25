@@ -146,7 +146,7 @@
         <div class="shot-edit-resizable-layout" :style="editLayoutStyle">
           <div class="shot-edit-left-stack min-w-0">
             <div class="card p-3 min-h-0 overflow-hidden">
-              <FabricCanvas :shot="shot" :readonly="!canEditShot" fill-parent />
+              <FabricCanvas :shot="previewShot || shot" :readonly="!canEditShot" fill-parent />
             </div>
 
             <button
@@ -157,7 +157,7 @@
             />
 
             <div class="card p-4 min-h-0 overflow-hidden">
-              <VersionHistory :shot="shot" :readonly="!canEditShot" @selectVersion="handleSelectVersion"/>
+              <VersionHistory :shot="previewShot || shot" :readonly="!canEditShot" @selectVersion="handleSelectVersion"/>
             </div>
           </div>
 
@@ -495,6 +495,7 @@ const loading = ref(false)
 const submittingReview = ref(false)
 const error = ref('')
 const localShot = ref<Shot | null>(null)
+const previewVersion = ref<number | null>(null)
 const generationPanel = ref<'image' | 'video'>('image')
 const activeSlot = ref<ActiveSlot>('image-materials')
 const projectAssets = ref<RefAsset[]>([])
@@ -538,6 +539,12 @@ const blenderLatestOutput = computed(() => blenderOutput.value?.latest ?? null)
 const shot = computed(
   () => localShot.value ?? store.shots.find((s) => s.id === props.shotId) ?? null
 )
+
+const previewShot = computed<Shot | null>(() => {
+  if (!shot.value || previewVersion.value === null) return shot.value
+  if (!shot.value.versions.some((version) => version.version === previewVersion.value)) return shot.value
+  return { ...shot.value, current_version: previewVersion.value }
+})
 
 const isApproved = computed(() => {
   if (!shot.value) return false
@@ -1051,6 +1058,7 @@ watch(
 )
 
 watch(() => props.shotId, async (_next, previous) => {
+  previewVersion.value = null
   await releaseEditLock(previous)
   showShotNavigator.value = false
   blenderWorkspace.value = null
@@ -1058,6 +1066,16 @@ watch(() => props.shotId, async (_next, previous) => {
   blenderMessage.value = ''
   await loadShot()
 })
+
+watch(
+  () => shot.value?.versions.length,
+  (next, previous) => {
+    if (previous !== undefined && next !== previous) {
+      // 中文说明：产生新版本时展示系统最新成果，避免还停留在临时查看的旧版本。
+      previewVersion.value = null
+    }
+  }
+)
 
 async function handleSubmitReview() {
   if (!shot.value || !canEditShot.value) return
@@ -1077,7 +1095,10 @@ async function handleSubmitReview() {
 }
 
 async function handleSelectVersion(version: number) {
-  if (!shot.value || !canEditShot.value) return
+  if (!shot.value) return
+  // 中文说明：预览先立即生效；只读查看不会写入项目数据，也不会改变审核中的版本。
+  previewVersion.value = version
+  if (!canEditShot.value) return
   try {
     await store.updateShot(props.shotId, { current_version: version })
   } catch (e) {
