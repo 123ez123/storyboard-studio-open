@@ -83,12 +83,12 @@ function normalizeName(value: string) {
 function assetPrompt(type: ArtDesignType, name: string, description: string) {
   const subject = description.trim() || `${name}的造型与关键特征`
   if (type === 'character') {
-    return `3D动画角色设定图，角色“${name}”，${subject}。全身正面视图为主，姿态自然，造型稳定，服装与面部特征清晰，中性纯色背景，无文字无水印，便于后续分镜保持角色一致性。`
+    return `3D动画角色设定图，角色“${name}”，${subject}。单幅16:9横向画面，全身正面视图为主，姿态自然，造型稳定，服装与面部特征清晰，中性纯色背景。仅展示该角色本人，不加入其他人物、环境、剧情动作或多格排版，无文字无水印，便于后续分镜保持角色一致性。`
   }
   if (type === 'scene') {
-    return `3D动画场景概念设定图，场景“${name}”，${subject}。空镜展示完整空间结构、主要出入口、关键陈设与光线氛围，无人物，无文字无水印，便于后续分镜统一环境。`
+    return `3D动画场景概念设定图，场景“${name}”，${subject}。单幅16:9横向空镜，展示完整空间结构、主要出入口、关键陈设与光线氛围。禁止人物、拼图、多格分镜和文字水印，便于后续分镜统一环境。`
   }
-  return `3D动画道具设定图，道具“${name}”，${subject}。单个物体完整展示，三分之四视角，轮廓、材质、颜色和关键细节清晰，干净中性背景，无文字无水印。`
+  return `3D动画道具设定图，道具“${name}”，${subject}。单幅16:9横向画面，只展示一个完整道具，三分之四视角，轮廓、材质、颜色和关键细节清晰，干净中性背景。禁止附带人物、其他器械、环境叙事或多格排版，无文字无水印。`
 }
 
 export function buildExtractedArtItems(input: {

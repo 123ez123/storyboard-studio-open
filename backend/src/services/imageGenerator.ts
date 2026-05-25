@@ -64,6 +64,7 @@ interface NormalizedRunningHubImageModel {
   requestedModel: string
   apiModel: string
   endpoint: string
+  textEndpoint?: string
   kind: RunningHubImageKind
   maxReferenceImages: number
   requiresReference: boolean
@@ -147,9 +148,10 @@ const RUNNINGHUB_IMAGE_MODELS: Record<string, Omit<NormalizedRunningHubImageMode
   'rh-image-g-2': {
     apiModel: 'rh-image-g-2',
     endpoint: '/openapi/v2/rhart-image-g-2/image-to-image',
+    textEndpoint: '/openapi/v2/rhart-image-g-2/text-to-image',
     kind: 'image-resolution',
     maxReferenceImages: 10,
-    requiresReference: true,
+    requiresReference: false,
   },
   'rh-image-g-1.5-official': {
     apiModel: 'rh-image-g-1.5-official',
@@ -873,7 +875,7 @@ function buildRunningHubImageBody(input: {
   }
 
   return {
-    imageUrls: input.imageUrls,
+    ...(input.imageUrls.length > 0 ? { imageUrls: input.imageUrls } : {}),
     prompt,
     aspectRatio: input.aspectRatio,
     resolution: normalizeRunningHubResolution(input.options.imageSize),
@@ -894,10 +896,13 @@ async function generateWithRunningHub(
     throw new Error('缺少可用于 RunningHub 图生图的参考图片')
   }
 
-  // 中文说明：RunningHub 每个标准模型的字段名略有差异，用模型表决定怎么组装请求，业务层不用关心接口细节。
-  const uploads = model.requiresReference
+  // 中文说明：G-2 同时支持文生图和图生图；全新资产不上传参考图，变体和分镜可继续携带资产参考图。
+  const uploads = model.maxReferenceImages > 0 && references.length > 0
     ? await uploadRunningHubReferences(references, model, options.signal)
     : []
+  const endpoint = uploads.length === 0 && model.textEndpoint
+    ? model.textEndpoint
+    : model.endpoint
   const body = buildRunningHubImageBody({
     options,
     model,
@@ -909,14 +914,14 @@ async function generateWithRunningHub(
     model: model.apiModel,
     requestedModel: model.requestedModel,
     shotLabel,
-    endpoint: model.endpoint,
+    endpoint,
     referenceCount: uploads.length,
     aspectRatio,
     imageSize: options.imageSize ?? null,
     size: options.size ?? null,
   })
 
-  const submitted = await submitRunningHubTask(model.endpoint, body, options.signal)
+  const submitted = await submitRunningHubTask(endpoint, body, options.signal)
   const resolved = await waitRunningHubTask(submitted.taskId, { signal: options.signal })
   const downloaded = await downloadRunningHubFile(resolved.resultUrl, options.signal)
 

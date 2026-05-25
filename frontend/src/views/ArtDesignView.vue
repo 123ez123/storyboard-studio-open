@@ -70,6 +70,9 @@
           {{ batchSubmitting ? '提交中...' : `确认批量生成 (${selectedEligibleIds.length})` }}
         </button>
         <p class="basis-full text-xs text-ink-muted">{{ selectedModelDesc }}</p>
+        <p v-if="selectedEligibleIds.length" class="basis-full text-xs text-warning">
+          本次会真实生成 {{ selectedEligibleIds.length }} 张图片（全新资产 {{ selectedNewAssetCount }} 张，新变体 {{ selectedVariantCount }} 张），会消耗生图额度。请先删除重复项，并确认可复用资产已改为复用。
+        </p>
         <p v-if="modelNeedsReference" class="basis-full text-xs text-warning">
           该模型需要参考图：制作已有资产的新变体会沿用此模型；制作全新资产首图时，系统会自动改用文生图模型起稿。
         </p>
@@ -239,7 +242,7 @@
               <button
                 v-for="version in item.versions"
                 :key="version.version"
-                class="relative overflow-hidden rounded-lg border bg-bg-elevated aspect-square"
+                class="relative overflow-hidden rounded-lg border bg-bg-elevated aspect-video"
                 :class="item.selected_version === version.version ? 'border-brand-500 ring-1 ring-brand-500/50' : 'border-line'"
                 :disabled="itemReadOnly(item)"
                 @click="selectVersion(item, version.version)"
@@ -320,7 +323,7 @@ const ART_IMAGE_MODELS = [
   { value: 'rh-image-v2', label: 'RH V2 低价', desc: 'RunningHub 图生图低价版，需要参考图。' },
   { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: 'RunningHub PRO 图生图官方稳定版，需要参考图。' },
   { value: 'rh-image-pro', label: 'RH PRO 低价', desc: 'RunningHub PRO 图生图低价版，需要参考图。' },
-  { value: 'rh-image-g-2', label: 'RH G-2 低价', desc: '当前分镜默认模型，需要参考图。' },
+  { value: 'rh-image-g-2', label: 'RH G-2 低价', desc: '当前分镜默认模型，支持文字起稿和参考图变体。' },
   { value: 'rh-image-g-1.5-official', label: 'RH G-1.5 官方', desc: 'RunningHub G-1.5 图生图官方版，需要参考图。' },
 ]
 const REFERENCE_MODEL_VALUES = new Set([
@@ -329,7 +332,6 @@ const REFERENCE_MODEL_VALUES = new Set([
   'rh-image-v2',
   'rh-image-pro-official',
   'rh-image-pro',
-  'rh-image-g-2',
   'rh-image-g-1.5-official',
 ])
 const RESOLUTION_MODEL_VALUES = new Set([
@@ -345,6 +347,8 @@ const items = computed(() => board.value?.items ?? [])
 const visibleItems = computed(() => filterType.value ? items.value.filter((item) => item.type === filterType.value) : items.value)
 const eligibleItems = computed(() => items.value.filter(canGenerate))
 const selectedEligibleIds = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id)).map((item) => item.id))
+const selectedNewAssetCount = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id) && item.decision === 'new_asset').length)
+const selectedVariantCount = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id) && item.decision === 'new_variant').length)
 const allEligibleSelected = computed(() => eligibleItems.value.length > 0 && selectedEligibleIds.value.length === eligibleItems.value.length)
 const countSubmitted = computed(() => items.value.filter((item) => item.status === 'submitted').length)
 const countInReview = computed(() => items.value.filter((item) => item.status === 'review').length)
@@ -548,6 +552,8 @@ async function testGenerate(item: ArtDesignItem) {
 
 async function batchGenerate() {
   if (!selectedEligibleIds.value.length) return
+  // 中文说明：批量生图会真实消耗额度，送单前再次让美术确认已清除重复资产。
+  if (!window.confirm(`将真实生成 ${selectedEligibleIds.value.length} 张图片，其中全新资产 ${selectedNewAssetCount.value} 张、新变体 ${selectedVariantCount.value} 张。\n\n请确认已删除重复项并检查可复用资产。继续后会消耗生图额度。`)) return
   batchSubmitting.value = true
   error.value = ''
   try {

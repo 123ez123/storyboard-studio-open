@@ -1,5 +1,6 @@
 import { config } from '../../config.js'
 import fs from 'fs/promises'
+import sharp from 'sharp'
 import { generateImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
 import { readProject } from '../../services/fileSystem.js'
 import { readArtDesignBoard, saveArtDesignVersion } from '../../services/artDesignStore.js'
@@ -23,7 +24,6 @@ function textCapableModel(requested?: string) {
     value === 'rh-image-v2-official' ||
     value === 'rh-image-pro' ||
     value === 'rh-image-pro-official' ||
-    value === 'rh-image-g-2' ||
     value === 'rh-image-g-1.5-official'
   )
   if (model === 'plato_ai' && needsImage(configuredPlato)) return 'gpt-image-2'
@@ -70,8 +70,7 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
   // 中文说明：制作现有资产的新变体时自动携带旧图，避免角色换装后脸型和造型完全漂移。
-  // 全新资产第一张通常没有参考图。若用户选的是只支持图生图的模型，
-  // 这里切换到可文字起稿的同系列入口，避免生成任务因为缺参考图直接失败。
+  // 全新资产第一张通常没有参考图。G-2 本身支持文生图首图，只有真正仅支持图生图的模型才需要回退。
   const result = await generateImage({
     prompt,
     width: payload.body.width ?? project.settings.image_width,
@@ -91,11 +90,15 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
   await reportProgress(78)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
+  // 中文说明：第三方服务的实际像素可能和预估表不同，入库前读取真实宽高，避免审核页显示错误比例。
+  const actualImageSize = await sharp(result.buffer).metadata()
+    .then((metadata) => ({ width: metadata.width, height: metadata.height }))
+    .catch((): { width?: number; height?: number } => ({}))
   const saved = await saveArtDesignVersion(payload.projectId, payload.itemId, result.buffer, {
     model: result.model,
     prompt,
-    width: result.width,
-    height: result.height,
+    width: actualImageSize.width ?? result.width,
+    height: actualImageSize.height ?? result.height,
   })
   await reportProgress(100, { item_id: item.id, version: saved.version.version })
   return { item_id: item.id, version: saved.version.version }
