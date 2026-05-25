@@ -135,6 +135,7 @@
                 v-model="item.existing_entity_id"
                 class="input text-sm"
                 :disabled="isSubmitted(item)"
+                @change="existingEntityChanged(item)"
               >
                 <option value="">选择资产库中的资产...</option>
                 <option v-for="asset in catalogByType(item.type)" :key="asset.id" :value="asset.id">
@@ -144,6 +145,53 @@
               <p v-else class="px-3 py-2 text-xs text-ink-muted">
                 {{ matchingAssets(item).length ? `发现 ${matchingAssets(item).length} 个名称接近的已有资产，请确认是否确实需要新制。` : '资产库未发现同名项。' }}
               </p>
+            </div>
+
+            <div v-if="selectedExistingEntity(item)" class="rounded-lg border border-line bg-bg-panel p-3 space-y-3">
+              <div class="flex items-center justify-between gap-3">
+                <p class="text-xs text-ink-secondary">已选资产：{{ selectedExistingEntity(item)?.display_name }}</p>
+                <span class="text-[11px] text-ink-muted">请看图确认是否重复</span>
+              </div>
+              <div v-if="previewFiles(selectedExistingEntity(item)!).length" class="flex gap-2 overflow-x-auto">
+                <figure
+                  v-for="file in previewFiles(selectedExistingEntity(item)!)"
+                  :key="file.id"
+                  class="w-20 shrink-0"
+                >
+                  <img :src="file.public_url" class="w-20 h-20 rounded-lg border border-line object-cover bg-bg-elevated" :alt="file.display_name" />
+                  <figcaption class="mt-1 text-[10px] text-ink-muted truncate">{{ fileVariantLabel(selectedExistingEntity(item)!, file) }}</figcaption>
+                </figure>
+              </div>
+              <p v-else class="text-xs text-ink-muted">该资产暂时没有可预览的已审核图片。</p>
+              <div v-if="item.decision === 'new_variant' && referenceVariants(selectedExistingEntity(item)!).length">
+                <label class="label">选择本次生成参考的已有变体</label>
+                <select v-model="item.existing_variant_id" class="input text-sm">
+                  <option value="">自动选择默认/最新可用图</option>
+                  <option v-for="variant in referenceVariants(selectedExistingEntity(item)!)" :key="variant.id" :value="variant.id">
+                    {{ variant.name }}{{ variant.is_default ? '（默认）' : '' }}
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div v-else-if="matchingAssets(item).length" class="rounded-lg border border-warning/25 bg-warning-bg/30 p-3 space-y-3">
+              <p class="text-xs text-warning">发现名称相近资产，请先看已有图再决定是否重新生成：</p>
+              <div v-for="asset in matchingAssets(item).slice(0, 3)" :key="asset.id" class="flex items-center gap-3">
+                <img
+                  v-if="previewFiles(asset)[0]?.public_url"
+                  :src="previewFiles(asset)[0].public_url"
+                  class="w-14 h-14 rounded-lg border border-line object-cover bg-bg-elevated"
+                  :alt="asset.display_name"
+                />
+                <div v-else class="w-14 h-14 rounded-lg border border-line bg-bg-elevated" />
+                <div class="flex-1 min-w-0">
+                  <p class="text-sm text-ink-primary truncate">{{ asset.display_name }}</p>
+                  <div class="mt-1.5 flex gap-2">
+                    <button class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'reuse')">直接使用</button>
+                    <button class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'new_variant')">做新变体</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -213,7 +261,7 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import { artDesignApi } from '@/api/artDesign'
 import { assetCatalogApi } from '@/api/assetCatalog'
 import { tasksApi } from '@/api/tasks'
-import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity } from '@/types'
+import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity, AssetCatalogFile } from '@/types'
 
 const route = useRoute()
 const projectId = computed(() => String(route.params.id ?? ''))
@@ -319,6 +367,32 @@ function matchingAssets(item: ArtDesignItem) {
   return catalogByType(item.type).filter((asset) => likelySame(item, asset))
 }
 
+function selectedExistingEntity(item: ArtDesignItem) {
+  return catalog.value.find((asset) => asset.id === item.existing_entity_id)
+}
+
+function previewFiles(asset: AssetCatalogEntity) {
+  return asset.files.filter((file) => file.file_type === 'image' && file.status === 'approved' && Boolean(file.public_url)).slice(0, 4)
+}
+
+function fileVariantLabel(asset: AssetCatalogEntity, file: AssetCatalogFile) {
+  return asset.variants.find((variant) => variant.id === file.variant_id)?.name ?? '默认图片'
+}
+
+function referenceVariants(asset: AssetCatalogEntity) {
+  return asset.variants.filter((variant) => asset.files.some((file) =>
+    file.variant_id === variant.id && file.file_type === 'image' && file.status === 'approved'
+  ))
+}
+
+async function chooseExisting(item: ArtDesignItem, asset: AssetCatalogEntity, nextDecision: 'reuse' | 'new_variant') {
+  item.decision = nextDecision
+  item.existing_entity_id = asset.id
+  item.existing_variant_id = undefined
+  selectedIds.value.delete(item.id)
+  await saveItem(item)
+}
+
 function statusLabel(item: ArtDesignItem) {
   if (item.status === 'submitted') return item.decision === 'reuse' ? '已关联资产' : '已入库'
   if (item.status === 'generating') return '生成中'
@@ -387,6 +461,7 @@ async function saveItem(item: ArtDesignItem) {
       prompt: item.prompt,
       decision: item.decision,
       existing_entity_id: item.existing_entity_id ?? '',
+      existing_variant_id: item.existing_variant_id ?? '',
     })
     replaceItem(updated)
   } finally {
@@ -395,9 +470,17 @@ async function saveItem(item: ArtDesignItem) {
 }
 
 async function decisionChanged(item: ArtDesignItem) {
-  if (item.decision !== 'reuse' && item.decision !== 'new_variant') item.existing_entity_id = undefined
+  if (item.decision !== 'reuse' && item.decision !== 'new_variant') {
+    item.existing_entity_id = undefined
+    item.existing_variant_id = undefined
+  }
   selectedIds.value.delete(item.id)
   await saveItem(item)
+}
+
+function existingEntityChanged(item: ArtDesignItem) {
+  // 中文说明：换了资产实体后，旧实体的变体不能继续作为生成参考。
+  item.existing_variant_id = undefined
 }
 
 function toggleSelected(item: ArtDesignItem) {

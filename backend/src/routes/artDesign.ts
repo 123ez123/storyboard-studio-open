@@ -210,6 +210,22 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
     if (request.body.type !== undefined && !nextType) {
       return reply.code(400).send({ error: 'INVALID_TYPE', message: '资产类型不正确' })
     }
+    const nextExistingEntityId = request.body.existing_entity_id === undefined
+      ? current.existing_entity_id
+      : request.body.existing_entity_id.trim() || undefined
+    const nextExistingVariantId = request.body.existing_variant_id === undefined
+      ? current.existing_variant_id
+      : request.body.existing_variant_id.trim() || undefined
+    if (nextDecision === 'reuse' || nextDecision === 'new_variant') {
+      const existing = nextExistingEntityId ? getAssetEntity(nextExistingEntityId) : null
+      if (existing && existing.type !== (nextType ?? current.type)) {
+        return reply.code(400).send({ error: 'INVALID_EXISTING_ENTITY', message: '选择的已有资产类型不一致' })
+      }
+      // 中文说明：参考变体必须来自同一个已有资产，不能把其他角色的旧图误带进生成。
+      if (nextExistingVariantId && (!existing || !existing.variants.some((variant) => variant.id === nextExistingVariantId))) {
+        return reply.code(400).send({ error: 'INVALID_EXISTING_VARIANT', message: '选择的参考变体不属于当前资产' })
+      }
+    }
     const item = await updateArtDesignItem(request.params.id, request.params.itemId, {
       type: nextType,
       name: request.body.name,
@@ -218,8 +234,8 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
       prompt: request.body.prompt,
       decision: nextDecision,
       status: selectedStatus ?? decisionStatus(nextDecision, current.versions.length > 0),
-      existing_entity_id: request.body.existing_entity_id,
-      existing_variant_id: request.body.existing_variant_id,
+      existing_entity_id: nextExistingEntityId,
+      existing_variant_id: nextExistingVariantId,
       selected_version: request.body.selected_version,
     })
     broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })

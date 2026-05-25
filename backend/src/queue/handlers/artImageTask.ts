@@ -44,7 +44,10 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
   const references: GenerateReferenceImage[] = []
   if (item.decision === 'new_variant' && item.existing_entity_id) {
     const existing = getAssetEntity(item.existing_entity_id)
-    const sourceFile = existing?.files.find((file) => file.status === 'approved' && file.file_type === 'image')
+    // 中文说明：美术选了具体旧变体时，优先用该变体的图作为身份参考；没有选择时再回退到默认图片。
+    const sourceFile = existing?.files.find((file) => file.variant_id === item.existing_variant_id && file.status === 'approved' && file.file_type === 'image')
+      ?? existing?.files.find((file) => file.variant_id === existing.default_variant_id && file.status === 'approved' && file.file_type === 'image')
+      ?? existing?.files.find((file) => file.status === 'approved' && file.file_type === 'image')
       ?? existing?.files.find((file) => file.file_type === 'image')
     if (sourceFile) {
       const buffer = await fs.readFile(sourceFile.file_path)
