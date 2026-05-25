@@ -1,0 +1,99 @@
+import { config } from '../../config.js'
+import fs from 'fs/promises'
+import { generateImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
+import { readProject } from '../../services/fileSystem.js'
+import { readArtDesignBoard, saveArtDesignVersion } from '../../services/artDesignStore.js'
+import { getAssetEntity } from '../../services/assetCatalogDb.js'
+import type { GenerateImageBody } from '../../types/index.js'
+import type { TaskWorkerHandler } from '../worker.js'
+
+interface ArtImageTaskPayload {
+  projectId: string
+  itemId: string
+  body: GenerateImageBody
+}
+
+function textCapableModel(requested?: string) {
+  const model = (requested ?? config.image.model).trim().toLowerCase()
+  const configuredPlato = config.platoAI.model.trim().toLowerCase()
+  const needsImage = (value: string) => (
+    value === 'h' ||
+    value.startsWith('nano-banana') ||
+    value === 'rh-image-v2' ||
+    value === 'rh-image-v2-official' ||
+    value === 'rh-image-pro' ||
+    value === 'rh-image-pro-official' ||
+    value === 'rh-image-g-2' ||
+    value === 'rh-image-g-1.5-official'
+  )
+  if (model === 'plato_ai' && needsImage(configuredPlato)) return 'gpt-image-2'
+  if (needsImage(model)) return model.startsWith('rh-') ? 'rh-image-x-official' : 'gpt-image-2'
+  return requested
+}
+
+export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, reportProgress, signal }) => {
+  const payload = task.payload as ArtImageTaskPayload
+  if (!payload?.projectId || !payload?.itemId) throw new Error('无效的美术生成任务参数')
+
+  const board = await readArtDesignBoard(payload.projectId)
+  const item = board.items.find((candidate) => candidate.id === payload.itemId)
+  if (!item) throw new Error('美术卡片不存在')
+  const project = await readProject(payload.projectId)
+  const prompt = payload.body.prompt?.trim() || item.prompt
+  if (!prompt) throw new Error('美术提示词不能为空')
+  const references: GenerateReferenceImage[] = []
+  if (item.decision === 'new_variant' && item.existing_entity_id) {
+    const existing = getAssetEntity(item.existing_entity_id)
+    const sourceFile = existing?.files.find((file) => file.status === 'approved' && file.file_type === 'image')
+      ?? existing?.files.find((file) => file.file_type === 'image')
+    if (sourceFile) {
+      const buffer = await fs.readFile(sourceFile.file_path)
+      const mime = sourceFile.original_name.toLowerCase().endsWith('.jpg') || sourceFile.original_name.toLowerCase().endsWith('.jpeg')
+        ? 'image/jpeg'
+        : 'image/png'
+      references.push({
+        id: sourceFile.id,
+        name: existing?.display_name ?? item.name,
+        type: item.type,
+        mime,
+        filename: sourceFile.original_name,
+        buffer,
+        data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+      })
+    }
+  }
+
+  await reportProgress(20)
+  if (signal.aborted) throw new Error('TASK_CANCELLED')
+
+  // 中文说明：制作现有资产的新变体时自动携带旧图，避免角色换装后脸型和造型完全漂移。
+  // 全新资产第一张通常没有参考图。若用户选的是只支持图生图的模型，
+  // 这里切换到可文字起稿的同系列入口，避免生成任务因为缺参考图直接失败。
+  const result = await generateImage({
+    prompt,
+    width: payload.body.width ?? project.settings.image_width,
+    height: payload.body.height ?? project.settings.image_height,
+    size: payload.body.size,
+    imageSize: payload.body.imageSize,
+    aspectRatio: payload.body.aspectRatio,
+    seed: payload.body.seed,
+    steps: payload.body.steps,
+    cfg_scale: payload.body.cfg_scale,
+    model: references.length > 0 ? payload.body.model : textCapableModel(payload.body.model),
+    reference_mode: 'full',
+    reference_images: references,
+    signal,
+  }, `美术资产 ${item.name}`)
+
+  await reportProgress(78)
+  if (signal.aborted) throw new Error('TASK_CANCELLED')
+
+  const saved = await saveArtDesignVersion(payload.projectId, payload.itemId, result.buffer, {
+    model: result.model,
+    prompt,
+    width: result.width,
+    height: result.height,
+  })
+  await reportProgress(100, { item_id: item.id, version: saved.version.version })
+  return { item_id: item.id, version: saved.version.version }
+}

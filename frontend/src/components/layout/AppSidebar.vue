@@ -74,6 +74,22 @@
       </svg>
     </button>
 
+    <!-- 美术制作独立于分镜；草稿只有美术和管理员能看到，确认入库后分镜才能使用。 -->
+    <router-link
+      v-if="navigationProjectId && auth.canManageAssets"
+      :to="`/project/${navigationProjectId}/art-design`"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.name === 'ArtDesign' }"
+      aria-label="美术制作"
+      data-tooltip="美术制作"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 20a8 8 0 100-16 7 7 0 00-1 13.93c.8.16 1.5-.45 1.5-1.27v-.31c0-.75.6-1.35 1.35-1.35H15a5 5 0 005-5c0-3.31-3.58-6-8-6"/>
+        <circle cx="7.5" cy="10" r="1" fill="currentColor"/>
+        <circle cx="10" cy="7" r="1" fill="currentColor"/>
+      </svg>
+    </router-link>
+
     <!-- 弹性空间 -->
     <div class="flex-1" />
 

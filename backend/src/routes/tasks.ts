@@ -8,6 +8,8 @@ import { readShot } from '../services/fileSystem.js'
 
 async function canOperateTask(user: AuthUser, task: { projectId: string; shotId?: string }) {
   if (user.role === 'admin') return true
+  // 中文说明：美术生成任务没有 shotId，只属于美术工作台；美术可以查看和处理这类任务。
+  if (!task.shotId && user.role === 'asset_artist') return true
   if (!task.shotId) return false
   try {
     const shot = await readShot(task.projectId, task.shotId)

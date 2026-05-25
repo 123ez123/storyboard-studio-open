@@ -107,6 +107,7 @@ function getTaskTitle(task: TaskRecord) {
   const shotLabel = shot?.description || task.shotId || '未命名镜头'
   if (task.type === 'image.generate') return `出图 · ${shotLabel}`
   if (task.type === 'image.inpaint') return `局部重绘 · ${shotLabel}`
+  if (task.type === 'art.image.generate') return '美术资产生成'
   return `视频生成 · ${shotLabel}`
 }
 

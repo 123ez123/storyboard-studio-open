@@ -317,6 +317,47 @@ export interface GlobalEntities {
   props: Prop[]
 }
 
+export type ArtDesignType = 'character' | 'scene' | 'prop'
+export type ArtDesignDecision = 'pending' | 'reuse' | 'new_asset' | 'new_variant' | 'removed'
+export type ArtDesignStatus = 'pending_review' | 'ready_to_generate' | 'generating' | 'generated' | 'selected' | 'submitted' | 'removed'
+
+export interface ArtDesignVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  model: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface ArtDesignItem {
+  id: string
+  type: ArtDesignType
+  name: string
+  description: string
+  variant_name: string
+  prompt: string
+  decision: ArtDesignDecision
+  status: ArtDesignStatus
+  existing_entity_id?: string
+  existing_variant_id?: string
+  selected_version?: number
+  submitted_entity_id?: string
+  submitted_file_id?: string
+  versions: ArtDesignVersion[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ArtDesignBoard {
+  project_id: string
+  source_script: string
+  items: ArtDesignItem[]
+  updated_at: string
+}
+
 export interface ApiError {
   error: string
   message: string

@@ -1,0 +1,226 @@
+import fs from 'fs/promises'
+import path from 'path'
+import { nanoid } from 'nanoid'
+import { config } from '../config.js'
+import type {
+  ArtDesignBoard,
+  ArtDesignDecision,
+  ArtDesignItem,
+  ArtDesignStatus,
+  ArtDesignType,
+  ArtDesignVersion,
+} from '../types/index.js'
+import { withWriteLock } from './writeQueue.js'
+
+const PROJECTS_DIR = config.projectsDir.replace(/\//g, path.sep)
+
+function artRoot(projectId: string) {
+  return path.join(PROJECTS_DIR, projectId, '_art_design')
+}
+
+function boardPath(projectId: string) {
+  return path.join(artRoot(projectId), 'board.json')
+}
+
+function itemDir(projectId: string, itemId: string) {
+  return path.join(artRoot(projectId), itemId)
+}
+
+async function ensureDir(dir: string) {
+  await fs.mkdir(dir, { recursive: true })
+}
+
+async function atomicWriteJson(filePath: string, data: unknown) {
+  await ensureDir(path.dirname(filePath))
+  const temporary = `${filePath}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    await fs.writeFile(temporary, JSON.stringify(data, null, 2), 'utf-8')
+    await fs.rename(temporary, filePath)
+  } catch (error) {
+    try { await fs.rm(temporary, { force: true }) } catch {}
+    throw error
+  }
+}
+
+function emptyBoard(projectId: string): ArtDesignBoard {
+  return {
+    project_id: projectId,
+    source_script: '',
+    items: [],
+    updated_at: new Date().toISOString(),
+  }
+}
+
+export async function readArtDesignBoard(projectId: string) {
+  try {
+    const raw = await fs.readFile(boardPath(projectId), 'utf-8')
+    return JSON.parse(raw) as ArtDesignBoard
+  } catch {
+    return emptyBoard(projectId)
+  }
+}
+
+async function mutateArtDesignBoard<T>(projectId: string, action: (board: ArtDesignBoard) => Promise<T> | T) {
+  return withWriteLock(boardPath(projectId), async () => {
+    const board = await readArtDesignBoard(projectId)
+    const result = await action(board)
+    board.updated_at = new Date().toISOString()
+    await atomicWriteJson(boardPath(projectId), board)
+    return result
+  })
+}
+
+export async function writeArtDesignBoard(board: ArtDesignBoard) {
+  board.updated_at = new Date().toISOString()
+  await withWriteLock(boardPath(board.project_id), () => atomicWriteJson(boardPath(board.project_id), board))
+  return board
+}
+
+function normalizeName(value: string) {
+  return value.toLowerCase().replace(/[\s"'“”‘’【】[\]{}()（）:：,，.。_\-—/\\|]+/g, '').trim()
+}
+
+function assetPrompt(type: ArtDesignType, name: string, description: string) {
+  const subject = description.trim() || `${name}的造型与关键特征`
+  if (type === 'character') {
+    return `3D动画角色设定图，角色“${name}”，${subject}。全身正面视图为主，姿态自然，造型稳定，服装与面部特征清晰，中性纯色背景，无文字无水印，便于后续分镜保持角色一致性。`
+  }
+  if (type === 'scene') {
+    return `3D动画场景概念设定图，场景“${name}”，${subject}。空镜展示完整空间结构、主要出入口、关键陈设与光线氛围，无人物，无文字无水印，便于后续分镜统一环境。`
+  }
+  return `3D动画道具设定图，道具“${name}”，${subject}。单个物体完整展示，三分之四视角，轮廓、材质、颜色和关键细节清晰，干净中性背景，无文字无水印。`
+}
+
+export function buildExtractedArtItems(input: {
+  characters: Array<{ name: string; description: string }>
+  scenes: Array<{ name: string; description: string }>
+  props: Array<{ name: string; description?: string }>
+}) {
+  const create = (type: ArtDesignType, name: string, description: string): ArtDesignItem => {
+    const timestamp = new Date().toISOString()
+    return {
+      id: `art_${nanoid(12)}`,
+      type,
+      name: name.trim(),
+      description: description?.trim() ?? '',
+      variant_name: '默认',
+      prompt: assetPrompt(type, name.trim(), description?.trim() ?? ''),
+      decision: 'pending',
+      status: 'pending_review',
+      versions: [],
+      created_at: timestamp,
+      updated_at: timestamp,
+    }
+  }
+  return [
+    ...input.characters.map((item) => create('character', item.name, item.description)),
+    ...input.scenes.map((item) => create('scene', item.name, item.description)),
+    ...input.props.map((item) => create('prop', item.name, item.description ?? '')),
+  ]
+}
+
+export function mergeExtractedArtItems(board: ArtDesignBoard, extracted: ArtDesignItem[], script: string) {
+  const existing = new Map(
+    board.items.map((item) => [`${item.type}:${normalizeName(item.name)}`, item])
+  )
+  const merged = extracted.map((item) => existing.get(`${item.type}:${normalizeName(item.name)}`) ?? item)
+  return {
+    ...board,
+    source_script: script,
+    // 中文说明：重新提取时保留用户已编辑的同名卡片，只移除剧本中已不存在的未提交项。
+    // 已入库卡片仍保留在记录中，避免丢掉本项目的美术来源追踪。
+    items: [
+      ...merged,
+      ...board.items.filter((item) => item.status === 'submitted' && !merged.some((candidate) => candidate.id === item.id)),
+    ],
+  }
+}
+
+export async function updateArtDesignItem(
+  projectId: string,
+  itemId: string,
+  patch: Partial<Pick<ArtDesignItem,
+    'type' | 'name' | 'description' | 'variant_name' | 'prompt' | 'decision' |
+    'status' | 'existing_entity_id' | 'existing_variant_id' | 'selected_version' |
+    'submitted_entity_id' | 'submitted_file_id'
+  >>
+) {
+  return mutateArtDesignBoard(projectId, (board) => {
+    const index = board.items.findIndex((item) => item.id === itemId)
+    if (index < 0) return null
+    const current = board.items[index]
+    const next: ArtDesignItem = {
+      ...current,
+      ...patch,
+      name: patch.name?.trim() || current.name,
+      prompt: patch.prompt?.trim() || current.prompt,
+      description: patch.description === undefined ? current.description : patch.description.trim(),
+      variant_name: patch.variant_name === undefined ? current.variant_name : patch.variant_name.trim(),
+      updated_at: new Date().toISOString(),
+    }
+    board.items[index] = next
+    return next
+  })
+}
+
+function detectImageExtension(buffer: Buffer) {
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png'
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpg'
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp'
+  return 'png'
+}
+
+export async function saveArtDesignVersion(projectId: string, itemId: string, image: Buffer, meta: {
+  model: string
+  prompt: string
+  width?: number
+  height?: number
+}) {
+  return mutateArtDesignBoard(projectId, async (board) => {
+    const item = board.items.find((candidate) => candidate.id === itemId)
+    if (!item) throw new Error('美术卡片不存在')
+    const nextVersion = item.versions.length ? Math.max(...item.versions.map((version) => version.version)) + 1 : 1
+    const filename = `v${String(nextVersion).padStart(3, '0')}.${detectImageExtension(image)}`
+    await ensureDir(itemDir(projectId, itemId))
+    await fs.writeFile(path.join(itemDir(projectId, itemId), filename), image)
+    const version: ArtDesignVersion = {
+      version: nextVersion,
+      filename,
+      public_url: `/images/${projectId}/_art_design/${itemId}/${filename}`,
+      generated_at: new Date().toISOString(),
+      model: meta.model,
+      prompt: meta.prompt,
+      width: meta.width,
+      height: meta.height,
+    }
+    item.versions.push(version)
+    item.status = 'generated'
+    item.updated_at = new Date().toISOString()
+    return { item, version }
+  })
+}
+
+export async function resolveArtDesignVersionPath(projectId: string, itemId: string, versionNumber: number) {
+  const board = await readArtDesignBoard(projectId)
+  const item = board.items.find((candidate) => candidate.id === itemId)
+  const version = item?.versions.find((candidate) => candidate.version === versionNumber)
+  if (!item || !version) throw new Error('未找到选中的美术版本')
+  const baseDir = path.resolve(itemDir(projectId, itemId))
+  const filePath = path.resolve(path.join(baseDir, version.filename))
+  const relative = path.relative(baseDir, filePath)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('美术文件路径不正确')
+  await fs.access(filePath)
+  return { item, version, filePath }
+}
+
+export function isGeneratableDecision(decision: ArtDesignDecision) {
+  return decision === 'new_asset' || decision === 'new_variant'
+}
+
+export function decisionStatus(decision: ArtDesignDecision, hasVersions: boolean): ArtDesignStatus {
+  if (decision === 'removed') return 'removed'
+  // 中文说明：选择已有资产只是待确认，点击“确认使用已有资产”后才会真正提交。
+  if (decision === 'reuse') return 'pending_review'
+  if (hasVersions) return 'generated'
+  return decision === 'pending' ? 'pending_review' : 'ready_to_generate'
+}

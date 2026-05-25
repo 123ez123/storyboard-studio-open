@@ -24,11 +24,13 @@ import { backupsRoutes } from './routes/backups.js'
 import { assetCatalogRoutes, managedAssetPublicRoot } from './routes/assetCatalog.js'
 import { editingExportRoutes } from './routes/editingExport.js'
 import { blenderRoutes } from './routes/blender.js'
+import { artDesignRoutes } from './routes/artDesign.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { configureTaskWorker, registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
 import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handlers/imageTasks.js'
 import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
+import { handleArtImageGenerateTask } from './queue/handlers/artImageTask.js'
 import { migrateToGlobalPool } from './services/migrationService.js'
 import { broadcastLog, addLogClient } from './services/logStream.js'
 import { initializeAuthDb } from './services/authDb.js'
@@ -117,6 +119,7 @@ fastify.addHook('onError', (_request, _reply, error, done) => {
 registerTaskHandler('image.generate', handleImageGenerateTask)
 registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
+registerTaskHandler('art.image.generate', handleArtImageGenerateTask)
 const taskBootstrap = await bootstrapTaskQueue()
 const systemSettings = readSystemSettings()
 configureTaskWorker({
@@ -194,6 +197,7 @@ await fastify.register(
     await app.register(assetCatalogRoutes)
     await app.register(editingExportRoutes)
     await app.register(blenderRoutes)
+    await app.register(artDesignRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {

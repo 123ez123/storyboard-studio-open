@@ -1,0 +1,316 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import fs from 'fs/promises'
+import path from 'path'
+import { nanoid } from 'nanoid'
+import { analyzeScript } from '../services/scriptParser.js'
+import * as fsService from '../services/fileSystem.js'
+import {
+  buildExtractedArtItems,
+  decisionStatus,
+  isGeneratableDecision,
+  mergeExtractedArtItems,
+  readArtDesignBoard,
+  resolveArtDesignVersionPath,
+  updateArtDesignItem,
+  writeArtDesignBoard,
+} from '../services/artDesignStore.js'
+import {
+  createAssetEntity,
+  createAssetFileRecord,
+  createAssetVariant,
+  getAssetEntity,
+} from '../services/assetCatalogDb.js'
+import { managedAssetPublicRoot } from './assetCatalog.js'
+import { requireAuthUser } from '../services/authRequest.js'
+import type { AuthUser } from '../services/authDb.js'
+import type { ArtDesignDecision, ArtDesignStatus, ArtDesignType, GenerateImageBody } from '../types/index.js'
+import { enqueueTask } from '../queue/queue.js'
+import { recordSystemLog } from '../services/systemLog.js'
+import { broadcast } from '../services/sse.js'
+
+function requireArtDesigner(request: FastifyRequest, reply: FastifyReply) {
+  const user = requireAuthUser(request, reply)
+  if (!user) return null
+  if (user.role !== 'admin' && user.role !== 'asset_artist') {
+    reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或美术可以制作美术资产' })
+    return null
+  }
+  return user
+}
+
+function artType(value: unknown): ArtDesignType | undefined {
+  return value === 'character' || value === 'scene' || value === 'prop' ? value : undefined
+}
+
+function decision(value: unknown): ArtDesignDecision | undefined {
+  return value === 'pending' || value === 'reuse' || value === 'new_asset' ||
+    value === 'new_variant' || value === 'removed' ? value : undefined
+}
+
+function status(value: unknown): ArtDesignStatus | undefined {
+  return value === 'pending_review' || value === 'ready_to_generate' || value === 'generating' ||
+    value === 'generated' || value === 'selected' || value === 'submitted' || value === 'removed'
+    ? value
+    : undefined
+}
+
+async function enqueueArtGeneration(projectId: string, itemId: string, body: GenerateImageBody) {
+  const board = await readArtDesignBoard(projectId)
+  const item = board.items.find((candidate) => candidate.id === itemId)
+  if (!item) throw new Error('ART_ITEM_NOT_FOUND')
+  if (!isGeneratableDecision(item.decision)) throw new Error('ART_ITEM_NOT_CONFIRMED')
+  if (!item.prompt.trim()) throw new Error('ART_PROMPT_REQUIRED')
+  // 中文说明：排队和执行中的状态由任务队列显示。不要提前把卡片永久写成“生成中”，
+  // 否则外部模型失败后用户会看到一张无法恢复的卡片；只有成功产出图片才写回版本状态。
+  return enqueueTask({
+    type: 'art.image.generate',
+    projectId,
+    payload: {
+      projectId,
+      itemId,
+      body: { ...body, prompt: body.prompt?.trim() || item.prompt },
+    },
+  })
+}
+
+function cleanFilename(name: string) {
+  return name.replace(/[^\w.-]+/g, '_').slice(0, 90) || 'asset.png'
+}
+
+async function submitItem(projectId: string, itemId: string, user: AuthUser) {
+  const board = await readArtDesignBoard(projectId)
+  const item = board.items.find((candidate) => candidate.id === itemId)
+  if (!item) throw new Error('ART_ITEM_NOT_FOUND')
+  if (item.status === 'submitted' && item.submitted_entity_id) {
+    return getAssetEntity(item.submitted_entity_id)
+  }
+  if (item.decision === 'reuse') {
+    if (!item.existing_entity_id || !getAssetEntity(item.existing_entity_id)) throw new Error('EXISTING_ENTITY_REQUIRED')
+    await updateArtDesignItem(projectId, item.id, {
+      status: 'submitted',
+      submitted_entity_id: item.existing_entity_id,
+    })
+    return getAssetEntity(item.existing_entity_id)
+  }
+  if (!isGeneratableDecision(item.decision)) throw new Error('ART_ITEM_NOT_CONFIRMED')
+  if (!item.selected_version) throw new Error('SELECTED_VERSION_REQUIRED')
+
+  let entity = item.decision === 'new_variant' && item.existing_entity_id
+    ? getAssetEntity(item.existing_entity_id)
+    : null
+  if (item.decision === 'new_variant' && !entity) throw new Error('EXISTING_ENTITY_REQUIRED')
+  if (!entity) {
+    entity = createAssetEntity({
+      type: item.type,
+      display_name: item.name,
+      description: item.description,
+      created_by: user.id,
+    })
+  }
+
+  const variantName = item.variant_name.trim() || '默认'
+  const variant = item.decision === 'new_variant' || variantName
+    ? createAssetVariant({
+        entity_id: entity.id,
+        name: variantName,
+        variant_type: 'default',
+        description: item.description,
+        is_default: item.decision === 'new_asset',
+        created_by: user.id,
+      })
+    : undefined
+
+  const selected = await resolveArtDesignVersionPath(projectId, item.id, item.selected_version)
+  const targetDir = path.join(managedAssetPublicRoot(), entity.type, entity.id)
+  await fs.mkdir(targetDir, { recursive: true })
+  const filename = `art_${nanoid(8)}_${cleanFilename(selected.version.filename)}`
+  const targetPath = path.join(targetDir, filename)
+  await fs.copyFile(selected.filePath, targetPath)
+  const file = createAssetFileRecord({
+    entity_id: entity.id,
+    variant_id: variant?.id,
+    file_type: 'image',
+    file_path: targetPath,
+    public_url: `/managed-assets/${entity.type}/${entity.id}/${filename}`,
+    original_name: selected.version.filename,
+    display_name: `${item.name}_${variantName}`,
+    note: `由项目美术设计单提交。project:${projectId};art_item:${item.id};art_version:${selected.version.version}`,
+    uploaded_by: user.id,
+  })
+  await updateArtDesignItem(projectId, item.id, {
+    status: 'submitted',
+    submitted_entity_id: entity.id,
+    submitted_file_id: file.id,
+  })
+  return getAssetEntity(entity.id)
+}
+
+export async function artDesignRoutes(fastify: FastifyInstance) {
+  fastify.get<{ Params: { id: string } }>('/projects/:id/art-design', async (request, reply) => {
+    if (!requireArtDesigner(request, reply)) return reply
+    try {
+      await fsService.readProject(request.params.id)
+      return readArtDesignBoard(request.params.id)
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
+    }
+  })
+
+  fastify.post<{ Params: { id: string }; Body: { script?: string; style_preset?: string } }>(
+    '/projects/:id/art-design/extract',
+    async (request, reply) => {
+      const user = requireArtDesigner(request, reply)
+      if (!user) return reply
+      const project = await fsService.readProject(request.params.id)
+      const script = request.body?.script?.trim() || project.script.trim()
+      if (!script) return reply.code(400).send({ error: 'SCRIPT_REQUIRED', message: '当前项目还没有剧本，请先在分镜页录入剧本' })
+      const analysis = await analyzeScript(script, request.body?.style_preset ?? project.settings.style_preset)
+      const current = await readArtDesignBoard(project.id)
+      const board = mergeExtractedArtItems(current, buildExtractedArtItems(analysis), script)
+      await writeArtDesignBoard(board)
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'asset',
+        action: 'extract_art_design',
+        result: 'success',
+        project_id: project.id,
+        message: '提取美术设计清单成功',
+        cn_message: `${user.name} 从剧本提取了 ${board.items.length} 个美术项目。`,
+      })
+      broadcast('art-design:updated', { project_id: project.id })
+      return board
+    }
+  )
+
+  fastify.patch<{
+    Params: { id: string; itemId: string }
+    Body: {
+      type?: string
+      name?: string
+      description?: string
+      variant_name?: string
+      prompt?: string
+      decision?: string
+      status?: string
+      existing_entity_id?: string
+      existing_variant_id?: string
+      selected_version?: number
+    }
+  }>('/projects/:id/art-design/items/:itemId', async (request, reply) => {
+    if (!requireArtDesigner(request, reply)) return reply
+    const current = (await readArtDesignBoard(request.params.id)).items.find((item) => item.id === request.params.itemId)
+    if (!current) return reply.code(404).send({ error: 'NOT_FOUND', message: '美术卡片不存在' })
+    const nextDecision = request.body.decision === undefined ? current.decision : decision(request.body.decision)
+    if (!nextDecision) return reply.code(400).send({ error: 'INVALID_DECISION', message: '处理方式不正确' })
+    const selectedStatus = request.body.status === undefined ? undefined : status(request.body.status)
+    if (request.body.status !== undefined && !selectedStatus) return reply.code(400).send({ error: 'INVALID_STATUS', message: '状态不正确' })
+    const nextType = request.body.type === undefined ? undefined : artType(request.body.type)
+    if (request.body.type !== undefined && !nextType) {
+      return reply.code(400).send({ error: 'INVALID_TYPE', message: '资产类型不正确' })
+    }
+    const item = await updateArtDesignItem(request.params.id, request.params.itemId, {
+      type: nextType,
+      name: request.body.name,
+      description: request.body.description,
+      variant_name: request.body.variant_name,
+      prompt: request.body.prompt,
+      decision: nextDecision,
+      status: selectedStatus ?? decisionStatus(nextDecision, current.versions.length > 0),
+      existing_entity_id: request.body.existing_entity_id,
+      existing_variant_id: request.body.existing_variant_id,
+      selected_version: request.body.selected_version,
+    })
+    broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
+    return { item }
+  })
+
+  fastify.post<{ Params: { id: string; itemId: string }; Body: GenerateImageBody }>(
+    '/projects/:id/art-design/items/:itemId/generate',
+    async (request, reply) => {
+      const user = requireArtDesigner(request, reply)
+      if (!user) return reply
+      try {
+        const task = await enqueueArtGeneration(request.params.id, request.params.itemId, request.body ?? {})
+        return reply.code(202).send({ taskId: task.id, status: task.status })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '提交生成失败'
+        return reply.code(400).send({ error: message, message: message === 'ART_ITEM_NOT_CONFIRMED' ? '请先确认该卡片需要新生成或制作新变体' : message })
+      }
+    }
+  )
+
+  fastify.post<{ Params: { id: string }; Body: { item_ids?: string[]; model?: string; imageSize?: string; aspectRatio?: GenerateImageBody['aspectRatio'] } }>(
+    '/projects/:id/art-design/generate-batch',
+    async (request, reply) => {
+      const user = requireArtDesigner(request, reply)
+      if (!user) return reply
+      const ids = Array.from(new Set(request.body?.item_ids ?? []))
+      if (!ids.length) return reply.code(400).send({ error: 'NO_ITEMS', message: '请先勾选要生成的美术卡片' })
+      const board = await readArtDesignBoard(request.params.id)
+      const hasUnconfirmedItem = ids.some((itemId) => {
+        const item = board.items.find((candidate) => candidate.id === itemId)
+        return !item || !isGeneratableDecision(item.decision) || !item.prompt.trim()
+      })
+      // 中文说明：先整批检查，防止只提交了前半批任务后才发现重复资产未确认。
+      if (hasUnconfirmedItem) {
+        return reply.code(400).send({ error: 'ITEM_NOT_READY', message: '批量生成中包含尚未人工确认的卡片' })
+      }
+      const tasks = []
+      for (const itemId of ids) {
+        try {
+          tasks.push(await enqueueArtGeneration(request.params.id, itemId, request.body ?? {}))
+        } catch {
+          return reply.code(400).send({ error: 'ITEM_NOT_READY', message: '批量生成中包含尚未人工确认的卡片' })
+        }
+      }
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'generation',
+        action: 'enqueue_art_batch',
+        result: 'running',
+        project_id: request.params.id,
+        message: '美术批量生成任务已提交',
+        cn_message: `${user.name} 提交了 ${tasks.length} 个美术资产生成任务。`,
+      })
+      return reply.code(202).send({ tasks: tasks.map((task) => ({ taskId: task.id, status: task.status })) })
+    }
+  )
+
+  fastify.post<{ Params: { id: string; itemId: string } }>(
+    '/projects/:id/art-design/items/:itemId/submit',
+    async (request, reply) => {
+      const user = requireArtDesigner(request, reply)
+      if (!user) return reply
+      try {
+        const entity = await submitItem(request.params.id, request.params.itemId, user)
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'asset',
+          action: 'submit_art_asset',
+          result: 'success',
+          project_id: request.params.id,
+          message: '美术设计提交资产库成功',
+          cn_message: `${user.name} 将美术设计结果提交到了资产库。`,
+          detail: { item_id: request.params.itemId, entity_id: entity?.id },
+        })
+        broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
+        return { entity, item: (await readArtDesignBoard(request.params.id)).items.find((item) => item.id === request.params.itemId) }
+      } catch (error) {
+        const code = error instanceof Error ? error.message : 'SUBMIT_FAILED'
+        const messages: Record<string, string> = {
+          ART_ITEM_NOT_FOUND: '美术卡片不存在',
+          EXISTING_ENTITY_REQUIRED: '请选择要关联的现有资产',
+          SELECTED_VERSION_REQUIRED: '请先选择一张满意的生成图片',
+          ART_ITEM_NOT_CONFIRMED: '请先确认该卡片的处理方式',
+        }
+        return reply.code(400).send({ error: code, message: messages[code] ?? '提交资产库失败' })
+      }
+    }
+  )
+}

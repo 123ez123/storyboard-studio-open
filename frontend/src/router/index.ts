@@ -56,6 +56,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/ShotEditView.vue'),
     props: true,
   },
+  {
+    path: '/project/:id/art-design',
+    name: 'ArtDesign',
+    component: () => import('@/views/ArtDesignView.vue'),
+    props: true,
+    meta: { assetManager: true },
+  },
 ]
 
 const router = createRouter({
