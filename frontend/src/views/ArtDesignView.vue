@@ -5,7 +5,7 @@
         <button class="btn-secondary text-xs px-3 py-1.5" :disabled="loading || extracting" @click="loadData">
           刷新
         </button>
-        <button class="btn-primary text-xs px-3 py-1.5" :disabled="extracting" @click="extractFromScript">
+        <button v-if="canEditArt" class="btn-primary text-xs px-3 py-1.5" :disabled="extracting" @click="extractFromScript">
           {{ extracting ? '提取中...' : '从当前剧本提取' }}
         </button>
       </template>
@@ -14,18 +14,19 @@
     <main class="max-w-[1700px] mx-auto px-6 py-6 space-y-5">
       <section class="card p-4 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 class="text-sm font-semibold text-ink-primary">美术资产草稿工作台</h2>
-          <p class="mt-1 text-xs text-ink-muted">先核对重复资产和提示词，只对明确需要制作的卡片生成；提交入库后分镜才会看到素材。</p>
+          <h2 class="text-sm font-semibold text-ink-primary">{{ canEditArt ? '美术资产草稿工作台' : '导演美术审核台' }}</h2>
+          <p class="mt-1 text-xs text-ink-muted">美术提交审核后由导演确认；只有导演通过的正式资产，后续分镜生产才可使用。</p>
         </div>
         <div class="flex flex-wrap gap-2 text-xs">
           <span class="rounded-full bg-bg-elevated border border-line px-3 py-1">总计 {{ items.length }}</span>
           <span class="rounded-full bg-warning-bg text-warning border border-warning/20 px-3 py-1">待核对 {{ countStatus('pending') }}</span>
           <span class="rounded-full bg-brand-50 text-brand-400 border border-brand-500/20 px-3 py-1">待生成 {{ eligibleItems.length }}</span>
-          <span class="rounded-full bg-success-bg text-success border border-success/20 px-3 py-1">已入库 {{ countSubmitted }}</span>
+          <span class="rounded-full bg-warning-bg text-warning border border-warning/20 px-3 py-1">待导演审核 {{ countInReview }}</span>
+          <span class="rounded-full bg-success-bg text-success border border-success/20 px-3 py-1">已发布 {{ countSubmitted }}</span>
         </div>
       </section>
 
-      <section v-if="items.length" class="card p-4 flex flex-wrap items-end gap-3">
+      <section v-if="items.length && canEditArt" class="card p-4 flex flex-wrap items-end gap-3">
         <div>
           <label class="label">资产类型</label>
           <select v-model="filterType" class="input text-sm min-w-28">
@@ -89,6 +90,7 @@
         <article v-for="item in visibleItems" :key="item.id" class="card p-4 space-y-4" :class="item.status === 'removed' ? 'opacity-60' : ''">
           <div class="flex items-start gap-3">
             <input
+              v-if="canEditArt"
               type="checkbox"
               class="mt-1 accent-brand-500"
               :checked="selectedIds.has(item.id)"
@@ -97,12 +99,12 @@
               @change="toggleSelected(item)"
             />
             <div class="flex-1 grid grid-cols-[7rem_1fr] gap-2">
-              <select v-model="item.type" class="input text-sm" :disabled="isSubmitted(item)">
+              <select v-model="item.type" class="input text-sm" :disabled="itemReadOnly(item)">
                 <option value="character">人物</option>
                 <option value="scene">场景</option>
                 <option value="prop">道具</option>
               </select>
-              <input v-model="item.name" class="input text-sm font-medium" :disabled="isSubmitted(item)" placeholder="资产名称" />
+              <input v-model="item.name" class="input text-sm font-medium" :disabled="itemReadOnly(item)" placeholder="资产名称" />
             </div>
             <span class="rounded-full border px-2.5 py-1 text-xs shrink-0" :class="statusClass(item)">
               {{ statusLabel(item) }}
@@ -112,18 +114,18 @@
           <div class="grid sm:grid-cols-[1fr_9rem] gap-3">
             <div>
               <label class="label">剧本提取描述，可修改</label>
-              <textarea v-model="item.description" class="input min-h-[68px] text-sm" :disabled="isSubmitted(item)" placeholder="人物外形、场景结构或道具特点" />
+              <textarea v-model="item.description" class="input min-h-[68px] text-sm" :disabled="itemReadOnly(item)" placeholder="人物外形、场景结构或道具特点" />
             </div>
             <div>
               <label class="label">状态/变体</label>
-              <input v-model="item.variant_name" class="input text-sm" :disabled="isSubmitted(item)" placeholder="默认 / 夜晚 / 战斗服" />
+              <input v-model="item.variant_name" class="input text-sm" :disabled="itemReadOnly(item)" placeholder="默认 / 夜晚 / 战斗服" />
             </div>
           </div>
 
           <div class="rounded-lg border border-line bg-bg-elevated/50 p-3 space-y-3">
             <label class="label">生成前人工确认</label>
             <div class="grid md:grid-cols-[10.5rem_1fr] gap-2">
-              <select v-model="item.decision" class="input text-sm" :disabled="isSubmitted(item)" @change="decisionChanged(item)">
+              <select v-model="item.decision" class="input text-sm" :disabled="itemReadOnly(item)" @change="decisionChanged(item)">
                 <option value="pending">待核对</option>
                 <option value="reuse">使用已有资产</option>
                 <option value="new_variant">为已有资产做新变体</option>
@@ -134,7 +136,7 @@
                 v-if="item.decision === 'reuse' || item.decision === 'new_variant'"
                 v-model="item.existing_entity_id"
                 class="input text-sm"
-                :disabled="isSubmitted(item)"
+                :disabled="itemReadOnly(item)"
                 @change="existingEntityChanged(item)"
               >
                 <option value="">选择资产库中的资产...</option>
@@ -165,7 +167,7 @@
               <p v-else class="text-xs text-ink-muted">该资产暂时没有可预览的已审核图片。</p>
               <div v-if="item.decision === 'new_variant' && referenceVariants(selectedExistingEntity(item)!).length">
                 <label class="label">选择本次生成参考的已有变体</label>
-                <select v-model="item.existing_variant_id" class="input text-sm">
+                <select v-model="item.existing_variant_id" class="input text-sm" :disabled="itemReadOnly(item)">
                   <option value="">自动选择默认/最新可用图</option>
                   <option v-for="variant in referenceVariants(selectedExistingEntity(item)!)" :key="variant.id" :value="variant.id">
                     {{ variant.name }}{{ variant.is_default ? '（默认）' : '' }}
@@ -187,8 +189,8 @@
                 <div class="flex-1 min-w-0">
                   <p class="text-sm text-ink-primary truncate">{{ asset.display_name }}</p>
                   <div class="mt-1.5 flex gap-2">
-                    <button class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'reuse')">直接使用</button>
-                    <button class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'new_variant')">做新变体</button>
+                    <button v-if="canEditArt" class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'reuse')">直接使用</button>
+                    <button v-if="canEditArt" class="btn-secondary text-xs px-2 py-1" @click="chooseExisting(item, asset, 'new_variant')">做新变体</button>
                   </div>
                 </div>
               </div>
@@ -197,11 +199,11 @@
 
           <div>
             <label class="label">美术生成提示词，可修改后测试</label>
-            <textarea v-model="item.prompt" class="input min-h-[108px] text-sm leading-relaxed" :disabled="isSubmitted(item)" />
+            <textarea v-model="item.prompt" class="input min-h-[108px] text-sm leading-relaxed" :disabled="itemReadOnly(item)" />
           </div>
 
-          <div class="flex flex-wrap gap-2">
-            <button class="btn-secondary text-sm" :disabled="savingIds.has(item.id) || isSubmitted(item)" @click="saveItem(item)">
+          <div v-if="canEditArt" class="flex flex-wrap gap-2">
+            <button class="btn-secondary text-sm" :disabled="savingIds.has(item.id) || itemReadOnly(item)" @click="saveItem(item)">
               {{ savingIds.has(item.id) ? '保存中...' : '保存修改' }}
             </button>
             <button
@@ -212,12 +214,12 @@
               {{ generatingIds.has(item.id) || item.status === 'generating' ? '生成中...' : '测试生成' }}
             </button>
             <button
-              v-if="item.decision === 'reuse' && !isSubmitted(item)"
+              v-if="item.decision === 'reuse' && !itemReadOnly(item)"
               class="btn-primary text-sm"
               :disabled="!item.existing_entity_id"
-              @click="submitToCatalog(item)"
+              @click="submitForReview(item)"
             >
-              确认使用已有资产
+              提交导演确认
             </button>
           </div>
 
@@ -225,12 +227,12 @@
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs text-ink-muted">测试/生成结果，选择满意图后入库</span>
               <button
-                v-if="!isSubmitted(item)"
+                v-if="canEditArt && !itemReadOnly(item)"
                 class="btn-primary text-xs px-3 py-1.5"
                 :disabled="!item.selected_version || submittingIds.has(item.id)"
-                @click="submitToCatalog(item)"
+                @click="submitForReview(item)"
               >
-                {{ submittingIds.has(item.id) ? '入库中...' : '提交资产库' }}
+                {{ submittingIds.has(item.id) ? '提交中...' : '提交导演审核' }}
               </button>
             </div>
             <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -239,7 +241,7 @@
                 :key="version.version"
                 class="relative overflow-hidden rounded-lg border bg-bg-elevated aspect-square"
                 :class="item.selected_version === version.version ? 'border-brand-500 ring-1 ring-brand-500/50' : 'border-line'"
-                :disabled="isSubmitted(item)"
+                :disabled="itemReadOnly(item)"
                 @click="selectVersion(item, version.version)"
               >
                 <img :src="version.public_url" class="w-full h-full object-cover" :alt="`${item.name} v${version.version}`" />
@@ -247,6 +249,22 @@
                 <span v-if="item.selected_version === version.version" class="absolute right-1 top-1 rounded bg-brand-500 text-white text-[10px] px-1.5 py-0.5">已选</span>
               </button>
             </div>
+          </div>
+
+          <div v-if="item.status === 'review' || item.status === 'changes_requested' || item.status === 'submitted'" class="rounded-lg border border-line bg-bg-elevated/50 p-3 space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-sm font-medium text-ink-primary">导演审核</span>
+              <span class="text-xs text-ink-muted">{{ item.reviewer_name ? `审核人：${item.reviewer_name}` : '等待导演处理' }}</span>
+            </div>
+            <p v-if="item.review_note" class="text-sm text-ink-secondary whitespace-pre-wrap">意见：{{ item.review_note }}</p>
+            <div v-if="item.status === 'review' && canReviewArt" class="space-y-2">
+              <textarea v-model="reviewNotes[item.id]" class="input min-h-[64px] text-sm" placeholder="通过可选填备注；退回修改时必须填写意见" />
+              <div class="flex gap-2">
+                <button class="btn-primary text-sm" :disabled="reviewingIds.has(item.id)" @click="reviewItem(item, 'approve')">导演通过并发布</button>
+                <button class="btn-secondary text-sm" :disabled="reviewingIds.has(item.id)" @click="reviewItem(item, 'changes_requested')">退回修改</button>
+              </div>
+            </div>
+            <p v-else-if="item.status === 'review'" class="text-xs text-warning">已提交导演审核，审核期间不可继续修改。</p>
           </div>
         </article>
       </section>
@@ -261,9 +279,11 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import { artDesignApi } from '@/api/artDesign'
 import { assetCatalogApi } from '@/api/assetCatalog'
 import { tasksApi } from '@/api/tasks'
+import { useAuthStore } from '@/stores/authStore'
 import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity, AssetCatalogFile } from '@/types'
 
 const route = useRoute()
+const auth = useAuthStore()
 const projectId = computed(() => String(route.params.id ?? ''))
 const board = ref<ArtDesignBoard | null>(null)
 const catalog = ref<AssetCatalogEntity[]>([])
@@ -275,6 +295,8 @@ const selectedIds = ref(new Set<string>())
 const savingIds = ref(new Set<string>())
 const generatingIds = ref(new Set<string>())
 const submittingIds = ref(new Set<string>())
+const reviewingIds = ref(new Set<string>())
+const reviewNotes = reactive<Record<string, string>>({})
 const trackedTasks = ref(new Map<string, string>())
 const message = ref('')
 const error = ref('')
@@ -324,6 +346,9 @@ const eligibleItems = computed(() => items.value.filter(canGenerate))
 const selectedEligibleIds = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id)).map((item) => item.id))
 const allEligibleSelected = computed(() => eligibleItems.value.length > 0 && selectedEligibleIds.value.length === eligibleItems.value.length)
 const countSubmitted = computed(() => items.value.filter((item) => item.status === 'submitted').length)
+const countInReview = computed(() => items.value.filter((item) => item.status === 'review').length)
+const canEditArt = computed(() => auth.canManageAssets)
+const canReviewArt = computed(() => auth.canReviewShots)
 const selectedModelDesc = computed(() => ART_IMAGE_MODELS.find((item) => item.value === generateOptions.model)?.desc ?? '')
 const modelNeedsReference = computed(() => REFERENCE_MODEL_VALUES.has(generateOptions.model))
 const usesResolution = computed(() => RESOLUTION_MODEL_VALUES.has(generateOptions.model))
@@ -340,8 +365,12 @@ function isSubmitted(item: ArtDesignItem) {
   return item.status === 'submitted'
 }
 
+function itemReadOnly(item: ArtDesignItem) {
+  return !canEditArt.value || item.status === 'review' || isSubmitted(item)
+}
+
 function canGenerate(item: ArtDesignItem) {
-  return !isSubmitted(item) && (item.decision === 'new_asset' || item.decision === 'new_variant') &&
+  return canEditArt.value && !itemReadOnly(item) && (item.decision === 'new_asset' || item.decision === 'new_variant') &&
     (item.decision !== 'new_variant' || Boolean(item.existing_entity_id))
 }
 
@@ -394,7 +423,9 @@ async function chooseExisting(item: ArtDesignItem, asset: AssetCatalogEntity, ne
 }
 
 function statusLabel(item: ArtDesignItem) {
-  if (item.status === 'submitted') return item.decision === 'reuse' ? '已关联资产' : '已入库'
+  if (item.status === 'submitted') return item.decision === 'reuse' ? '导演已确认' : '导演通过/已发布'
+  if (item.status === 'review') return '待导演审核'
+  if (item.status === 'changes_requested') return '导演退回修改'
   if (item.status === 'generating') return '生成中'
   if (item.status === 'selected') return '已选图'
   if (item.versions.length) return '待选图'
@@ -406,6 +437,8 @@ function statusLabel(item: ArtDesignItem) {
 
 function statusClass(item: ArtDesignItem) {
   if (item.status === 'submitted') return 'border-success/30 bg-success-bg text-success'
+  if (item.status === 'review') return 'border-warning/30 bg-warning-bg text-warning'
+  if (item.status === 'changes_requested') return 'border-danger/30 bg-danger-bg text-danger'
   if (item.status === 'generating') return 'border-brand-500/30 bg-brand-50 text-brand-400'
   if (item.versions.length || item.status === 'selected') return 'border-warning/30 bg-warning-bg text-warning'
   return 'border-line bg-bg-elevated text-ink-secondary'
@@ -539,21 +572,39 @@ async function selectVersion(item: ArtDesignItem, version: number) {
   replaceItem(updated)
 }
 
-async function submitToCatalog(item: ArtDesignItem) {
+async function submitForReview(item: ArtDesignItem) {
   submittingIds.value.add(item.id)
   error.value = ''
   try {
     await saveItem(item)
-    const result = await artDesignApi.submit(projectId.value, item.id)
+    const result = await artDesignApi.submitReview(projectId.value, item.id)
     replaceItem(result.item)
-    catalog.value = await assetCatalogApi.listEntities()
     message.value = item.decision === 'reuse'
-      ? `${item.name} 已确认使用资产库现有资产。`
-      : `${item.name} 已提交资产库，分镜表格现在可以选择它。`
+      ? `${item.name} 已提交导演确认，导演通过后本项目才会采用该已有资产。`
+      : `${item.name} 已提交导演审核，通过后才会发布到正式资产库。`
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '提交资产库失败'
+    error.value = reason instanceof Error ? reason.message : '提交导演审核失败'
   } finally {
     submittingIds.value.delete(item.id)
+  }
+}
+
+async function reviewItem(item: ArtDesignItem, action: 'approve' | 'changes_requested') {
+  reviewingIds.value.add(item.id)
+  error.value = ''
+  try {
+    const result = await artDesignApi.review(projectId.value, item.id, action, reviewNotes[item.id])
+    replaceItem(result.item)
+    if (action === 'approve') {
+      catalog.value = await assetCatalogApi.listEntities()
+      message.value = `${item.name} 已由导演审核通过，并发布到正式资产库。`
+    } else {
+      message.value = `${item.name} 已退回美术修改。`
+    }
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '导演审核操作失败'
+  } finally {
+    reviewingIds.value.delete(item.id)
   }
 }
 

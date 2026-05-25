@@ -38,6 +38,26 @@ function requireArtDesigner(request: FastifyRequest, reply: FastifyReply) {
   return user
 }
 
+function requireArtViewer(request: FastifyRequest, reply: FastifyReply) {
+  const user = requireAuthUser(request, reply)
+  if (!user) return null
+  if (user.role !== 'admin' && user.role !== 'asset_artist' && user.role !== 'director') {
+    reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员、美术或导演可以查看美术流程' })
+    return null
+  }
+  return user
+}
+
+function requireArtReviewer(request: FastifyRequest, reply: FastifyReply) {
+  const user = requireAuthUser(request, reply)
+  if (!user) return null
+  if (user.role !== 'admin' && user.role !== 'director') {
+    reply.code(403).send({ error: 'FORBIDDEN', message: '只有导演可以审核美术资产' })
+    return null
+  }
+  return user
+}
+
 function artType(value: unknown): ArtDesignType | undefined {
   return value === 'character' || value === 'scene' || value === 'prop' ? value : undefined
 }
@@ -49,7 +69,8 @@ function decision(value: unknown): ArtDesignDecision | undefined {
 
 function status(value: unknown): ArtDesignStatus | undefined {
   return value === 'pending_review' || value === 'ready_to_generate' || value === 'generating' ||
-    value === 'generated' || value === 'selected' || value === 'submitted' || value === 'removed'
+    value === 'generated' || value === 'selected' || value === 'review' || value === 'changes_requested' ||
+    value === 'submitted' || value === 'removed'
     ? value
     : undefined
 }
@@ -59,6 +80,7 @@ async function enqueueArtGeneration(projectId: string, itemId: string, body: Gen
   const item = board.items.find((candidate) => candidate.id === itemId)
   if (!item) throw new Error('ART_ITEM_NOT_FOUND')
   if (!isGeneratableDecision(item.decision)) throw new Error('ART_ITEM_NOT_CONFIRMED')
+  if (item.status === 'review' || item.status === 'submitted') throw new Error('ART_ITEM_LOCKED_FOR_REVIEW')
   if (!item.prompt.trim()) throw new Error('ART_PROMPT_REQUIRED')
   // 中文说明：排队和执行中的状态由任务队列显示。不要提前把卡片永久写成“生成中”，
   // 否则外部模型失败后用户会看到一张无法恢复的卡片；只有成功产出图片才写回版本状态。
@@ -77,7 +99,7 @@ function cleanFilename(name: string) {
   return name.replace(/[^\w.-]+/g, '_').slice(0, 90) || 'asset.png'
 }
 
-async function submitItem(projectId: string, itemId: string, user: AuthUser) {
+async function publishApprovedItem(projectId: string, itemId: string, user: AuthUser) {
   const board = await readArtDesignBoard(projectId)
   const item = board.items.find((candidate) => candidate.id === itemId)
   if (!item) throw new Error('ART_ITEM_NOT_FOUND')
@@ -145,9 +167,32 @@ async function submitItem(projectId: string, itemId: string, user: AuthUser) {
   return getAssetEntity(entity.id)
 }
 
+async function submitItemForReview(projectId: string, itemId: string) {
+  const board = await readArtDesignBoard(projectId)
+  const item = board.items.find((candidate) => candidate.id === itemId)
+  if (!item) throw new Error('ART_ITEM_NOT_FOUND')
+  if (item.status === 'submitted') throw new Error('ART_ITEM_ALREADY_SUBMITTED')
+  if (item.status === 'review') throw new Error('ART_ITEM_ALREADY_IN_REVIEW')
+  if (item.decision === 'reuse') {
+    if (!item.existing_entity_id || !getAssetEntity(item.existing_entity_id)) throw new Error('EXISTING_ENTITY_REQUIRED')
+  } else {
+    if (!isGeneratableDecision(item.decision)) throw new Error('ART_ITEM_NOT_CONFIRMED')
+    if (!item.selected_version) throw new Error('SELECTED_VERSION_REQUIRED')
+  }
+  // 中文说明：提交审核阶段只锁定美术选择结果，不复制到正式资产库；导演通过后才正式发布。
+  return updateArtDesignItem(projectId, item.id, {
+    status: 'review',
+    review_submitted_at: new Date().toISOString(),
+    reviewer_id: undefined,
+    reviewer_name: undefined,
+    review_note: undefined,
+    reviewed_at: undefined,
+  })
+}
+
 export async function artDesignRoutes(fastify: FastifyInstance) {
   fastify.get<{ Params: { id: string } }>('/projects/:id/art-design', async (request, reply) => {
-    if (!requireArtDesigner(request, reply)) return reply
+    if (!requireArtViewer(request, reply)) return reply
     try {
       await fsService.readProject(request.params.id)
       return readArtDesignBoard(request.params.id)
@@ -205,7 +250,15 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
     const nextDecision = request.body.decision === undefined ? current.decision : decision(request.body.decision)
     if (!nextDecision) return reply.code(400).send({ error: 'INVALID_DECISION', message: '处理方式不正确' })
     const selectedStatus = request.body.status === undefined ? undefined : status(request.body.status)
-    if (request.body.status !== undefined && !selectedStatus) return reply.code(400).send({ error: 'INVALID_STATUS', message: '状态不正确' })
+    if (request.body.status !== undefined && selectedStatus !== 'selected') {
+      return reply.code(400).send({ error: 'INVALID_STATUS', message: '美术只能选择待提交审核的图片版本' })
+    }
+    if (current.status === 'review' || current.status === 'submitted') {
+      return reply.code(409).send({ error: 'ART_ITEM_LOCKED_FOR_REVIEW', message: '该卡片已提交审核或已发布，不能继续修改' })
+    }
+    if (selectedStatus === 'selected' && !current.versions.some((version) => version.version === request.body.selected_version)) {
+      return reply.code(400).send({ error: 'INVALID_SELECTED_VERSION', message: '请选择当前卡片已生成的图片版本' })
+    }
     const nextType = request.body.type === undefined ? undefined : artType(request.body.type)
     if (request.body.type !== undefined && !nextType) {
       return reply.code(400).send({ error: 'INVALID_TYPE', message: '资产类型不正确' })
@@ -297,26 +350,26 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
   )
 
   fastify.post<{ Params: { id: string; itemId: string } }>(
-    '/projects/:id/art-design/items/:itemId/submit',
+    '/projects/:id/art-design/items/:itemId/submit-review',
     async (request, reply) => {
       const user = requireArtDesigner(request, reply)
       if (!user) return reply
       try {
-        const entity = await submitItem(request.params.id, request.params.itemId, user)
+        const item = await submitItemForReview(request.params.id, request.params.itemId)
         recordSystemLog({
           request,
           user,
           level: 'info',
-          category: 'asset',
-          action: 'submit_art_asset',
+          category: 'review',
+          action: 'submit_art_review',
           result: 'success',
           project_id: request.params.id,
-          message: '美术设计提交资产库成功',
-          cn_message: `${user.name} 将美术设计结果提交到了资产库。`,
-          detail: { item_id: request.params.itemId, entity_id: entity?.id },
+          message: '美术设计提交导演审核成功',
+          cn_message: `${user.name} 将美术设计结果提交给导演审核。`,
+          detail: { item_id: request.params.itemId },
         })
         broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
-        return { entity, item: (await readArtDesignBoard(request.params.id)).items.find((item) => item.id === request.params.itemId) }
+        return { item }
       } catch (error) {
         const code = error instanceof Error ? error.message : 'SUBMIT_FAILED'
         const messages: Record<string, string> = {
@@ -324,9 +377,75 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
           EXISTING_ENTITY_REQUIRED: '请选择要关联的现有资产',
           SELECTED_VERSION_REQUIRED: '请先选择一张满意的生成图片',
           ART_ITEM_NOT_CONFIRMED: '请先确认该卡片的处理方式',
+          ART_ITEM_ALREADY_SUBMITTED: '该资产已发布，不能重复提交审核',
+          ART_ITEM_ALREADY_IN_REVIEW: '该资产正在等待导演审核',
         }
-        return reply.code(400).send({ error: code, message: messages[code] ?? '提交资产库失败' })
+        return reply.code(400).send({ error: code, message: messages[code] ?? '提交导演审核失败' })
       }
+    }
+  )
+
+  fastify.post<{ Params: { id: string; itemId: string }; Body: { action?: string; note?: string } }>(
+    '/projects/:id/art-design/items/:itemId/review',
+    async (request, reply) => {
+      const reviewer = requireArtReviewer(request, reply)
+      if (!reviewer) return reply
+      const board = await readArtDesignBoard(request.params.id)
+      const item = board.items.find((candidate) => candidate.id === request.params.itemId)
+      if (!item) return reply.code(404).send({ error: 'ART_ITEM_NOT_FOUND', message: '美术卡片不存在' })
+      if (item.status !== 'review') {
+        return reply.code(409).send({ error: 'ART_ITEM_NOT_IN_REVIEW', message: '只有待审核的美术卡片可以审批' })
+      }
+      const note = request.body?.note?.trim() ?? ''
+      if (request.body?.action === 'changes_requested') {
+        if (!note) return reply.code(400).send({ error: 'REVIEW_NOTE_REQUIRED', message: '退回修改时请填写修改意见' })
+        const updated = await updateArtDesignItem(request.params.id, item.id, {
+          status: 'changes_requested',
+          reviewer_id: reviewer.id,
+          reviewer_name: reviewer.name,
+          review_note: note,
+          reviewed_at: new Date().toISOString(),
+        })
+        recordSystemLog({
+          request,
+          user: reviewer,
+          level: 'info',
+          category: 'review',
+          action: 'reject_art_review',
+          result: 'success',
+          project_id: request.params.id,
+          message: '导演退回美术设计修改',
+          cn_message: `${reviewer.name} 退回了美术资产 ${item.name}，需要修改。`,
+          detail: { item_id: item.id, note },
+        })
+        broadcast('art-design:updated', { project_id: request.params.id, item_id: item.id })
+        return { item: updated }
+      }
+      if (request.body?.action !== 'approve') {
+        return reply.code(400).send({ error: 'INVALID_REVIEW_ACTION', message: '请选择通过或退回修改' })
+      }
+      const entity = await publishApprovedItem(request.params.id, item.id, reviewer)
+      const updated = await updateArtDesignItem(request.params.id, item.id, {
+        status: 'submitted',
+        reviewer_id: reviewer.id,
+        reviewer_name: reviewer.name,
+        review_note: note || undefined,
+        reviewed_at: new Date().toISOString(),
+      })
+      recordSystemLog({
+        request,
+        user: reviewer,
+        level: 'info',
+        category: 'review',
+        action: 'approve_art_review',
+        result: 'success',
+        project_id: request.params.id,
+        message: '导演审核通过并发布美术资产',
+        cn_message: `${reviewer.name} 审核通过美术资产 ${item.name}，资产已正式发布。`,
+        detail: { item_id: item.id, entity_id: entity?.id },
+      })
+      broadcast('art-design:updated', { project_id: request.params.id, item_id: item.id })
+      return { entity, item: updated }
     }
   )
 }

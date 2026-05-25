@@ -144,7 +144,7 @@ export interface AssetCatalogEntity {
 
 export type ArtDesignType = 'character' | 'scene' | 'prop'
 export type ArtDesignDecision = 'pending' | 'reuse' | 'new_asset' | 'new_variant' | 'removed'
-export type ArtDesignStatus = 'pending_review' | 'ready_to_generate' | 'generating' | 'generated' | 'selected' | 'submitted' | 'removed'
+export type ArtDesignStatus = 'pending_review' | 'ready_to_generate' | 'generating' | 'generated' | 'selected' | 'review' | 'changes_requested' | 'submitted' | 'removed'
 
 export interface ArtDesignVersion {
   version: number
@@ -171,6 +171,11 @@ export interface ArtDesignItem {
   selected_version?: number
   submitted_entity_id?: string
   submitted_file_id?: string
+  review_submitted_at?: string
+  reviewer_id?: string
+  reviewer_name?: string
+  review_note?: string
+  reviewed_at?: string
   versions: ArtDesignVersion[]
   created_at: string
   updated_at: string

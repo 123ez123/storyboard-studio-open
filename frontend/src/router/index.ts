@@ -42,7 +42,7 @@ const routes: RouteRecordRaw[] = [
     path: '/admin/assets',
     name: 'AssetManagement',
     component: () => import('@/views/AssetManagementView.vue'),
-    meta: { assetManager: true },
+    meta: { admin: true },
   },
   {
     path: '/project/:id',
@@ -61,7 +61,7 @@ const routes: RouteRecordRaw[] = [
     name: 'ArtDesign',
     component: () => import('@/views/ArtDesignView.vue'),
     props: true,
-    meta: { assetManager: true },
+    meta: { artWorkflow: true },
   },
 ]
 
@@ -90,6 +90,10 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.assetManager && !auth.canManageAssets) {
+    return '/'
+  }
+
+  if (to.meta.artWorkflow && !auth.canAccessArtWorkflow) {
     return '/'
   }
 

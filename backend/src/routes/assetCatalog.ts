@@ -22,14 +22,15 @@ import {
 import type { RefAsset } from '../types/index.js'
 
 function canManageAssetCatalog(user: AuthUser) {
-  return user.role === 'admin' || user.role === 'asset_artist'
+  // 中文说明：正式资产必须经过美术流程的导演审核后发布；管理员仅保留数据修复入口。
+  return user.role === 'admin'
 }
 
 function requireAssetManager(request: FastifyRequest, reply: FastifyReply) {
   const user = requireAuthUser(request, reply)
   if (!user) return null
   if (!canManageAssetCatalog(user)) {
-    reply.code(403).send({ error: 'FORBIDDEN', message: '只有管理员或美术可以维护资产库' })
+    reply.code(403).send({ error: 'FORBIDDEN', message: '正式资产请通过美术制作并由导演审核发布，只有管理员可以直接维护资产库' })
     return null
   }
   return user

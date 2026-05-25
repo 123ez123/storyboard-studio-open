@@ -142,7 +142,8 @@ export async function updateArtDesignItem(
   patch: Partial<Pick<ArtDesignItem,
     'type' | 'name' | 'description' | 'variant_name' | 'prompt' | 'decision' |
     'status' | 'existing_entity_id' | 'existing_variant_id' | 'selected_version' |
-    'submitted_entity_id' | 'submitted_file_id'
+    'submitted_entity_id' | 'submitted_file_id' | 'review_submitted_at' | 'reviewer_id' |
+    'reviewer_name' | 'review_note' | 'reviewed_at'
   >>
 ) {
   return mutateArtDesignBoard(projectId, (board) => {

@@ -19,6 +19,7 @@ export const useAuthStore = defineStore('auth', () => {
   const canReviewShots = computed(() => isAdmin.value || isDirector.value)
   const canManageShots = computed(() => isAdmin.value)
   const canManageAssets = computed(() => isAdmin.value || isAssetArtist.value)
+  const canAccessArtWorkflow = computed(() => canManageAssets.value || canReviewShots.value)
 
   function saveToken(nextToken: string) {
     token.value = nextToken
@@ -77,6 +78,7 @@ export const useAuthStore = defineStore('auth', () => {
     canReviewShots,
     canManageShots,
     canManageAssets,
+    canAccessArtWorkflow,
     fetchMe,
     login,
     logout,
