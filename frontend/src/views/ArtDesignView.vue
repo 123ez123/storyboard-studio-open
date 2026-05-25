@@ -306,7 +306,8 @@ const generateOptions = reactive({
   // 中文说明：与当前分镜批量生成的默认选择保持一致，资产变体可以直接复用同一套模型效果。
   model: 'rh-image-g-2',
   imageSize: '2k',
-  aspectRatio: '1:1' as '1:1' | '2:3' | '3:2' | '16:9',
+  // 中文说明：资产设定图默认使用横屏，便于导演在审核和后续分镜阶段统一查看。
+  aspectRatio: '16:9' as '1:1' | '2:3' | '3:2' | '16:9',
 })
 
 const ART_IMAGE_MODELS = [

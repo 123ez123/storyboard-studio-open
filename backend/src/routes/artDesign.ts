@@ -259,7 +259,7 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
     if (selectedStatus === 'selected' && !current.versions.some((version) => version.version === request.body.selected_version)) {
       return reply.code(400).send({ error: 'INVALID_SELECTED_VERSION', message: '请选择当前卡片已生成的图片版本' })
     }
-    const nextType = request.body.type === undefined ? undefined : artType(request.body.type)
+    const nextType = request.body.type === undefined ? current.type : artType(request.body.type)
     if (request.body.type !== undefined && !nextType) {
       return reply.code(400).send({ error: 'INVALID_TYPE', message: '资产类型不正确' })
     }

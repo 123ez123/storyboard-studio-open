@@ -153,6 +153,8 @@ export async function updateArtDesignItem(
     const next: ArtDesignItem = {
       ...current,
       ...patch,
+      // 中文说明：接口可能只保存选图或状态；没有传资产类型时必须保留原类型，避免发布时数据变空。
+      type: patch.type ?? current.type,
       name: patch.name?.trim() || current.name,
       prompt: patch.prompt?.trim() || current.prompt,
       description: patch.description === undefined ? current.description : patch.description.trim(),
