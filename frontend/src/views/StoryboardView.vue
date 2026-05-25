@@ -197,17 +197,12 @@
 
         <!-- 分镜表格视图（已提交，侧边栏切换） -->
         <div v-else-if="store.storyboardViewMode === 'table' && store.hasShotTableDraft" class="space-y-4">
-          <div class="flex items-center justify-between">
-            <div>
-              <h2 class="text-base font-semibold text-ink-primary">分镜表格</h2>
-              <p class="text-xs text-ink-muted mt-0.5">已提交确认，只读查阅</p>
-            </div>
-          </div>
           <ShotTableEditor
             :rows="visibleShotTableRows"
             :characters="store.effectiveCharacters"
             :scenes="store.effectiveScenes"
             :props="store.effectiveProps"
+            compact
             readonly
           />
         </div>

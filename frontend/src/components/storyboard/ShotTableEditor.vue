@@ -1,6 +1,6 @@
 <template>
-  <div v-if="compact && !readonly" class="w-full min-w-0 space-y-4">
-    <div class="rounded-2xl border border-brand-500/30 bg-gradient-to-r from-brand-50/90 to-bg-panel px-5 py-4">
+  <div v-if="compact" class="w-full min-w-0 space-y-4">
+    <div v-if="!readonly" class="rounded-2xl border border-brand-500/30 bg-gradient-to-r from-brand-50/90 to-bg-panel px-5 py-4">
       <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p class="text-xs text-brand-300">下一步</p>
@@ -23,7 +23,12 @@
       </div>
     </div>
 
-    <div class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3">
+    <div v-else class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3">
+      <h2 class="text-base font-semibold text-ink-primary">文字分镜脚本</h2>
+      <p class="mt-1 text-xs text-ink-muted">共 {{ localRows.length }} 个镜头。点击单条的“查看详情”可查看资产绑定和完整提示词。</p>
+    </div>
+
+    <div v-if="!readonly" class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2 text-sm">
           <span class="font-medium text-ink-primary">镜头检查</span>
@@ -56,7 +61,7 @@
     </div>
 
     <div
-      v-if="selectedIds.size > 0"
+      v-if="!readonly && selectedIds.size > 0"
       class="flex flex-wrap items-center gap-2 rounded-xl border border-brand-500/25 bg-brand-50/40 px-4 py-3"
     >
       <span class="mr-2 text-xs font-medium text-brand-300">已选 {{ selectedIds.size }} 条</span>
@@ -84,6 +89,7 @@
       >
         <div class="flex flex-wrap items-start gap-3 px-4 py-3">
           <input
+            v-if="!readonly"
             type="checkbox"
             :checked="selectedIds.has(row.id)"
             class="mt-1 h-3.5 w-3.5 shrink-0 rounded accent-brand-500"
@@ -119,11 +125,11 @@
             </p>
           </div>
           <button class="btn-secondary shrink-0 px-3 py-1.5 text-xs" @click="toggleCompactEditor(row.id)">
-            {{ expandedRowIds.has(row.id) ? '收起编辑' : '展开编辑' }}
+            {{ expandedRowIds.has(row.id) ? (readonly ? '收起详情' : '收起编辑') : (readonly ? '查看详情' : '展开编辑') }}
           </button>
         </div>
 
-        <div v-if="expandedRowIds.has(row.id)" class="grid gap-4 border-t border-line px-4 py-4 lg:grid-cols-3">
+        <div v-if="expandedRowIds.has(row.id) && !readonly" class="grid gap-4 border-t border-line px-4 py-4 lg:grid-cols-3">
           <div class="space-y-3">
             <p class="text-xs font-medium text-ink-secondary">镜头内容</p>
             <input v-model="row.description" class="input w-full text-xs" placeholder="镜头描述" />
@@ -236,10 +242,37 @@
             <textarea v-model="row.video_prompt" class="textarea w-full text-xs" rows="4" placeholder="视频提示词" />
           </div>
         </div>
+        <div v-else-if="expandedRowIds.has(row.id)" class="grid gap-4 border-t border-line px-4 py-4 lg:grid-cols-3">
+          <div class="space-y-2">
+            <p class="text-xs font-medium text-ink-secondary">镜头内容</p>
+            <p class="text-sm text-ink-primary">{{ row.description || '-' }}</p>
+            <p class="text-xs text-ink-secondary">台词：{{ row.dialogue || '-' }}</p>
+            <p class="text-xs text-ink-secondary">场景：{{ getSceneName(row.scene_id) }}</p>
+            <p class="text-xs text-ink-secondary">人物：{{ row.character_bindings.map((binding) => getCharacterName(binding.character_id)).join('、') || '-' }}</p>
+            <p class="text-xs text-ink-secondary">道具：{{ row.prop_ids.map((propId) => getPropName(propId)).join('、') || '-' }}</p>
+          </div>
+          <div class="space-y-2">
+            <p class="text-xs font-medium text-ink-secondary">使用资产</p>
+            <p class="text-xs text-ink-secondary">场景：{{ getAssetEntityName(row.scene_asset_entity_id) }}</p>
+            <p v-for="binding in row.character_bindings" :key="`read-${binding.character_id}`" class="text-xs text-ink-secondary">
+              人物 {{ getCharacterName(binding.character_id) }}：{{ getAssetEntityName(binding.asset_entity_id) }}
+            </p>
+            <p v-for="propId in row.prop_ids" :key="`read-${propId}`" class="text-xs text-ink-secondary">
+              道具 {{ getPropName(propId) }}：{{ getAssetEntityName(row.prop_asset_bindings?.[propId]?.asset_entity_id) }}
+            </p>
+          </div>
+          <div class="space-y-3">
+            <p class="text-xs font-medium text-ink-secondary">生成提示词</p>
+            <p class="whitespace-pre-wrap rounded-lg border border-line bg-bg-elevated px-3 py-2 text-xs leading-5 text-ink-secondary">{{ row.prompt || '-' }}</p>
+            <p v-if="row.video_prompt" class="whitespace-pre-wrap rounded-lg border border-line bg-bg-elevated px-3 py-2 text-xs leading-5 text-ink-muted">
+              视频：{{ row.video_prompt }}
+            </p>
+          </div>
+        </div>
       </div>
     </div>
 
-    <p v-if="compactVisibleRows.length === 0" class="rounded-xl border border-line bg-bg-panel/70 px-4 py-8 text-center text-sm text-ink-muted">
+    <p v-if="!readonly && compactVisibleRows.length === 0" class="rounded-xl border border-line bg-bg-panel/70 px-4 py-8 text-center text-sm text-ink-muted">
       当前没有需要检查的镜头，可以直接生成分镜卡片。
     </p>
   </div>
