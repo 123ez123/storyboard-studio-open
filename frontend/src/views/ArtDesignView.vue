@@ -1,12 +1,12 @@
 <template>
   <div class="min-h-screen pt-11 dot-grid">
-    <AppHeader title="美术资产">
+    <AppHeader :title="pageTitle">
       <template #actions>
         <button class="btn-secondary text-xs px-3 py-1.5" :disabled="loading || extracting" @click="loadData">
           刷新
         </button>
         <button v-if="canOperateArt" class="btn-primary text-xs px-3 py-1.5" :disabled="extracting" @click="extractFromScript">
-          {{ extracting ? '提取中...' : '从剧本提取资产' }}
+          {{ extracting ? '提取中...' : '提取本项目剧本资产' }}
         </button>
       </template>
     </AppHeader>
@@ -17,6 +17,10 @@
           <div>
             <h2 class="text-lg font-semibold text-ink-primary">缺少的资产，直接生成</h2>
             <p class="mt-1 text-sm text-ink-muted">资产库里已有的内容会自动跳过；新图满意后确认入库，分镜即可使用。</p>
+            <p class="mt-2 text-xs text-ink-secondary">
+              当前项目：<span class="font-medium text-ink-primary">{{ currentProject?.title ?? '读取中...' }}</span>
+              <span class="mx-2 text-line">|</span>{{ scriptSourceLabel }}
+            </p>
           </div>
           <div class="flex gap-3 text-sm">
             <div class="rounded-xl bg-brand-50 border border-brand-500/15 px-4 py-2">
@@ -252,13 +256,15 @@ import { useRoute } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import { artDesignApi } from '@/api/artDesign'
 import { assetCatalogApi } from '@/api/assetCatalog'
+import { projectsApi } from '@/api/projects'
 import { tasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/authStore'
-import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity } from '@/types'
+import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity, Project } from '@/types'
 
 const route = useRoute()
 const auth = useAuthStore()
 const projectId = computed(() => String(route.params.id ?? ''))
+const currentProject = ref<Project | null>(null)
 const board = ref<ArtDesignBoard | null>(null)
 const catalog = ref<AssetCatalogEntity[]>([])
 const loading = ref(false)
@@ -310,6 +316,11 @@ const selectedEligibleIds = computed(() => visibleGeneratableItems.value.filter(
 const allVisibleSelected = computed(() => visibleGeneratableItems.value.length > 0 && selectedEligibleIds.value.length === visibleGeneratableItems.value.length)
 const usesResolution = computed(() => RESOLUTION_MODEL_VALUES.has(generateOptions.model))
 const selectedModelDesc = computed(() => ART_IMAGE_MODELS.find((item) => item.value === generateOptions.model)?.desc ?? '')
+const pageTitle = computed(() => currentProject.value ? `${currentProject.value.title} · 美术资产` : '美术资产')
+const scriptSourceLabel = computed(() => {
+  const count = currentProject.value?.script?.trim().length ?? 0
+  return count ? `使用本项目已保存剧本（${count} 字）` : '本项目尚未保存剧本'
+})
 
 function typeLabel(type: ArtDesignType) {
   return type === 'character' ? '人物' : type === 'scene' ? '场景' : '道具'
@@ -382,7 +393,12 @@ async function loadData() {
   loading.value = true
   error.value = ''
   try {
-    const [nextBoard, assets] = await Promise.all([artDesignApi.getBoard(projectId.value), assetCatalogApi.listEntities()])
+    const [project, nextBoard, assets] = await Promise.all([
+      projectsApi.get(projectId.value),
+      artDesignApi.getBoard(projectId.value),
+      assetCatalogApi.listEntities(),
+    ])
+    currentProject.value = project
     board.value = nextBoard
     catalog.value = assets
     preselectNewAssets()
@@ -400,7 +416,7 @@ async function extractFromScript() {
     board.value = await artDesignApi.extract(projectId.value)
     catalog.value = await assetCatalogApi.listEntities()
     preselectNewAssets()
-    message.value = `提取完成：${workItems.value.length} 项等待生成，${skippedItems.value.length} 项已在资产库并自动跳过。`
+    message.value = `${currentProject.value?.title ?? '当前项目'} 提取完成：${workItems.value.length} 项等待生成，${skippedItems.value.length} 项已在资产库并自动跳过。`
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '从剧本提取失败'
   } finally {

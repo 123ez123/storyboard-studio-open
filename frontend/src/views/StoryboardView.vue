@@ -129,7 +129,7 @@
         </div>
 
         <div
-          v-if="assetBindingTotal > 0"
+          v-if="assetBindingTotal > 0 && (store.tableCommitted || !store.hasShotTableDraft)"
           class="rounded-xl border border-line bg-bg-panel/70 px-3 py-2 space-y-2"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -183,12 +183,13 @@
         </div>
 
         <!-- 分镜表格（草稿模式 - 强制显示，不可切换） -->
-        <div v-if="store.hasShotTableDraft && !store.tableCommitted" class="mb-6">
+        <div v-if="store.hasShotTableDraft && !store.tableCommitted" class="mb-6 min-w-0">
           <ShotTableEditor
             :rows="store.shotTableDraft ?? []"
             :characters="store.effectiveCharacters"
             :scenes="store.effectiveScenes"
             :props="store.effectiveProps"
+            compact
             @commit="handleCommitTable"
             @discard="store.setShotTableDraft(null)"
           />

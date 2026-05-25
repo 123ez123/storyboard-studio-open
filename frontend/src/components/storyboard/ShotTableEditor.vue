@@ -1,12 +1,257 @@
 <template>
-  <div class="space-y-4">
+  <div v-if="compact && !readonly" class="w-full min-w-0 space-y-4">
+    <div class="rounded-2xl border border-brand-500/30 bg-gradient-to-r from-brand-50/90 to-bg-panel px-5 py-4">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p class="text-xs text-brand-300">下一步</p>
+          <h2 class="mt-1 text-lg font-semibold text-ink-primary">生成分镜卡片</h2>
+          <p class="mt-1 text-sm text-ink-secondary">
+            共 {{ localRows.length }} 个镜头，资产会自动带入。生成卡片后即可批量生成分镜图。
+          </p>
+        </div>
+        <button
+          class="btn-primary flex items-center gap-2 px-5 py-2.5 text-sm"
+          :disabled="committing"
+          @click="handleCommit"
+        >
+          <svg v-if="committing" class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+          </svg>
+          <span>{{ committing ? '正在生成...' : '生成分镜卡片' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="rounded-xl border border-line bg-bg-panel/70 px-4 py-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <span class="font-medium text-ink-primary">镜头检查</span>
+          <span class="rounded-full border border-success/25 bg-success-bg px-2.5 py-1 text-xs text-success">
+            已就绪 {{ qualitySummary.clean }}
+          </span>
+          <span class="rounded-full border border-warning/25 bg-warning-bg px-2.5 py-1 text-xs text-warning">
+            需检查 {{ qualitySummary.warning }}
+          </span>
+          <span v-if="qualitySummary.blocking > 0" class="rounded-full border border-danger/25 bg-danger-bg px-2.5 py-1 text-xs text-danger">
+            信息缺失 {{ qualitySummary.blocking }}
+          </span>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn-secondary px-3 py-1.5 text-xs" @click="showIssuesOnly = !showIssuesOnly">
+            {{ showIssuesOnly ? '查看全部镜头' : '只看需检查' }}
+          </button>
+          <button class="btn-secondary px-3 py-1.5 text-xs" :disabled="assetLoading" @click="autoBindCatalogForAll">
+            重新匹配资产
+          </button>
+        </div>
+      </div>
+      <p
+        v-if="assetCatalogReady"
+        class="mt-3 text-xs"
+        :class="rowsNeedingAssetReview > 0 ? 'text-warning' : 'text-success'"
+      >
+        {{ assetBindingNotice }}
+      </p>
+    </div>
+
+    <div
+      v-if="selectedIds.size > 0"
+      class="flex flex-wrap items-center gap-2 rounded-xl border border-brand-500/25 bg-brand-50/40 px-4 py-3"
+    >
+      <span class="mr-2 text-xs font-medium text-brand-300">已选 {{ selectedIds.size }} 条</span>
+      <select class="input text-xs" @change="(e) => batchSetScene((e.target as HTMLSelectElement).value)">
+        <option value="">批量设场景</option>
+        <option v-for="scene in scenes" :key="scene.id" :value="scene.id">{{ scene.name }}</option>
+      </select>
+      <select class="input text-xs" @change="(e) => batchAddCharacter((e.target as HTMLSelectElement).value)">
+        <option value="">批量加人物</option>
+        <option v-for="character in characters" :key="character.id" :value="character.id">{{ character.name }}</option>
+      </select>
+      <select class="input text-xs" @change="(e) => batchAddProp((e.target as HTMLSelectElement).value)">
+        <option value="">批量加道具</option>
+        <option v-for="propItem in propOptions" :key="propItem.id" :value="propItem.id">{{ propItem.name }}</option>
+      </select>
+      <button class="text-xs text-ink-muted hover:text-ink-primary" @click="selectedIds.clear()">取消选择</button>
+    </div>
+
+    <div class="space-y-2">
+      <div
+        v-for="row in compactVisibleRows"
+        :key="row.id"
+        class="rounded-xl border bg-bg-panel/75 transition-colors"
+        :class="getRowQuality(row).level === 'clean' ? 'border-line' : 'border-warning/30'"
+      >
+        <div class="flex flex-wrap items-start gap-3 px-4 py-3">
+          <input
+            type="checkbox"
+            :checked="selectedIds.has(row.id)"
+            class="mt-1 h-3.5 w-3.5 shrink-0 rounded accent-brand-500"
+            @change="(e) => toggleSelect(row.id, (e.target as HTMLInputElement).checked)"
+          />
+          <div class="w-10 shrink-0 pt-0.5 font-mono text-xs text-ink-muted">
+            {{ String(row.index).padStart(3, '0') }}
+          </div>
+          <div class="min-w-[220px] flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-medium text-ink-primary">{{ row.description || '未填写镜头描述' }}</p>
+              <span
+                class="rounded-full px-2 py-0.5 text-[11px]"
+                :class="missingCatalogAssetLabels(row).length === 0
+                  ? 'border border-success/25 bg-success-bg text-success'
+                  : 'border border-warning/25 bg-warning-bg text-warning'"
+              >
+                {{ missingCatalogAssetLabels(row).length === 0 ? '资产已就绪' : '缺部分资产' }}
+              </span>
+            </div>
+            <p v-if="row.dialogue" class="mt-1 truncate text-xs text-ink-muted">台词：{{ row.dialogue }}</p>
+            <div class="mt-2 flex flex-wrap gap-1.5 text-xs text-ink-secondary">
+              <span class="rounded bg-bg-elevated px-2 py-1">场景：{{ getSceneName(row.scene_id) }}</span>
+              <span class="rounded bg-bg-elevated px-2 py-1">
+                人物：{{ row.character_bindings.map((binding) => getCharacterName(binding.character_id)).join('、') || '-' }}
+              </span>
+              <span class="rounded bg-bg-elevated px-2 py-1">
+                道具：{{ row.prop_ids.map((propId) => getPropName(propId)).join('、') || '-' }}
+              </span>
+            </div>
+            <p v-if="getRowQuality(row).issues.length > 0" class="mt-2 text-xs text-warning">
+              {{ getRowQuality(row).issues.map((issue) => issue.message).join('；') }}
+            </p>
+          </div>
+          <button class="btn-secondary shrink-0 px-3 py-1.5 text-xs" @click="toggleCompactEditor(row.id)">
+            {{ expandedRowIds.has(row.id) ? '收起编辑' : '展开编辑' }}
+          </button>
+        </div>
+
+        <div v-if="expandedRowIds.has(row.id)" class="grid gap-4 border-t border-line px-4 py-4 lg:grid-cols-3">
+          <div class="space-y-3">
+            <p class="text-xs font-medium text-ink-secondary">镜头内容</p>
+            <input v-model="row.description" class="input w-full text-xs" placeholder="镜头描述" />
+            <input v-model="row.dialogue" class="input w-full text-xs" placeholder="台词" />
+            <select v-model="row.scene_id" class="input w-full text-xs" @change="recalcReferenceIds(row)">
+              <option :value="undefined">选择场景</option>
+              <option v-for="scene in scenes" :key="scene.id" :value="scene.id">{{ scene.name }}</option>
+            </select>
+            <div class="flex flex-wrap gap-1">
+              <span
+                v-for="(binding, bi) in row.character_bindings"
+                :key="binding.character_id"
+                class="flex items-center gap-1 rounded border border-brand-500/30 bg-brand-50 px-2 py-1 text-xs text-brand-400"
+              >
+                {{ getCharacterName(binding.character_id) }}
+                <button class="text-ink-muted hover:text-danger" @click="removeCharacterFromRow(row, bi)">x</button>
+              </span>
+              <select class="input text-xs" @change="(e) => addCharacterToRow(row, (e.target as HTMLSelectElement).value)">
+                <option value="">+ 人物</option>
+                <option v-for="character in availableCharacters(row)" :key="character.id" :value="character.id">{{ character.name }}</option>
+              </select>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              <span
+                v-for="(propId, pi) in row.prop_ids"
+                :key="propId"
+                class="flex items-center gap-1 rounded border border-line bg-bg-elevated px-2 py-1 text-xs text-ink-secondary"
+              >
+                {{ getPropName(propId) }}
+                <button class="text-ink-muted hover:text-danger" @click="removePropFromRow(row, pi)">x</button>
+              </span>
+              <select class="input text-xs" @change="(e) => addPropToRow(row, (e.target as HTMLSelectElement).value)">
+                <option value="">+ 道具</option>
+                <option v-for="propItem in availableProps(row)" :key="propItem.id" :value="propItem.id">{{ propItem.name }}</option>
+              </select>
+            </div>
+            <div v-if="row.character_bindings.length" class="space-y-1">
+              <label
+                v-for="binding in row.character_bindings"
+                :key="`state-${binding.character_id}`"
+                class="grid grid-cols-[5rem_1fr] items-center gap-2 text-[11px] text-ink-muted"
+              >
+                状态：{{ getCharacterName(binding.character_id) }}
+                <select v-model="binding.variant_id" class="input text-xs" @change="recalcReferenceIds(row)">
+                  <option :value="undefined">默认</option>
+                  <option v-for="variant in getCharacterVariants(binding.character_id)" :key="variant.id" :value="variant.id">{{ variant.name }}</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-medium text-ink-secondary">资产绑定</p>
+              <button class="text-xs text-brand-400 hover:text-brand-300" @click="autoBindCatalogForRow(row)">自动补齐</button>
+            </div>
+            <label class="block text-[11px] text-ink-muted">
+              场景资产
+              <div class="mt-1 grid grid-cols-2 gap-2">
+                <select v-model="row.scene_asset_entity_id" class="input w-full text-xs" @change="handleSceneAssetChange(row)">
+                  <option :value="undefined">未绑定</option>
+                  <option v-for="asset in sceneAssets" :key="asset.id" :value="asset.id">{{ asset.display_name }}</option>
+                </select>
+                <select v-model="row.scene_asset_variant_id" class="input w-full text-xs" :disabled="!row.scene_asset_entity_id" @change="syncAssetCatalogFileIds(row)">
+                  <option :value="undefined">默认变体</option>
+                  <option v-for="variant in getAssetVariants(row.scene_asset_entity_id)" :key="variant.id" :value="variant.id">{{ variant.name }}</option>
+                </select>
+              </div>
+            </label>
+            <label v-for="binding in row.character_bindings" :key="`asset-${binding.character_id}`" class="block text-[11px] text-ink-muted">
+              人物资产：{{ getCharacterName(binding.character_id) }}
+              <div class="mt-1 grid grid-cols-2 gap-2">
+                <select v-model="binding.asset_entity_id" class="input w-full text-xs" @change="handleCharacterAssetChange(row, binding)">
+                  <option :value="undefined">未绑定</option>
+                  <option v-for="asset in characterAssets" :key="asset.id" :value="asset.id">{{ asset.display_name }}</option>
+                </select>
+                <select v-model="binding.asset_variant_id" class="input w-full text-xs" :disabled="!binding.asset_entity_id" @change="syncAssetCatalogFileIds(row)">
+                  <option :value="undefined">默认变体</option>
+                  <option v-for="variant in getAssetVariants(binding.asset_entity_id)" :key="variant.id" :value="variant.id">{{ variant.name }}</option>
+                </select>
+              </div>
+            </label>
+            <label v-for="propId in row.prop_ids" :key="`asset-${propId}`" class="block text-[11px] text-ink-muted">
+              道具资产：{{ getPropName(propId) }}
+              <div class="mt-1 grid grid-cols-2 gap-2">
+                <select
+                  :value="readPropAssetBinding(row, propId).asset_entity_id"
+                  class="input w-full text-xs"
+                  @change="(e) => handlePropAssetChange(row, propId, (e.target as HTMLSelectElement).value)"
+                >
+                  <option value="">未绑定</option>
+                  <option v-for="asset in propAssets" :key="asset.id" :value="asset.id">{{ asset.display_name }}</option>
+                </select>
+                <select
+                  :value="readPropAssetBinding(row, propId).asset_variant_id"
+                  class="input w-full text-xs"
+                  :disabled="!readPropAssetBinding(row, propId).asset_entity_id"
+                  @change="(e) => handlePropVariantChange(row, propId, (e.target as HTMLSelectElement).value)"
+                >
+                  <option value="">默认变体</option>
+                  <option v-for="variant in getAssetVariants(readPropAssetBinding(row, propId).asset_entity_id)" :key="variant.id" :value="variant.id">{{ variant.name }}</option>
+                </select>
+              </div>
+            </label>
+          </div>
+
+          <div class="space-y-3">
+            <p class="text-xs font-medium text-ink-secondary">生成提示词</p>
+            <textarea v-model="row.prompt" class="textarea w-full text-xs" rows="6" placeholder="图片提示词" />
+            <textarea v-model="row.video_prompt" class="textarea w-full text-xs" rows="4" placeholder="视频提示词" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p v-if="compactVisibleRows.length === 0" class="rounded-xl border border-line bg-bg-panel/70 px-4 py-8 text-center text-sm text-ink-muted">
+      当前没有需要检查的镜头，可以直接生成分镜卡片。
+    </p>
+  </div>
+
+  <div v-else class="space-y-4">
     <!-- 头部操作栏 -->
     <div class="flex items-center justify-between">
       <div>
         <h2 class="text-base font-semibold text-ink-primary">分镜表格</h2>
         <p class="text-xs text-ink-muted mt-0.5">
           <template v-if="readonly">已提交确认，以下为只读查阅</template>
-          <template v-else>确认人物、场景、道具绑定关系后生成正式分镜卡片</template>
+          <template v-else>系统会优先匹配已入库资产；检查异常项后生成分镜卡片，再批量生图</template>
         </p>
       </div>
       <div v-if="!readonly" class="flex items-center gap-2">
@@ -25,7 +270,7 @@
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
           </svg>
-          <span>确认生成卡片</span>
+          <span>生成分镜卡片 → 批量生图</span>
         </button>
       </div>
     </div>
@@ -88,7 +333,7 @@
             从文本补角色
           </button>
           <button class="btn-secondary text-xs px-3 py-1.5" :disabled="assetLoading" @click="autoBindCatalogForAll">
-            按名称补资产
+            重新自动匹配资产
           </button>
         </div>
       </div>
@@ -107,6 +352,17 @@
           <div class="mt-1 text-lg font-semibold text-danger">{{ qualitySummary.blocking }}</div>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="!readonly && assetCatalogReady"
+      class="rounded-xl border px-4 py-3 text-sm"
+      :class="rowsNeedingAssetReview > 0 ? 'border-warning/25 bg-warning-bg/40 text-warning' : 'border-success/25 bg-success-bg text-success'"
+    >
+      <p class="font-medium">{{ assetBindingNotice }}</p>
+      <p class="mt-1 text-xs text-ink-secondary">
+        自动匹配只是把已入库图片带入对应镜头；无需逐张确认，发现匹配错误时再在表格中手动调整。
+      </p>
     </div>
 
     <!-- 表格 -->
@@ -487,7 +743,7 @@
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
         </svg>
-        <span>确认生成卡片</span>
+        <span>生成分镜卡片 → 批量生图</span>
       </button>
     </div>
   </div>
@@ -504,6 +760,7 @@ const props = defineProps<{
   scenes: Scene[]
   props: Prop[]
   readonly?: boolean
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -514,10 +771,13 @@ const emit = defineEmits<{
 const localRows = ref<ShotTableRow[]>(cloneRows(props.rows))
 const committing = ref(false)
 const selectedIds = reactive(new Set<string>())
+const expandedRowIds = reactive(new Set<string>())
+const showIssuesOnly = ref(false)
 const propOptions = computed(() => props.props)
 const assetEntities = ref<AssetCatalogEntity[]>([])
 const assetLoading = ref(false)
 const assetLoadError = ref('')
+const assetCatalogReady = ref(false)
 
 const sceneAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'scene'))
 const characterAssets = computed(() => assetEntities.value.filter((asset) => asset.type === 'character'))
@@ -571,6 +831,36 @@ const qualitySummary = computed(() => {
   }
 })
 
+const rowsNeedingAssetReview = computed(() =>
+  localRows.value.filter((row) => missingCatalogAssetLabels(row).length > 0).length
+)
+
+const fullyBoundRows = computed(() => localRows.value.length - rowsNeedingAssetReview.value)
+
+const assetBindingNotice = computed(() => {
+  if (rowsNeedingAssetReview.value === 0) {
+    return `已完整匹配 ${fullyBoundRows.value} 条镜头中的资产，可以进入下一步生成分镜卡片。`
+  }
+  if (fullyBoundRows.value > 0) {
+    return `已完整匹配 ${fullyBoundRows.value} 条镜头；仍有 ${rowsNeedingAssetReview.value} 条缺少部分资产，请只检查这些异常项。`
+  }
+  return `已自动填入能够识别的资产，但 ${rowsNeedingAssetReview.value} 条镜头仍缺少部分绑定，请检查黄色异常项。`
+})
+
+const compactVisibleRows = computed(() => (
+  showIssuesOnly.value
+    ? localRows.value.filter((row) => getRowQuality(row).level !== 'clean')
+    : localRows.value
+))
+
+function toggleCompactEditor(rowId: string) {
+  if (expandedRowIds.has(rowId)) {
+    expandedRowIds.delete(rowId)
+  } else {
+    expandedRowIds.add(rowId)
+  }
+}
+
 function getRowQuality(row: ShotTableRow) {
   return rowQualityMap.value.get(row.id) ?? { issues: [], level: 'clean' as const }
 }
@@ -614,8 +904,14 @@ function collectRowIssues(row: ShotTableRow): QualityIssue[] {
   if (row.character_bindings.length > 4) {
     issues.push({ code: 'too_many_characters', label: '角色多', message: '单镜头角色较多，建议确认每个角色都有清晰位置和参考图。', level: 'warning' })
   }
-  if (getAssetBindingStatusForRow(row) === 'unbound') {
-    issues.push({ code: 'asset_unbound', label: '缺资产', message: '这个镜头还没有资产库绑定，批量生成前建议补上。', level: 'warning' })
+  const missingCatalogAssets = missingCatalogAssetLabels(row)
+  if (missingCatalogAssets.length > 0) {
+    issues.push({
+      code: 'asset_unbound',
+      label: '缺资产',
+      message: `仍未匹配：${missingCatalogAssets.join('、')}。批量生成前建议补上。`,
+      level: 'warning',
+    })
   }
   return issues
 }
@@ -668,6 +964,10 @@ function batchAddProp(propId: string) {
 
 watch(() => props.rows, (newRows) => {
   localRows.value = cloneRows(newRows)
+  // 中文说明：项目同步刷新会重新送入草稿数据，需再次把资产库中已有的图片补回当前表格。
+  if (assetCatalogReady.value && !props.readonly) {
+    autoBindNewlyAvailableAssets()
+  }
 }, { deep: true })
 
 onMounted(() => {
@@ -696,6 +996,8 @@ async function loadAssetCatalog() {
   try {
     assetEntities.value = await assetCatalogApi.listEntities()
     localRows.value.forEach((row) => syncAssetCatalogFileIds(row, false))
+    autoBindNewlyAvailableAssets()
+    assetCatalogReady.value = true
   } catch {
     assetLoadError.value = '资产库读取失败，稍后再试'
   } finally {
@@ -827,6 +1129,18 @@ function hasCatalogBinding(row: ShotTableRow) {
   )
 }
 
+function missingCatalogAssetLabels(row: ShotTableRow) {
+  const missing: string[] = []
+  if (row.scene_id && !row.scene_asset_entity_id) missing.push(`场景 ${getSceneName(row.scene_id)}`)
+  for (const binding of row.character_bindings) {
+    if (!binding.asset_entity_id) missing.push(`人物 ${getCharacterName(binding.character_id)}`)
+  }
+  for (const propId of row.prop_ids) {
+    if (!row.prop_asset_bindings?.[propId]?.asset_entity_id) missing.push(`道具 ${getPropName(propId)}`)
+  }
+  return missing
+}
+
 function inferAssetBindingStatus(row: ShotTableRow) {
   return hasCatalogBinding(row) || (row.asset_catalog_file_ids?.length ?? 0) > 0 ? 'auto' : 'unbound'
 }
@@ -844,8 +1158,13 @@ function refreshAssetBindingStatus(row: ShotTableRow) {
     row.asset_binding_note = '当前镜头还没有绑定资产库。'
     return
   }
+  if (missingCatalogAssetLabels(row).length > 0) {
+    row.asset_binding_status = 'needs_review'
+    row.asset_binding_note = '已自动补入部分资产，请检查仍为空的绑定。'
+    return
+  }
   row.asset_binding_status = 'auto'
-  row.asset_binding_note = '绑定内容发生变化，请人工确认。'
+  row.asset_binding_note = '已自动匹配当前镜头所需资产。'
 }
 
 function confirmAssetBinding(row: ShotTableRow) {
@@ -909,6 +1228,14 @@ function autoBindCatalogForAll() {
     autoAddMentionedCharacters(row)
     autoBindCatalogForRow(row)
   })
+}
+
+function autoBindNewlyAvailableAssets() {
+  for (const row of localRows.value) {
+    // 中文说明：一条镜头可能先匹配到人物、后入库场景或道具；每次进入表格都继续补齐空缺项。
+    autoAddMentionedCharacters(row)
+    autoBindCatalogForRow(row)
+  }
 }
 
 function assetBindingStatusLabel(status?: ShotTableRow['asset_binding_status']) {
