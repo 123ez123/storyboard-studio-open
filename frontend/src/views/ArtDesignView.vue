@@ -37,10 +37,18 @@
         </div>
         <div>
           <label class="label">生成模型</label>
-          <select v-model="generateOptions.model" class="input text-sm min-w-40">
-            <option value="gpt-image-2">GP2 文生图</option>
-            <option value="rh-image-x-official">RH X 官方文生图</option>
-            <option value="rh-image-x">RH X 低价文生图</option>
+          <select v-model="generateOptions.model" class="input text-sm min-w-48">
+            <option v-for="model in ART_IMAGE_MODELS" :key="model.value" :value="model.value">
+              {{ model.label }}
+            </option>
+          </select>
+        </div>
+        <div v-if="usesResolution">
+          <label class="label">清晰度</label>
+          <select v-model="generateOptions.imageSize" class="input text-sm min-w-24">
+            <option value="1k">1K</option>
+            <option value="2k">2K</option>
+            <option value="4k">4K</option>
           </select>
         </div>
         <div>
@@ -60,6 +68,10 @@
         <button class="btn-primary text-sm" :disabled="batchSubmitting || selectedEligibleIds.length === 0" @click="batchGenerate">
           {{ batchSubmitting ? '提交中...' : `确认批量生成 (${selectedEligibleIds.length})` }}
         </button>
+        <p class="basis-full text-xs text-ink-muted">{{ selectedModelDesc }}</p>
+        <p v-if="modelNeedsReference" class="basis-full text-xs text-warning">
+          该模型需要参考图：制作已有资产的新变体会沿用此模型；制作全新资产首图时，系统会自动改用文生图模型起稿。
+        </p>
       </section>
 
       <div v-if="message" class="rounded-lg border border-success/25 bg-success-bg px-4 py-3 text-sm text-success">{{ message }}</div>
@@ -221,9 +233,42 @@ const error = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const generateOptions = reactive({
-  model: 'gpt-image-2',
+  // 中文说明：与当前分镜批量生成的默认选择保持一致，资产变体可以直接复用同一套模型效果。
+  model: 'rh-image-g-2',
+  imageSize: '2k',
   aspectRatio: '1:1' as '1:1' | '2:3' | '3:2' | '16:9',
 })
+
+const ART_IMAGE_MODELS = [
+  { value: '', label: '使用后端默认模型', desc: '读取后端 .env 中配置的生图模型。' },
+  { value: 'nano-banana', label: 'Plato Nano', desc: '适合已有参考图的美术变体制作。' },
+  { value: 'gpt-image-2', label: 'Plato GP2', desc: '支持文字直接生成首张设定图。' },
+  { value: 'rh-image-x-official', label: 'RH X 官方', desc: 'RunningHub 文生图官方稳定版。' },
+  { value: 'rh-image-x', label: 'RH X 低价', desc: 'RunningHub 文生图低价版。' },
+  { value: 'rh-image-v2-official', label: 'RH V2 官方', desc: 'RunningHub 图生图官方稳定版，需要参考图。' },
+  { value: 'rh-image-v2', label: 'RH V2 低价', desc: 'RunningHub 图生图低价版，需要参考图。' },
+  { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: 'RunningHub PRO 图生图官方稳定版，需要参考图。' },
+  { value: 'rh-image-pro', label: 'RH PRO 低价', desc: 'RunningHub PRO 图生图低价版，需要参考图。' },
+  { value: 'rh-image-g-2', label: 'RH G-2 低价', desc: '当前分镜默认模型，需要参考图。' },
+  { value: 'rh-image-g-1.5-official', label: 'RH G-1.5 官方', desc: 'RunningHub G-1.5 图生图官方版，需要参考图。' },
+]
+const REFERENCE_MODEL_VALUES = new Set([
+  'nano-banana',
+  'rh-image-v2-official',
+  'rh-image-v2',
+  'rh-image-pro-official',
+  'rh-image-pro',
+  'rh-image-g-2',
+  'rh-image-g-1.5-official',
+])
+const RESOLUTION_MODEL_VALUES = new Set([
+  'nano-banana',
+  'rh-image-v2-official',
+  'rh-image-v2',
+  'rh-image-pro-official',
+  'rh-image-pro',
+  'rh-image-g-2',
+])
 
 const items = computed(() => board.value?.items ?? [])
 const visibleItems = computed(() => filterType.value ? items.value.filter((item) => item.type === filterType.value) : items.value)
@@ -231,6 +276,17 @@ const eligibleItems = computed(() => items.value.filter(canGenerate))
 const selectedEligibleIds = computed(() => eligibleItems.value.filter((item) => selectedIds.value.has(item.id)).map((item) => item.id))
 const allEligibleSelected = computed(() => eligibleItems.value.length > 0 && selectedEligibleIds.value.length === eligibleItems.value.length)
 const countSubmitted = computed(() => items.value.filter((item) => item.status === 'submitted').length)
+const selectedModelDesc = computed(() => ART_IMAGE_MODELS.find((item) => item.value === generateOptions.model)?.desc ?? '')
+const modelNeedsReference = computed(() => REFERENCE_MODEL_VALUES.has(generateOptions.model))
+const usesResolution = computed(() => RESOLUTION_MODEL_VALUES.has(generateOptions.model))
+
+function requestGenerateOptions() {
+  return {
+    model: generateOptions.model || undefined,
+    imageSize: usesResolution.value ? generateOptions.imageSize : undefined,
+    aspectRatio: generateOptions.aspectRatio,
+  }
+}
 
 function isSubmitted(item: ArtDesignItem) {
   return item.status === 'submitted'
@@ -364,7 +420,7 @@ async function testGenerate(item: ArtDesignItem) {
   error.value = ''
   try {
     await saveItem(item)
-    const result = await artDesignApi.generate(projectId.value, item.id, generateOptions)
+    const result = await artDesignApi.generate(projectId.value, item.id, requestGenerateOptions())
     trackedTasks.value.set(result.taskId, item.id)
     message.value = `${item.name} 已提交测试生成，可继续修改提示词后再次测试。`
   } catch (reason) {
@@ -382,7 +438,7 @@ async function batchGenerate() {
       await saveItem(item)
       generatingIds.value.add(item.id)
     }
-    const result = await artDesignApi.generateBatch(projectId.value, selectedEligibleIds.value, generateOptions)
+    const result = await artDesignApi.generateBatch(projectId.value, selectedEligibleIds.value, requestGenerateOptions())
     result.tasks.forEach((task, index) => trackedTasks.value.set(task.taskId, selectedEligibleIds.value[index]))
     message.value = `已提交 ${result.tasks.length} 张确认后的美术卡片进行批量生成。`
   } catch (reason) {
