@@ -137,36 +137,36 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-3">
-      <label class="space-y-1.5">
-        <span class="label">视频模型</span>
-        <select v-model="model" class="input h-11" :disabled="readonly" @change="syncModelLimits">
+    <div class="grid grid-cols-[1.35fr_0.9fr_0.9fr_0.75fr] gap-1.5">
+      <label class="min-w-0">
+        <span class="sr-only">视频模型</span>
+        <select v-model="model" class="input h-10 min-w-0 px-2 text-xs" :disabled="readonly" @change="syncModelLimits">
           <option v-for="item in modelOptions" :key="item.value" :value="item.value">
             {{ item.label }}
           </option>
         </select>
       </label>
-      <label class="space-y-1.5">
-        <span class="label">分辨率</span>
-        <select v-model="resolution" class="input h-11" :disabled="readonly">
+      <label class="min-w-0">
+        <span class="sr-only">分辨率</span>
+        <select v-model="resolution" class="input h-10 min-w-0 px-2 text-xs" :disabled="readonly">
           <option v-for="item in resolutionOptions" :key="item.value" :value="item.value">
             {{ item.label }}
           </option>
         </select>
       </label>
-      <label class="space-y-1.5">
-        <span class="label">画面比例</span>
-        <select v-model="aspectRatio" class="input h-11" :disabled="readonly">
+      <label class="min-w-0">
+        <span class="sr-only">画面比例</span>
+        <select v-model="aspectRatio" class="input h-10 min-w-0 px-2 text-xs" :disabled="readonly">
           <option v-for="item in aspectRatioOptions" :key="item.value" :value="item.value">
             {{ item.label }}
           </option>
         </select>
       </label>
-      <label class="space-y-1.5">
-        <span class="label">时长</span>
-        <select v-model.number="duration" class="input h-11" :disabled="readonly">
+      <label class="min-w-0">
+        <span class="sr-only">时长</span>
+        <select v-model.number="duration" class="input h-10 min-w-0 px-2 text-xs" :disabled="readonly">
           <option v-for="item in durationOptions" :key="item" :value="item">
-            {{ item }} 秒
+            {{ item }}秒
           </option>
         </select>
       </label>
@@ -244,40 +244,40 @@ interface MentionOption {
 const MAX_GLOBAL_REFERENCES = 7
 
 const modelOptions: Array<{ value: VideoGenerateModel; label: string }> = [
-  { value: 'runninghub_video_x', label: 'RH 全能视频 X' },
-  { value: 'runninghub_seedance_20', label: 'RH Seedance 2.0' },
-  { value: 'runninghub_veo_31_fast', label: 'RH Veo 3.1 Fast' },
-  { value: 'runninghub_seedance_15_fast', label: 'RH Seedance 1.5 Pro Fast' },
-  { value: 'runninghub_ltx_23', label: 'RH LTX 2.3' },
+  { value: 'runninghub_video_x', label: '全能 X' },
+  { value: 'runninghub_seedance_20', label: 'Seedance 2.0' },
+  { value: 'runninghub_veo_31_fast', label: 'Veo 3.1' },
+  { value: 'runninghub_seedance_15_fast', label: 'Seedance 1.5' },
+  { value: 'runninghub_ltx_23', label: 'LTX 2.3' },
 ]
 
 const seedance20Ratios: Array<SelectOption<VideoAspectRatio>> = [
-  { value: 'adaptive', label: '自动匹配' },
-  { value: '16:9', label: '16:9 横屏' },
-  { value: '9:16', label: '9:16 竖屏' },
-  { value: '1:1', label: '1:1 方图' },
+  { value: 'adaptive', label: '自动' },
+  { value: '16:9', label: '16:9' },
+  { value: '9:16', label: '9:16' },
+  { value: '1:1', label: '1:1' },
   { value: '4:3', label: '4:3' },
   { value: '3:4', label: '3:4' },
-  { value: '21:9', label: '21:9 宽银幕' },
+  { value: '21:9', label: '21:9' },
 ]
 
 const veoRatios: Array<SelectOption<VideoAspectRatio>> = [
-  { value: '16:9', label: '16:9 横屏' },
-  { value: '9:16', label: '9:16 竖屏' },
+  { value: '16:9', label: '16:9' },
+  { value: '9:16', label: '9:16' },
 ]
 
 const videoXRatios: Array<SelectOption<VideoAspectRatio>> = [
-  { value: '16:9', label: '16:9 横屏' },
-  { value: '9:16', label: '9:16 竖屏' },
-  { value: '1:1', label: '1:1 方图' },
-  { value: '2:3', label: '2:3 竖构图' },
-  { value: '3:2', label: '3:2 横构图' },
+  { value: '16:9', label: '16:9' },
+  { value: '9:16', label: '9:16' },
+  { value: '1:1', label: '1:1' },
+  { value: '2:3', label: '2:3' },
+  { value: '3:2', label: '3:2' },
 ]
 
 const seedance20Resolutions: Array<SelectOption<VideoResolution>> = [
   { value: '480p', label: '480p' },
   { value: '720p', label: '720p' },
-  { value: 'native1080p', label: '原生 1080p' },
+  { value: 'native1080p', label: '原生1080' },
   { value: '1080p', label: '1080p' },
   { value: '2k', label: '2K' },
   { value: '4k', label: '4K' },
