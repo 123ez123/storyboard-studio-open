@@ -63,6 +63,12 @@ const routes: RouteRecordRaw[] = [
     props: true,
     meta: { artWorkflow: true },
   },
+  {
+    path: '/project/:id/nine-grid',
+    name: 'NineGrid',
+    component: () => import('@/views/NineGridView.vue'),
+    props: true,
+  },
 ]
 
 const router = createRouter({

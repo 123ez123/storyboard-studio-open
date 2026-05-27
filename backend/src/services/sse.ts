@@ -12,7 +12,7 @@ export interface TaskBroadcastPayload {
   project_id: string
   shot_id?: string
   status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
-  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate'
   progress: number
   attempts: number
   max_attempts: number

@@ -25,12 +25,14 @@ import { assetCatalogRoutes, managedAssetPublicRoot } from './routes/assetCatalo
 import { editingExportRoutes } from './routes/editingExport.js'
 import { blenderRoutes } from './routes/blender.js'
 import { artDesignRoutes } from './routes/artDesign.js'
+import { nineGridRoutes } from './routes/nineGrid.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
 import { configureTaskWorker, registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
 import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handlers/imageTasks.js'
 import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
 import { handleArtImageGenerateTask } from './queue/handlers/artImageTask.js'
+import { handleNineGridGenerateTask } from './queue/handlers/nineGridTask.js'
 import { migrateToGlobalPool } from './services/migrationService.js'
 import { broadcastLog, addLogClient } from './services/logStream.js'
 import { initializeAuthDb } from './services/authDb.js'
@@ -120,6 +122,7 @@ registerTaskHandler('image.generate', handleImageGenerateTask)
 registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
 registerTaskHandler('art.image.generate', handleArtImageGenerateTask)
+registerTaskHandler('nine-grid.generate', handleNineGridGenerateTask)
 const taskBootstrap = await bootstrapTaskQueue()
 const systemSettings = readSystemSettings()
 configureTaskWorker({
@@ -198,6 +201,7 @@ await fastify.register(
     await app.register(editingExportRoutes)
     await app.register(blenderRoutes)
     await app.register(artDesignRoutes)
+    await app.register(nineGridRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {

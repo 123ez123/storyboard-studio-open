@@ -242,6 +242,7 @@ function assetTypeLabel(type: RefAsset['type']) {
 function materialOptionKey(material: MaterialSource) {
   if (material.kind === 'asset') return `asset-${material.asset_id}`
   if (material.kind === 'asset-catalog-file') return `catalog-${material.file_id}`
+  if (material.kind === 'nine-grid-version') return `nine-grid-${material.group_id}-${material.version}`
   return `shot-version-${material.version}`
 }
 
@@ -271,6 +272,16 @@ function buildMaterialMentionOption(material: MaterialSource): MentionOption | n
         ? `当前卡槽 · ${typeLabel(entity.type)}${shouldShowFileName ? ` · ${fileName}` : ''}`
         : '当前卡槽 · 素材图',
       preview: file?.public_url ?? null,
+      material,
+    }
+  }
+
+  if (material.kind === 'nine-grid-version') {
+    return {
+      key: materialOptionKey(material),
+      label: material.title ?? `九宫格 v${material.version}`,
+      meta: '当前卡槽 · 九宫格参考',
+      preview: material.public_url ?? null,
       material,
     }
   }
@@ -447,6 +458,7 @@ function isSameMaterial(left: MaterialSource, right: MaterialSource) {
   if (left.kind === 'asset' && right.kind === 'asset') return left.asset_id === right.asset_id
   if (left.kind === 'asset-catalog-file' && right.kind === 'asset-catalog-file') return left.file_id === right.file_id
   if (left.kind === 'shot-version' && right.kind === 'shot-version') return left.version === right.version
+  if (left.kind === 'nine-grid-version' && right.kind === 'nine-grid-version') return left.group_id === right.group_id && left.version === right.version
   return false
 }
 

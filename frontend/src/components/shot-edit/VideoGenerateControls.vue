@@ -514,6 +514,7 @@ function slotClass(slot: Exclude<ActiveSlot, null>, active: boolean, disabled = 
 function materialKey(material: MaterialSource) {
   if (material.kind === 'asset') return `asset:${material.asset_id}`
   if (material.kind === 'asset-catalog-file') return `catalog:${material.file_id}`
+  if (material.kind === 'nine-grid-version') return `nine-grid:${material.group_id}:${material.version}`
   return `version:${material.version}`
 }
 
@@ -574,6 +575,9 @@ function normalizeMaterial(raw: string): MaterialSource | null {
     const parsed = JSON.parse(raw) as MaterialSource & { media_type?: string }
     if (parsed.kind === 'asset' && 'asset_id' in parsed) return { kind: 'asset', asset_id: parsed.asset_id }
     if (parsed.kind === 'asset-catalog-file' && 'file_id' in parsed) return { kind: 'asset-catalog-file', file_id: parsed.file_id }
+    if (parsed.kind === 'nine-grid-version' && 'group_id' in parsed && 'version' in parsed) {
+      return { kind: 'nine-grid-version', group_id: parsed.group_id, version: parsed.version, public_url: parsed.public_url, title: parsed.title }
+    }
     if (parsed.kind === 'shot-version' && 'version' in parsed && parsed.media_type !== 'video') {
       return { kind: 'shot-version', version: parsed.version }
     }

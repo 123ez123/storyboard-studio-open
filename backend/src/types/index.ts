@@ -130,6 +130,7 @@ export type MaterialSource =
   | { kind: 'asset'; asset_id: string }
   | { kind: 'asset-catalog-file'; file_id: string }
   | { kind: 'shot-version'; version: number }
+  | { kind: 'nine-grid-version'; group_id: string; version: number; public_url?: string; title?: string }
 
 export interface ShotGenerationContext {
   image: {
@@ -309,6 +310,54 @@ export interface GenerateImageBody {
   materials?: MaterialSource[]
   reference_mode?: 'full' | 'light' | 'none'
   generation_source?: 'batch' | 'manual'
+}
+
+export type NineGridStatus = 'draft' | 'generating' | 'generated' | 'failed'
+
+export interface NineGridCell {
+  index: number
+  description: string
+  prompt: string
+}
+
+export interface NineGridVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  model: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface NineGridGroup {
+  id: string
+  index: number
+  title: string
+  story_function: string
+  emotion_arc: string
+  scene_names: string[]
+  character_names: string[]
+  prop_names: string[]
+  cells: NineGridCell[]
+  grid_prompt: string
+  asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
+  status: NineGridStatus
+  task_id?: string
+  error?: string
+  versions: NineGridVersion[]
+  created_at: string
+  updated_at: string
+}
+
+export interface NineGridBoard {
+  project_id: string
+  source_script: string
+  groups: NineGridGroup[]
+  updated_at: string
 }
 
 export interface GlobalEntities {

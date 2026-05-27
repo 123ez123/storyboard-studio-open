@@ -1,6 +1,6 @@
 export interface TaskRecord {
   id: string
-  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate'
   projectId: string
   shotId?: string
   payload: unknown
@@ -188,6 +188,54 @@ export interface ArtDesignBoard {
   updated_at: string
 }
 
+export type NineGridStatus = 'draft' | 'generating' | 'generated' | 'failed'
+
+export interface NineGridCell {
+  index: number
+  description: string
+  prompt: string
+}
+
+export interface NineGridVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  model: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface NineGridGroup {
+  id: string
+  index: number
+  title: string
+  story_function: string
+  emotion_arc: string
+  scene_names: string[]
+  character_names: string[]
+  prop_names: string[]
+  cells: NineGridCell[]
+  grid_prompt: string
+  asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
+  status: NineGridStatus
+  task_id?: string
+  error?: string
+  versions: NineGridVersion[]
+  created_at: string
+  updated_at: string
+}
+
+export interface NineGridBoard {
+  project_id: string
+  source_script: string
+  groups: NineGridGroup[]
+  updated_at: string
+}
+
 export interface ShotEditLock {
   project_id: string
   shot_id: string
@@ -204,7 +252,7 @@ export interface TaskEventPayload {
   project_id: string
   shot_id?: string
   status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
-  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate'
   progress: number
   attempts: number
   max_attempts: number
@@ -356,6 +404,7 @@ export type MaterialSource =
   | { kind: 'asset'; asset_id: string }
   | { kind: 'asset-catalog-file'; file_id: string }
   | { kind: 'shot-version'; version: number }
+  | { kind: 'nine-grid-version'; group_id: string; version: number; public_url?: string; title?: string }
 
 export type ReferenceMode = 'full' | 'light' | 'none'
 

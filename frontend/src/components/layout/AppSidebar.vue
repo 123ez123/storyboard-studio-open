@@ -59,9 +59,9 @@
       </svg>
     </button>
 
-    <!-- 资产库（在项目页面显示） -->
+    <!-- 资产库抽屉只在支持打开抽屉的页面显示；独立工具页没有抽屉监听，避免出现无效按钮。 -->
     <button
-      v-if="navigationProjectId"
+      v-if="navigationProjectId && route.name !== 'ArtDesign' && route.name !== 'NineGrid'"
       class="sidebar-btn"
       aria-label="项目资产库"
       data-tooltip="项目资产库"
@@ -87,6 +87,28 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 20a8 8 0 100-16 7 7 0 00-1 13.93c.8.16 1.5-.45 1.5-1.27v-.31c0-.75.6-1.35 1.35-1.35H15a5 5 0 005-5c0-3.31-3.58-6-8-6"/>
         <circle cx="7.5" cy="10" r="1" fill="currentColor"/>
         <circle cx="10" cy="7" r="1" fill="currentColor"/>
+      </svg>
+    </router-link>
+
+    <!-- 九宫格分镜：独立生成多张 3x3 故事节拍图，不影响普通分镜卡片。 -->
+    <router-link
+      v-if="navigationProjectId"
+      :to="`/project/${navigationProjectId}/nine-grid`"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.name === 'NineGrid' }"
+      aria-label="九宫格分镜"
+      data-tooltip="九宫格分镜"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="10" y="4" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="16" y="4" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="4" y="10" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="10" y="10" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="16" y="10" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="4" y="16" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="10" y="16" width="4" height="4" rx="0.8" stroke-width="1.8"/>
+        <rect x="16" y="16" width="4" height="4" rx="0.8" stroke-width="1.8"/>
       </svg>
     </router-link>
 
@@ -249,7 +271,7 @@ const routeProjectId = computed(() => typeof route.params.id === 'string' ? rout
 const currentProjectId = computed(() => store.currentProject?.id)
 // 优先读取地址栏里的项目 ID。直接刷新镜头页时，项目数据可能还没加载完，但路由参数已经可靠。
 const navigationProjectId = computed(() => routeProjectId.value ?? currentProjectId.value ?? store.projects[0]?.id)
-const isInProject = computed(() => route.path.includes('/project/') && !route.path.includes('/shot/'))
+const isInProject = computed(() => route.name === 'Storyboard')
 const roleLabel = computed(() => {
   if (auth.user?.role === 'admin') return '管理员'
   if (auth.user?.role === 'director') return '导演'

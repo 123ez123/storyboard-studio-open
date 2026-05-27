@@ -1,6 +1,6 @@
 export type TaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
 
-export type TaskType = 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate'
+export type TaskType = 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate'
 
 export interface TaskRecord {
   id: string

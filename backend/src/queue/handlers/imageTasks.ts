@@ -12,6 +12,7 @@ import { config } from '../../config.js'
 import type { CharacterBinding, GenerateImageBody, MaterialSource, RefAsset } from '../../types/index.js'
 import type { TaskWorkerHandler } from '../worker.js'
 import { getAssetEntity, getAssetFile } from '../../services/assetCatalogDb.js'
+import { resolveNineGridVersionPath } from '../../services/nineGridStore.js'
 
 const REF_MAX_PX = 1536
 
@@ -214,6 +215,28 @@ async function loadShotVersionMaterial(projectId: string, shotId: string, versio
   }
 }
 
+async function loadNineGridVersionMaterial(projectId: string, groupId: string, versionNumber: number): Promise<IdentifiedReferenceImage> {
+  const resolved = await resolveNineGridVersionPath(projectId, groupId, versionNumber)
+  const rawBuffer = await fs.readFile(resolved.filePath)
+  const { buffer, mime } = await resizeReferenceImage(rawBuffer)
+
+  return {
+    id: `nine_grid_${groupId}_${versionNumber}`,
+    name: `九宫格 ${resolved.group.title} v${versionNumber}`,
+    type: 'shot-version',
+    mime,
+    filename: resolved.version.filename,
+    buffer,
+    data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label: `九宫格 ${resolved.group.title} v${versionNumber}`,
+      role: 'shot-version',
+      source: 'shot-version',
+      usage: '作为九宫格故事节拍和构图参考，保留整体分镜节奏、画格关系和角色站位方向。',
+    }),
+  }
+}
+
 async function loadMaterialImages(projectId: string, shotId: string, materials: MaterialSource[] | undefined) {
   if (!materials?.length) return []
 
@@ -223,6 +246,9 @@ async function loadMaterialImages(projectId: string, shotId: string, materials: 
     }
     if (material.kind === 'asset-catalog-file') {
       return loadAssetCatalogFileImage(material.file_id)
+    }
+    if (material.kind === 'nine-grid-version') {
+      return loadNineGridVersionMaterial(projectId, material.group_id, material.version)
     }
     return loadShotVersionMaterial(projectId, shotId, material.version)
   }))
@@ -272,7 +298,9 @@ function uniqueMaterials(materials: MaterialSource[]) {
       ? `asset:${item.asset_id}`
       : item.kind === 'asset-catalog-file'
         ? `catalog:${item.file_id}`
-        : `version:${item.version}`
+        : item.kind === 'nine-grid-version'
+          ? `nine-grid:${item.group_id}:${item.version}`
+          : `version:${item.version}`
     if (seen.has(key)) return false
     seen.add(key)
     return true

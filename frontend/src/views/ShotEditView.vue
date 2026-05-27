@@ -230,6 +230,11 @@
                   :readonly="!canEditShot"
                   @assign="handleAssignMaterial"
                 />
+                <NineGridReferencePanel
+                  :project-id="id"
+                  :readonly="!canEditShot"
+                  @assign="handleAssignMaterial"
+                />
               </template>
               <VideoGenerateControls
                 v-else
@@ -473,6 +478,7 @@ import UploadZone from '@/components/shot-edit/UploadZone.vue'
 import VersionHistory from '@/components/shot-edit/VersionHistory.vue'
 import AssetLibrary from '@/components/shot-edit/AssetLibrary.vue'
 import BoundShotAssets from '@/components/shot-edit/BoundShotAssets.vue'
+import NineGridReferencePanel from '@/components/shot-edit/NineGridReferencePanel.vue'
 import TaskTray from '@/components/common/TaskTray.vue'
 import LogPanel from '@/components/common/LogPanel.vue'
 import { useProjectStore } from '@/stores/projectStore'
@@ -816,6 +822,7 @@ function setActiveSlot(slot: ActiveSlot) {
 function materialKey(material: MaterialSource) {
   if (material.kind === 'asset') return `asset:${material.asset_id}`
   if (material.kind === 'asset-catalog-file') return `catalog:${material.file_id}`
+  if (material.kind === 'nine-grid-version') return `nine-grid:${material.group_id}:${material.version}`
   return `version:${material.version}`
 }
 

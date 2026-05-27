@@ -268,6 +268,7 @@ const selectedResolutionValue = computed({
 function buildMaterialKey(material: MaterialSource, index: number) {
   if (material.kind === 'asset') return `asset-${material.asset_id}-${index}`
   if (material.kind === 'asset-catalog-file') return `catalog-${material.file_id}-${index}`
+  if (material.kind === 'nine-grid-version') return `nine-grid-${material.group_id}-${material.version}-${index}`
   return `version-${material.version}-${index}`
 }
 
@@ -292,6 +293,9 @@ function getMaterialPreview(material: MaterialSource) {
   if (material.kind === 'asset-catalog-file') {
     return getCatalogFile(material)?.file.public_url ?? null
   }
+  if (material.kind === 'nine-grid-version') {
+    return material.public_url ?? null
+  }
   return store.getVersionAssetUrl(props.shot, material.version)
 }
 
@@ -303,6 +307,7 @@ function getMaterialTitle(material: MaterialSource) {
     const item = getCatalogFile(material)
     return item ? (item.entity.display_name || item.file.display_name || '资产库文件') : '资产库文件'
   }
+  if (material.kind === 'nine-grid-version') return material.title ?? `九宫格 v${material.version}`
   return `镜头版本 v${material.version}`
 }
 
@@ -318,6 +323,7 @@ function getMaterialMeta(material: MaterialSource) {
     if (fileName && fileName.toLowerCase() !== (entityName ?? '').toLowerCase()) return `资产库绑定 · ${fileName}`
     return '资产库绑定'
   }
+  if (material.kind === 'nine-grid-version') return '九宫格参考'
   return '历史版本图片'
 }
 
@@ -339,6 +345,9 @@ function normalizeMaterial(raw: string): MaterialSource | null {
     const parsed = JSON.parse(raw) as MaterialSource & { media_type?: string }
     if (parsed.kind === 'asset' && 'asset_id' in parsed) return { kind: 'asset', asset_id: parsed.asset_id }
     if (parsed.kind === 'asset-catalog-file' && 'file_id' in parsed) return { kind: 'asset-catalog-file', file_id: parsed.file_id }
+    if (parsed.kind === 'nine-grid-version' && 'group_id' in parsed && 'version' in parsed) {
+      return { kind: 'nine-grid-version', group_id: parsed.group_id, version: parsed.version, public_url: parsed.public_url, title: parsed.title }
+    }
     if (parsed.kind === 'shot-version' && 'version' in parsed && parsed.media_type !== 'video') {
       return { kind: 'shot-version', version: parsed.version }
     }
