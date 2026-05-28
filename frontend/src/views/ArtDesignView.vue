@@ -116,7 +116,12 @@
           <span class="text-xs text-ink-muted">{{ visibleWorkItems.length }} 项</span>
         </div>
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <article v-for="item in visibleWorkItems" :key="item.id" class="card overflow-hidden">
+          <article v-for="item in visibleWorkItems" :key="item.id" class="card relative overflow-hidden">
+            <div v-if="generatingIds.has(item.id)" class="art-generation-glass">
+              <div class="art-generation-pulse" />
+              <p class="text-sm font-medium text-ink-primary">美术资产生成中</p>
+              <p class="text-xs text-ink-muted">完成后会自动刷新结果，可继续处理其他资产</p>
+            </div>
             <div class="p-4 flex items-center gap-3">
               <input
                 v-if="canOperateArt && canGenerate(item)"
@@ -571,3 +576,25 @@ onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
 })
 </script>
+
+<style scoped>
+.art-generation-glass {
+  @apply absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 border border-white/10 bg-bg-panel/55 text-center backdrop-blur-md;
+}
+
+.art-generation-pulse {
+  @apply h-12 w-12 rounded-xl border border-brand-500/40 bg-brand-50/40;
+  animation: art-generation-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes art-generation-pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+</style>
