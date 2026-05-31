@@ -50,6 +50,16 @@ function imageMimeByExt(filename: string) {
   return 'image/png'
 }
 
+function audioMimeByExt(filename: string) {
+  const ext = path.extname(filename).toLowerCase()
+  if (ext === '.wav') return 'audio/wav'
+  if (ext === '.m4a') return 'audio/mp4'
+  if (ext === '.aac') return 'audio/aac'
+  if (ext === '.ogg') return 'audio/ogg'
+  if (ext === '.flac') return 'audio/flac'
+  return 'audio/mpeg'
+}
+
 async function normalizeImage(buffer: Buffer, mime: string, filename: string) {
   try {
     const metadata = await sharp(buffer).metadata()
@@ -75,6 +85,7 @@ async function normalizeImage(buffer: Buffer, mime: string, filename: string) {
 async function loadAssetImage(fileId: string): Promise<GenerateReferenceImage> {
   const file = getAssetFile(fileId)
   if (!file) throw new Error('未找到资产库图片')
+  if (file.file_type !== 'image' && file.file_type !== 'reference') throw new Error('资产不是图片，不能作为画面参考')
   const rawBuffer = await fs.readFile(file.file_path)
   const normalized = await normalizeImage(rawBuffer, imageMimeByExt(file.original_name), file.original_name)
   return {
@@ -86,6 +97,34 @@ async function loadAssetImage(fileId: string): Promise<GenerateReferenceImage> {
     buffer: normalized.buffer,
     data_url: `data:${normalized.mime};base64,${normalized.buffer.toString('base64')}`,
   }
+}
+
+async function loadAssetAudio(fileId: string) {
+  const file = getAssetFile(fileId)
+  if (!file) throw new Error('未找到声音资产')
+  if (file.file_type !== 'audio') throw new Error('资产不是声音文件，不能作为声音参考')
+  return {
+    id: file.id,
+    filename: file.original_name,
+    mime: audioMimeByExt(file.original_name),
+    buffer: await fs.readFile(file.file_path),
+  }
+}
+
+function selectedImageFileIds(card: SeedanceCard) {
+  return card.asset_catalog_file_ids
+    // 中文说明：Seedance 的画面参考既包括正式资产图，也包括用户放进“参考图/关键帧”的图片。
+    .filter((fileId) => {
+      const fileType = getAssetFile(fileId)?.file_type
+      return fileType === 'image' || fileType === 'reference'
+    })
+    .slice(0, 9)
+}
+
+function selectedAudioFileIds(card: SeedanceCard) {
+  return card.asset_catalog_file_ids
+    .filter((fileId) => getAssetFile(fileId)?.file_type === 'audio')
+    .slice(0, 3)
 }
 
 async function selectedCard(projectId: string, cardId: string) {
@@ -152,21 +191,46 @@ async function uploadSeedanceReferences(
   return uploaded
 }
 
+async function uploadSeedanceAudioReferences(
+  audioFileIds: string[],
+  signal: AbortSignal,
+  reportProgress: TaskWorkerHandlerContext['reportProgress']
+) {
+  const uploaded = []
+  for (let index = 0; index < audioFileIds.length; index += 1) {
+    const audio = await loadAssetAudio(audioFileIds[index])
+    await reportProgress(40 + Math.round((index / Math.max(audioFileIds.length, 1)) * 5), {
+      stage: `正在上传声音参考 ${index + 1}/${audioFileIds.length}`,
+    })
+    uploaded.push(await uploadRunningHubFile({
+      filename: audio.filename,
+      mime: audio.mime,
+      buffer: audio.buffer,
+      signal,
+      timeoutMs: 120000,
+    }))
+  }
+  return uploaded
+}
+
 async function generateSeedanceGlobalVideo(
   card: SeedanceCard,
   references: GenerateReferenceImage[],
+  audioFileIds: string[],
   signal: AbortSignal,
   reportProgress: TaskWorkerHandlerContext['reportProgress']
 ) {
   const uploaded = await uploadSeedanceReferences(references, signal, reportProgress)
+  const uploadedAudio = await uploadSeedanceAudioReferences(audioFileIds, signal, reportProgress)
   const imageUrls = uploaded.map((item) => item.downloadUrl)
+  const audioUrls = uploadedAudio.map((item) => item.downloadUrl)
   const prompt = buildSeedanceReferencePrompt(card)
   await reportProgress(45, { stage: '正在提交 Seedance2.0 视频任务' })
   const submitted = await submitRunningHubTask(SEEDANCE_GLOBAL_ENDPOINT, {
     prompt,
     imageUrls,
     videoUrls: [],
-    audioUrls: [],
+    audioUrls,
     resolution: card.resolution,
     ratio: 'adaptive',
     duration: String(card.duration),
@@ -225,7 +289,7 @@ export const handleSeedancePreviewTask: TaskWorkerHandler = async ({ task, repor
   try {
     let card = await selectedCard(payload.projectId, payload.cardId)
     card = await refreshCardBindings(payload.projectId, card) ?? card
-    const references = await Promise.all(card.asset_catalog_file_ids.slice(0, 9).map(loadAssetImage))
+    const references = await Promise.all(selectedImageFileIds(card).map(loadAssetImage))
     await reportProgress(25, { stage: '正在整理全局参考图' })
     if (signal.aborted) throw new Error('TASK_CANCELLED')
     const prompt = buildPreviewPrompt(card)
@@ -263,11 +327,13 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
   try {
     let card = await selectedCard(payload.projectId, payload.cardId)
     card = await refreshCardBindings(payload.projectId, card) ?? card
-    const references = await Promise.all(card.asset_catalog_file_ids.slice(0, 9).map(loadAssetImage))
+    const imageFileIds = selectedImageFileIds(card)
+    const audioFileIds = selectedAudioFileIds(card)
+    const references = await Promise.all(imageFileIds.map(loadAssetImage))
     if (!references.length) throw new Error('请至少绑定一张资产库图片作为全局参考')
-    await reportProgress(18, { stage: `准备上传 ${references.length} 张全局参考图` })
+    await reportProgress(18, { stage: `准备上传 ${references.length} 张全局参考图${audioFileIds.length ? `和 ${audioFileIds.length} 个声音参考` : ''}` })
     if (signal.aborted) throw new Error('TASK_CANCELLED')
-    const result = await generateSeedanceGlobalVideo(card, references, signal, reportProgress)
+    const result = await generateSeedanceGlobalVideo(card, references, audioFileIds, signal, reportProgress)
     await reportProgress(82, { stage: '正在保存视频结果' })
     const poster = card.preview_versions.find((item) => item.version === card.selected_preview_version)
     const posterBuffer = poster

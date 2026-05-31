@@ -66,7 +66,7 @@ async function videoBaseName(projectId: string, card: SeedanceCard, versionNumbe
   const project = await readProject(projectId).catch(() => null)
   const projectName = sanitizeFileName(project?.title ?? projectId, projectId)
   const sequenceName = sanitizeFileName(card.title || `SEQ${String(card.index).padStart(2, '0')}`, `SEQ${String(card.index).padStart(2, '0')}`)
-  return `${projectName}_${sequenceName}_video_v${versionNumber}`
+  return `${projectName}_${sequenceName}_v${versionNumber}`
 }
 
 function normalizeCard(card: Partial<SeedanceCard>, index: number): SeedanceCard {

@@ -225,6 +225,16 @@ async function projectThumbnailFromSeedance(projectId: string) {
   return undefined
 }
 
+async function seedanceCardCount(projectId: string) {
+  try {
+    const raw = await fs.readFile(path.join(PROJECTS_DIR, projectId, '_seedance', 'board.json'), 'utf-8')
+    const board = JSON.parse(raw) as { cards?: unknown[] }
+    return Array.isArray(board.cards) ? board.cards.length : 0
+  } catch {
+    return 0
+  }
+}
+
 export async function listProjects(): Promise<ProjectSummary[]> {
   await ensureDir(PROJECTS_DIR)
   const entries = await fs.readdir(PROJECTS_DIR, { withFileTypes: true })
@@ -248,11 +258,13 @@ export async function listProjects(): Promise<ProjectSummary[]> {
         // 中文说明：有些项目只做 Seedance 视频卡片，还没有普通分镜图；首页封面用 Seedance 预览图兜底。
         thumbnail = await projectThumbnailFromSeedance(proj.id)
       }
+      const seedanceCount = await seedanceCardCount(proj.id)
       summaries.push({
         id: proj.id,
         title: proj.title,
         description: proj.description,
         shot_count: proj.shot_order.length,
+        seedance_card_count: seedanceCount,
         thumbnail,
         updated_at: proj.updated_at,
         created_at: proj.created_at,

@@ -178,7 +178,7 @@
               <div v-else class="h-full flex items-center justify-center text-sm text-ink-muted">等待图片预览</div>
             </div>
 
-            <div v-if="isBusy(card)" class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-bg-base/70 backdrop-blur-sm">
+            <div v-if="isBusy(card)" class="seedance-glass-generating absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
               <div class="seedance-spinner scale-75">
                 <span />
                 <span />
@@ -243,6 +243,12 @@
                 {{ editingCardId === card.id ? '收起' : '编辑' }}
               </button>
             </div>
+            <p
+              v-if="assetReviewText(card)"
+              class="rounded-lg border border-warning/25 bg-warning-bg px-2.5 py-2 text-xs leading-5 text-warning"
+            >
+              {{ assetReviewText(card) }}
+            </p>
 
             <div class="flex gap-2">
               <button class="btn-secondary text-sm flex-1" :disabled="isBusy(card)" @click="generatePreview(card)">
@@ -263,15 +269,27 @@
                 </select>
               </div>
               <textarea v-model="card.description" class="input min-h-[58px] text-sm" placeholder="描述" />
-              <textarea
-                :ref="(el) => setPromptInputRef(card.id, el)"
-                v-model="card.prompt"
-                class="input min-h-[170px] text-sm leading-relaxed"
-                placeholder="Seedance2.0 提示词。输入 @ 选择资产图片，系统会自动插入 @图片1、@图片2..."
-                @input="handlePromptInput(card)"
-                @keydown="handlePromptKeydown($event, card)"
-                @blur="handlePromptBlur"
-              />
+              <div class="relative">
+                <textarea
+                  :ref="(el) => setPromptInputRef(card.id, el)"
+                  v-model="card.prompt"
+                  class="input min-h-[170px] pr-12 text-sm leading-relaxed"
+                  placeholder="Seedance2.0 提示词。输入 @ 选择资产图片，系统会自动插入 @图片1、@图片2..."
+                  @input="handlePromptInput(card)"
+                  @keydown="handlePromptKeydown($event, card)"
+                  @blur="handlePromptBlur"
+                />
+                <button
+                  type="button"
+                  class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-bg-panel text-ink-muted transition-colors hover:border-brand-500/40 hover:text-brand-400"
+                  title="全屏编辑提示词"
+                  @click="openPromptFullscreen(card.id)"
+                >
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 3H3v5m13-5h5v5M8 21H3v-5m18 0v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/>
+                  </svg>
+                </button>
+              </div>
               <div
                 v-if="mentionState.open && mentionState.cardId === card.id && mentionOptions.length"
                 class="fixed z-[180] max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
@@ -316,20 +334,63 @@
 
               <details class="rounded-lg border border-line bg-bg-panel px-3 py-2">
                 <summary class="cursor-pointer text-xs text-ink-secondary">当前卡片资产卡槽</summary>
-                <div class="mt-2 max-h-40 overflow-y-auto grid gap-2 sm:grid-cols-2">
-                  <label v-for="asset in imageAssets" :key="asset.file.id" class="flex items-center gap-2 text-xs text-ink-secondary">
-                    <input
-                      type="checkbox"
-                      class="accent-brand-500"
-                      :checked="card.asset_catalog_file_ids.includes(asset.file.id)"
-                      @change="toggleAsset(card, asset.file.id)"
-                    />
-                    <img :src="asset.file.public_url" class="w-8 h-8 rounded object-cover border border-line" :alt="asset.entity.display_name" />
-                    <span class="truncate">@{{ asset.entity.display_name }}</span>
-                  </label>
+                <div
+                  v-if="assetReviewText(card)"
+                  class="mt-2 rounded-lg border border-warning/25 bg-warning-bg px-2.5 py-2 text-[11px] leading-5 text-warning"
+                >
+                  {{ assetReviewText(card) }}
+                </div>
+                <div class="mt-3">
+                  <div class="flex gap-1 rounded-lg border border-line bg-bg-elevated/45 p-1">
+                    <button
+                      v-for="group in slotAssetGroups"
+                      :key="group.type"
+                      type="button"
+                      class="flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors"
+                      :class="activeSlotType === group.type ? 'bg-brand-500 text-white shadow-sm' : 'text-ink-secondary hover:bg-bg-panel hover:text-ink-primary'"
+                      @click="activeSlotType = group.type"
+                    >
+                      <span>{{ group.label }}</span>
+                      <span class="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
+                        {{ selectedAssetCount(card, group.type) }}/{{ group.assets.length }}
+                      </span>
+                    </button>
+                  </div>
+                  <div class="mt-2 max-h-44 overflow-y-auto rounded-lg border border-line/70 bg-bg-elevated/35 p-2">
+                    <div v-if="activeSlotGroup.assets.length" class="grid gap-2 sm:grid-cols-2">
+                    <label
+                      v-for="asset in activeSlotGroup.assets"
+                      :key="asset.file.id"
+                      class="flex min-w-0 items-center gap-2 rounded border border-transparent px-1.5 py-1 text-xs text-ink-secondary transition-colors hover:border-line hover:bg-bg-panel"
+                    >
+                      <input
+                        type="checkbox"
+                        class="accent-brand-500"
+                        :checked="card.asset_catalog_file_ids.includes(asset.file.id)"
+                        @change="toggleAsset(card, asset.file.id)"
+                      />
+                      <img
+                        v-if="asset.file.file_type === 'image'"
+                        :src="asset.file.public_url"
+                        class="w-8 h-8 rounded object-cover border border-line"
+                        :alt="asset.entity.display_name"
+                      />
+                      <span
+                        v-else
+                        class="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-line bg-bg-panel text-[10px] text-ink-muted"
+                      >
+                        声音
+                      </span>
+                      <span class="min-w-0 flex-1 truncate">@{{ asset.entity.display_name }}</span>
+                    </label>
+                    </div>
+                    <p v-else class="text-[11px] text-ink-muted">
+                      {{ activeSlotGroup.emptyText }}
+                    </p>
+                  </div>
                 </div>
                 <p class="mt-2 text-[11px] leading-5 text-ink-muted">
-                  @ 只会弹出这里已勾选的图片；需要引用其他图片，先把它加入当前卡片资产卡槽。
+                  @ 只会弹出这里已勾选的图片；声音资产会作为 Seedance 视频生成的声音参考，不参与图片预览参考图。
                 </p>
               </details>
 
@@ -382,6 +443,45 @@
       :title="previewModal.title"
       @close="previewModal.url = ''"
     />
+    <Teleport to="body">
+      <div
+        v-if="promptFullscreenCard"
+        class="fixed inset-0 z-[165] bg-black/80 p-5 backdrop-blur-sm"
+      >
+        <div class="mx-auto flex h-full max-w-6xl flex-col rounded-2xl border border-line bg-bg-panel shadow-2xl">
+          <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-ink-primary truncate">{{ promptFullscreenCard.title }}</p>
+              <p class="text-xs text-ink-muted">全屏编辑 Seedance2.0 提示词，内容会同步回当前卡片。</p>
+            </div>
+            <button
+              class="flex h-9 w-9 items-center justify-center rounded-lg border border-line text-ink-muted transition-colors hover:border-brand-500/40 hover:text-brand-400"
+              title="关闭"
+              @click="closePromptFullscreen"
+            >
+              <svg class="h-4.5 w-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+          <div class="flex min-h-0 flex-1 flex-col p-4">
+            <textarea
+              ref="fullscreenPromptRef"
+              v-model="promptFullscreenCard.prompt"
+              class="input min-h-0 flex-1 resize-none text-sm leading-7"
+              placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片。"
+              @input="handlePromptInput(promptFullscreenCard)"
+              @keydown="handlePromptKeydown($event, promptFullscreenCard)"
+              @blur="handlePromptBlur"
+            />
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+              <span>@ 仍然只会选择当前卡片资产卡槽里已勾选的图片。</span>
+              <button class="btn-primary text-xs px-4 py-1.5" @click="closePromptFullscreen">完成</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
     <Teleport to="body">
       <div
         v-if="viewerOpen && activeViewerCard && activeViewerUrl"
@@ -455,7 +555,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import ImagePreviewModal from '@/components/common/ImagePreviewModal.vue'
@@ -492,8 +592,11 @@ const previewModal = reactive({ url: '', title: '' })
 const immersiveMode = ref(false)
 const viewerOpen = ref(false)
 const activeViewerCardId = ref('')
+const promptFullscreenCardId = ref('')
+const activeSlotType = ref<SeedanceSlotType>('character')
 const promptInputRefs = new Map<string, HTMLTextAreaElement>()
 const cardVideoRefs = new Map<string, HTMLVideoElement>()
+const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
 const mentionState = reactive({
   open: false,
   cardId: '',
@@ -527,20 +630,66 @@ const activeViewerUrl = computed(() => activeViewerVideo.value?.public_url || ac
 const activeViewerPosterUrl = computed(() => activeViewerVideo.value?.poster_url || activeViewerPreview.value?.public_url || '')
 const canViewerPrev = computed(() => activeViewerIndex.value > 0)
 const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < viewableCards.value.length - 1)
+const promptFullscreenCard = computed(() => cards.value.find((card) => card.id === promptFullscreenCardId.value) ?? null)
 const extractDisabledReason = computed(() => {
   if (loading.value || extracting.value) return ''
   if (!currentProject.value) return ''
   if (!currentProject.value.script?.trim()) return '当前项目还没有剧本，请先回到故事板页录入剧本，再生成 Seedance 视频卡片。'
   return ''
 })
-const imageAssets = computed(() => catalog.value
-  .filter((entity) => ['character', 'scene', 'prop'].includes(entity.type))
+type SeedanceSlotType = 'character' | 'scene' | 'prop' | 'reference' | 'audio'
+type SeedanceSlotAsset = { entity: AssetCatalogEntity; file: AssetCatalogFile }
+
+const imageAssets = computed<SeedanceSlotAsset[]>(() => catalog.value
+  .filter((entity) => ['character', 'scene', 'prop', 'reference'].includes(entity.type))
   .flatMap((entity) => (
     entity.files
-      .filter((file) => file.file_type === 'image' && file.status !== 'deprecated' && Boolean(file.public_url))
-      .slice(0, 2)
+      .filter((file) => (file.file_type === 'image' || file.file_type === 'reference') && file.status !== 'deprecated' && Boolean(file.public_url))
+      .slice(0, entity.type === 'reference' ? 8 : 2)
       .map((file) => ({ entity, file: file as AssetCatalogFile }))
   )))
+const audioAssets = computed<SeedanceSlotAsset[]>(() => catalog.value
+  .filter((entity) => entity.type === 'audio')
+  .flatMap((entity) => (
+    entity.files
+      .filter((file) => file.file_type === 'audio' && file.status !== 'deprecated' && Boolean(file.public_url))
+      .slice(0, 3)
+      .map((file) => ({ entity, file: file as AssetCatalogFile }))
+  )))
+const seedanceSlotAssets = computed<SeedanceSlotAsset[]>(() => [...imageAssets.value, ...audioAssets.value])
+const slotAssetGroups = computed(() => [
+  {
+    type: 'character' as const,
+    label: '人物',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'character'),
+    emptyText: '资产库还没有人物图片，先到全局资产库补人物资产。',
+  },
+  {
+    type: 'scene' as const,
+    label: '场景',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'scene'),
+    emptyText: '资产库还没有场景图片，先到全局资产库补场景资产。',
+  },
+  {
+    type: 'prop' as const,
+    label: '道具',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'prop'),
+    emptyText: '资产库还没有道具图片，先到全局资产库补道具资产。',
+  },
+  {
+    type: 'reference' as const,
+    label: '参考图',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'reference' || asset.file.file_type === 'reference'),
+    emptyText: '资产库还没有参考图；关键帧、风格参考、构图参考可以先上传到参考图资产。',
+  },
+  {
+    type: 'audio' as const,
+    label: '声音',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'audio' || asset.file.file_type === 'audio'),
+    emptyText: '资产库还没有声音资产；需要声音参考时，可以先上传音频。',
+  },
+])
+const activeSlotGroup = computed(() => slotAssetGroups.value.find((group) => group.type === activeSlotType.value) ?? slotAssetGroups.value[0])
 const mentionOptions = computed(() => {
   const card = cards.value.find((item) => item.id === mentionState.cardId)
   if (!card) return []
@@ -559,7 +708,63 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   if (type === 'character') return '角色'
   if (type === 'scene') return '场景'
   if (type === 'prop') return '道具'
+  if (type === 'reference') return '参考图'
+  if (type === 'audio') return '声音'
   return '资产'
+}
+
+function selectedAssetCount(card: SeedanceCard, type: SeedanceSlotType) {
+  return slotAssetGroups.value
+    .find((group) => group.type === type)
+    ?.assets.filter((asset) => card.asset_catalog_file_ids.includes(asset.file.id)).length ?? 0
+}
+
+function normalizeAssetLabel(label: string) {
+  return label
+    .replace(/角色资产图|人物资产图|场景资产图|道具资产图|声音资产|音频资产|角色|人物|场景|道具|声音|参考图|资产图|资产/g, '')
+    .replace(/[《》「」“”"'：:，,。.\s]/g, '')
+    .trim()
+    .toLowerCase()
+}
+
+function namesMatch(required: string, actual: string) {
+  const left = normalizeAssetLabel(required)
+  const right = normalizeAssetLabel(actual)
+  if (!left || !right) return false
+  return left === right || left.includes(right) || right.includes(left)
+}
+
+function selectedAssetsByType(card: SeedanceCard, type: SeedanceSlotType) {
+  return card.asset_catalog_file_ids
+    .map((fileId) => seedanceSlotAssets.value.find((asset) => asset.file.id === fileId))
+    .filter((asset): asset is SeedanceSlotAsset => Boolean(asset))
+    .filter((asset) => (
+      type === 'audio'
+        ? asset.file.file_type === 'audio' || asset.entity.type === 'audio'
+        : type === 'reference'
+          ? asset.file.file_type === 'reference' || asset.entity.type === 'reference'
+          : asset.entity.type === type
+    ))
+}
+
+function missingRequiredNames(card: SeedanceCard, type: 'character' | 'scene' | 'prop') {
+  const source = type === 'character' ? card.character_names : type === 'scene' ? card.scene_names : card.prop_names
+  const required = Array.from(new Set((source ?? []).map((item) => item.trim()).filter(Boolean)))
+  if (!required.length) return []
+  const selected = selectedAssetsByType(card, type)
+  // 中文说明：Skill 会给出本卡需要的人物/场景/道具名，这里只做轻量校验，提醒用户补卡槽，不强行阻断生成。
+  return required.filter((name) => !selected.some((asset) => namesMatch(name, asset.entity.display_name)))
+}
+
+function assetReviewText(card: SeedanceCard) {
+  const parts: string[] = []
+  const missingCharacters = missingRequiredNames(card, 'character')
+  const missingScenes = missingRequiredNames(card, 'scene')
+  const missingProps = missingRequiredNames(card, 'prop')
+  if (missingCharacters.length) parts.push(`人物缺：${missingCharacters.join('、')}`)
+  if (missingScenes.length) parts.push(`场景缺：${missingScenes.join('、')}`)
+  if (missingProps.length) parts.push(`道具缺：${missingProps.join('、')}`)
+  return parts.length ? `资产提示：${parts.join('；')}` : ''
 }
 
 function setPromptInputRef(cardId: string, el: unknown) {
@@ -572,8 +777,25 @@ function setCardVideoRef(cardId: string, el: unknown) {
   else cardVideoRefs.delete(cardId)
 }
 
+function getPromptInputElement(cardId: string) {
+  if (promptFullscreenCardId.value === cardId && fullscreenPromptRef.value) return fullscreenPromptRef.value
+  return promptInputRefs.get(cardId)
+}
+
+async function openPromptFullscreen(cardId: string) {
+  promptFullscreenCardId.value = cardId
+  mentionState.open = false
+  await nextTick()
+  fullscreenPromptRef.value?.focus()
+}
+
+function closePromptFullscreen() {
+  promptFullscreenCardId.value = ''
+  mentionState.open = false
+}
+
 function assetNameByFileId(fileId: string) {
-  const found = imageAssets.value.find((asset) => asset.file.id === fileId)
+  const found = seedanceSlotAssets.value.find((asset) => asset.file.id === fileId)
   return found?.entity.display_name ?? '已选资产'
 }
 
@@ -686,7 +908,7 @@ function toggleEdit(cardId: string) {
 }
 
 function updateMentionState(card: SeedanceCard) {
-  const el = promptInputRefs.get(card.id)
+  const el = getPromptInputElement(card.id)
   if (!el) {
     mentionState.open = false
     return
@@ -735,7 +957,7 @@ function handlePromptBlur() {
 }
 
 function insertAssetMention(card: SeedanceCard, option: { entity: AssetCatalogEntity; file: AssetCatalogFile }) {
-  const el = promptInputRefs.get(card.id)
+  const el = getPromptInputElement(card.id)
   const cursor = el?.selectionStart ?? card.prompt.length
   const start = mentionState.start >= 0 ? mentionState.start : cursor
   if (!card.asset_catalog_file_ids.includes(option.file.id)) return
@@ -747,7 +969,7 @@ function insertAssetMention(card: SeedanceCard, option: { entity: AssetCatalogEn
   mentionState.open = false
   window.setTimeout(() => {
     const nextCursor = before.length + alias.length + separator.length
-    const nextEl = promptInputRefs.get(card.id)
+    const nextEl = getPromptInputElement(card.id)
     nextEl?.focus()
     nextEl?.setSelectionRange(nextCursor, nextCursor)
   })
@@ -1022,6 +1244,31 @@ onBeforeUnmount(() => {
   animation: seedance-sweep 2.4s ease-in-out infinite;
 }
 
+.seedance-glass-generating {
+  overflow: hidden;
+  border: 1px solid rgba(143, 115, 255, 0.22);
+  background: rgba(10, 12, 18, 0.44);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+
+.seedance-glass-generating::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(115deg, transparent 14%, rgba(255, 255, 255, 0.18) 38%, transparent 62%),
+    radial-gradient(circle at 30% 20%, rgba(167, 139, 250, 0.18), transparent 36%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent);
+  transform: translateX(-120%);
+  animation: seedance-glass-sweep 1.8s ease-in-out infinite;
+}
+
+.seedance-glass-generating > * {
+  position: relative;
+  z-index: 1;
+}
+
 .seedance-spinner {
   @apply flex h-14 w-14 items-center justify-center gap-1 rounded-xl border border-brand-500/20 bg-bg-panel;
 }
@@ -1056,6 +1303,15 @@ onBeforeUnmount(() => {
   }
   50% {
     opacity: 0.7;
+  }
+}
+
+@keyframes seedance-glass-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  62%, 100% {
+    transform: translateX(120%);
   }
 }
 </style>

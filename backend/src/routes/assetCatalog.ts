@@ -38,7 +38,7 @@ function requireAssetManager(request: FastifyRequest, reply: FastifyReply) {
 
 function normalizeAssetType(value: unknown): AssetCatalogType | null {
   return value === 'character' || value === 'scene' || value === 'prop' || value === 'costume' ||
-    value === 'effect' || value === 'reference' || value === 'video'
+    value === 'effect' || value === 'reference' || value === 'video' || value === 'audio'
     ? value
     : null
 }
@@ -51,7 +51,7 @@ function normalizeVariantType(value: unknown): AssetVariantType {
 }
 
 function normalizeFileType(value: unknown): AssetFileType {
-  return value === 'image' || value === 'video' || value === 'model' || value === 'texture' ||
+  return value === 'image' || value === 'video' || value === 'audio' || value === 'model' || value === 'texture' ||
     value === 'reference' || value === 'other'
     ? value
     : 'other'
@@ -97,6 +97,7 @@ function inferFileType(filename: string): AssetFileType {
   const ext = path.extname(filename).toLowerCase()
   if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) return 'image'
   if (['.mp4', '.mov', '.webm'].includes(ext)) return 'video'
+  if (['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(ext)) return 'audio'
   return 'reference'
 }
 

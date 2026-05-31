@@ -180,13 +180,14 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
   for (const fileId of card.asset_catalog_file_ids) {
     const entity = catalog.find((candidate) => candidate.files.some((file) => file.id === fileId))
     const file = entity?.files.find((candidate) => candidate.id === fileId)
-    if (!entity || !file || entity.type === 'costume' || entity.type === 'effect' || entity.type === 'reference' || entity.type === 'video') continue
+    if (!entity || !file || entity.type === 'costume' || entity.type === 'effect' || entity.type === 'video') continue
+    if (entity.type === 'reference' && file.file_type !== 'image' && file.file_type !== 'reference') continue
     if (!bindings.some((item) => item.file_id === file.id)) {
       bindings.push({
         file_id: file.id,
         entity_id: entity.id,
         name: entity.display_name,
-        type: entity.type,
+        type: entity.type === 'reference' ? 'reference' : entity.type,
         public_url: file.public_url,
       })
     }
@@ -202,12 +203,15 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
 
 export function buildSeedanceReferencePrompt(card: SeedanceCard) {
   if (!card.asset_bindings.length) return card.prompt
-  const lines = card.asset_bindings.map((binding, index) => {
-    const role = binding.type === 'character' ? '人物形象' : binding.type === 'scene' ? '场景空间' : '道具外观'
+  const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
+  const audioBindings = card.asset_bindings.filter((binding) => binding.type === 'audio')
+  const lines = imageBindings.map((binding, index) => {
+    const role = binding.type === 'character' ? '人物形象' : binding.type === 'scene' ? '场景空间' : binding.type === 'reference' ? '参考图/关键帧' : '道具外观'
     return `@Image ${index + 1} 作为“${binding.name}”的${role}参考`
   })
+  const audioLines = audioBindings.map((binding) => `声音参考：“${binding.name}”，用于生成时参考音色、氛围或音效质感。`)
   let convertedPrompt = card.prompt
-  for (const [index, binding] of card.asset_bindings.entries()) {
+  for (const [index, binding] of imageBindings.entries()) {
     // 中文说明：用户在卡片里写 @资产名，真正提交给 RunningHub 前转换成 @Image 编号。
     const escaped = binding.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     convertedPrompt = convertedPrompt.replace(new RegExp(`@${escaped}(?=$|[\\s，,。；;、：:\\n])`, 'g'), `@Image ${index + 1}`)
@@ -216,6 +220,7 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
   return [
     '全局参考素材：',
     ...lines,
+    ...audioLines,
     '',
     convertedPrompt,
     '',
@@ -231,19 +236,17 @@ function seedanceSystemPrompt() {
     ? fs.readFileSync(SEEDANCE_SKILL_PATH, 'utf-8')
     : ''
   return [
-    '你是项目内的 Seedance2.0 视频 agent。请严格按下面的【主 Skill】执行，不要重新发明流程，不要跳步。',
+    '你是 Seedance 2.0 分镜工作流引擎。严格按下附 Skill 执行，不跳步、不自创规则。',
     '',
-    '【主 Skill：script-to-seedance-storyboard】',
+    '【主 Skill】',
     mainSkill,
     '',
-    '【参考：Seedance2.0 提示词撰写指南】',
+    '【参考：Seedance 2.0 提示词指南】',
     seedanceSkill,
     '',
-    '【本项目执行约束】',
-    '- 最终视频卡片单位是 Sequence，不是单个 Shot。每个卡片对应一个 SEQ。',
-    '- 资产引用使用 @图片 编号体系，不要改成 @资产名。',
-    '- 不要把图片预览的黑白故事板风格写进 seedance_prompt。',
-    '- 只输出合法 JSON，不要加解释、markdown、注释。',
+    '【执行约束】',
+    '- 资产引用统一使用 @图片 编号体系。',
+    '- 只输出合法 JSON，不输出解释或 markdown。',
   ].join('\n')
 }
 
@@ -662,26 +665,15 @@ export async function analyzeSeedanceScript(
       const step1 = await requestStep(
         '第 1-7 步：剧本理解、场次拆分、关键节拍、导演节拍、镜头表、资产映射、逐镜头资产引用',
         [
-          '执行原 Skill 第 1 步到第 7 步。请严格遵守以下拆分密度规则：',
+          '执行原 Skill 第 1 步到第 7 步。输出字段详见 Skill 定义。',
           '',
-          '【拆分粒度 — 必须遵守】',
-          '1. 节拍密度底线：每个连续镜头内 1 拍 ≈ 2.5 秒。预估总时长为 T 秒的剧本，导演节拍数不得少于 T/3 个（即每 3 秒至少 1 个节拍）。不要合并不同叙事目的的节拍。',
-          '2. 时长分配：每个镜头按内容密度独立分配时长 — 单动作/单表情 ≈ 5s，一组连贯动作 ≈ 8s，含镜头转换的叙事 ≈ 10s，多场景完整叙事 ≤ 15s。',
-          '3. 反向检查（每个节拍拆分后必须自问）：',
-          '   - "这个节拍内是否包含两个独立的叙事目的？" → 如果是，必须拆成两个节拍',
-          '   - "这两个相邻节拍是否服务于同一叙事目的？" → 如果是，可以合并',
-          '   - "当前总节拍数 × 平均时长是否能覆盖剧本内容？" → 如果不够，说明拆得太粗，继续拆',
-          '4. 节拍计算依据（什么算 1 拍、什么算多拍、什么可以合并）：',
-          '   | 类型 | 计算方式 |',
-          '   |------|---------|',
-          '   | 一个物理动作 | = 1 拍（"站起身"是 1 拍；"站起身→走到门前→推开门"是 3 拍） |',
-          '   | 一次镜头运动 | = 1 拍（推、拉、摇、环绕各算 1 拍） |',
-          '   | 一句短台词（≤10字） | = 1 拍；超过 10 字按 2 拍算 |',
-          '   | 同时发生的事 | 合并为 1 拍（"猛然睁眼，额头渗汗"= 1 拍） |',
-          '   用这个标准逐镜头计算节拍数，确保每个镜头内的节拍密度不超过 1拍/2.5s 上限。',
+          '【拆分密度底线 — 必须遵守】',
+          '1. 1 拍 ≈ 2.5 秒。预估总时长 T 秒的剧本，导演节拍数 ≥ T/3 个。不同叙事目的的节拍不要合并。',
+          '2. 时长参考：单动作/单表情 ≈ 5s，连贯动作组 ≈ 8s，含镜头转换叙事 ≈ 10s，完整叙事 ≤ 15s。',
+          '3. 节拍计算：一个物理动作 = 1 拍；一次镜头运动 = 1 拍；一句短台词(≤10字) = 1 拍；同时发生的事合并为 1 拍。',
+          '4. 拆分后自问：节拍内是否包含两个独立叙事目的？（是→拆）相邻节拍是否服务同一目的？（是→合并）当前总节拍数×平均时长是否覆盖剧本内容？（否→继续拆）',
           '',
-          '必须输出 JSON 对象，字段包含：story_understanding、scene_breakdown、beats、director_beats、shot_table、asset_mapping、per_shot_asset_plan、estimated_total_duration_seconds、duration_style、duration_reason、duration_check_result。',
-          '不要生成最终 Seedance Prompt，不要生成视频卡片。',
+          '不要生成最终 Seedance Prompt 或视频卡片。',
         ].join('\n'),
         { script }
       )
@@ -690,16 +682,15 @@ export async function analyzeSeedanceScript(
       const step2 = await requestStep(
         '第 8 步：Sequence 分组表',
         [
-          '基于上一步的导演节拍表和镜头表，执行原 Skill 第 8 步。请严格遵守以下段数约束：',
+          '基于上一步的导演节拍表和镜头表，执行原 Skill 第 8 步。',
           '',
-          '【段数硬约束 — 必须遵守】',
-          '1. 段数底线公式：sequence_count × 12 ≥ estimated_total_duration_seconds（确保平均每段不超过 12 秒，为 15s 上限留安全余量）。如果当前分组不满足，优先拆分超过 12 秒的长 Sequence。',
-          '2. 每条 Sequence 的最终时长必须 ≤ 15s（Seedance 2.0 硬上限，绝对不可逾越）。普通 8-15s；强情绪停顿、闪回、图鉴卡独立 5-8s；连续动作链 12-15s。',
-          '3. 如果任何 Sequence 需要超过 15s 的内容量，必须拆成 2 段，不能在 prompt 里声明 > 15s。',
-          '4. 不要为了凑 10 秒底线把无关镜头硬塞进同一 Sequence——叙事断裂优先拆分。',
+          '【段数硬约束】',
+          '1. 段数底线：sequence_count × 12 ≥ estimated_total_duration_seconds。不满足则优先拆分超过 12s 的长 Sequence。',
+          '2. 每条 Sequence ≤ 15s（Seedance 2.0 硬上限）。普通 8-15s；强情绪/闪回/图鉴卡独立 5-8s；连续动作链 12-15s。',
+          '3. 需要 > 15s 的内容必须拆成 2 段。',
+          '4. 不为凑时长把无关镜头硬塞进同一 Sequence。',
           '',
-          '输出 JSON 对象，字段包含：sequence_grouping、sequence_count、average_sequence_duration、duration_check_result。',
-          '在 duration_check_result 中明确验证：① sequence_count × 12 ≥ estimated_total_duration_seconds；② 每条 Sequence 时长 ≤ 15s。如不满足说明原因并修正。',
+          'duration_check_result 必须验证：① sequence_count × 12 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。',
         ].join('\n'),
         { script, previous_result: step1 }
       )
@@ -710,21 +701,13 @@ export async function analyzeSeedanceScript(
         [
           '基于前两步结果，执行原 Skill 第 9 步和第 10 步。',
           '',
-          '【镜头改写规则 — 每个镜头的描述必须包含以下维度，用导演叙述式段落写，不要一句话带过】',
-          '1. 表情与微表情：不要写"表情凝重"、"表情烦躁"这类抽象标签。写具体变化——眉头怎么动、嘴唇怎么抿、瞳孔怎么扫、耳朵/脸颊有没有变色、呼吸节奏有没有变化。',
-          '2. 身体语言：手指、肩膀、翅膀、尾巴等身体部位的具体动作。不是"紧张"而是"双手食指在身前轻轻对点，翅膀收拢贴在背后"。',
-          '3. 环境反应：角色的情绪如何影响周围环境——冰霜从哪里开始蔓延、冰晶怎么漂浮、花瓣怎么飘落、光影怎么变化。精灵角色的情绪应该外化为视觉特效。',
-          '4. 光影与氛围：光源方向、色调冷暖、有没有丁达尔光柱、阴影软硬。光不是背景，是和角色互动的——"她发消息的瞬间，色调从暖金向冷蓝偏移"。',
-          '5. 动作链：用"→"思维串起连续动作（起身→走到门前→推开门），不要只写孤立的单个动作。',
-          '6. 精灵世界观：角色默认悬浮/漂浮/绕飞，不要写"站"、"走"、"坐"等地面人类动作。',
+          '【镜头改写规则】',
+          '每个镜头用导演叙述式段落写（≥3 句话），涵盖：表情与微表情的具体变化、身体语言的细节动作、情绪外化的环境反应、光影与氛围的互动变化、动作链的连续推进。精灵角色默认悬浮/漂浮/绕飞。',
           '',
-          '每条 seedance_prompt 的【镜头列表】中，每个镜头必须是一段 ≥ 3 句话的导演叙述，不是一行摘要。',
+          '【15s 硬上限】',
+          '【镜头列表】声明的总时长必须 ≤ 15s。超过则回到 step2 拆成 2 段。',
           '',
-          '【15s 硬上限 — 不可逾越】',
-          '【镜头列表】标题行声明的总时长（"共 N 个镜头，总时长 X 秒"）必须 ≤ 15s。如果该 Sequence 的内容确实需要 > 15s，说明分组时没有拆开——请在 step2 层面拆成 2 段。不要在 prompt 里写 "总时长 19 秒"。',
-          '',
-          '每条 seedance_prompt 必须包含【视觉风格】【资产引用】【镜头列表】【声音总设计】【禁止项】【强制声明】六个模块。',
-          '输出 JSON 对象，字段包含：sequences、optimization_overview。',
+          '每条 seedance_prompt 必须包含六模块格式。输出字段详见 Skill 定义。',
         ].join('\n'),
         { script, step1, step2 },
         0.4
@@ -736,18 +719,14 @@ export async function analyzeSeedanceScript(
         [
           '基于前三步结果，执行原 Skill 第 11 步到第 13 步。',
           '',
-          '【脑内预演 — 每条 seedance_prompt 必须自检】',
-          '对每条 Sequence Prompt，想象它被送进 Seedance 2.0 后生成的视频：',
-          '1. 动作顺序：提示词中的动作链是否按时间顺序描述？Seedance 是否会理解反了？',
-          '2. 运镜矛盾：同一段内是否同时要求了互斥的镜头（如"固定"+"环绕"）？',
-          '3. 时间可行性：每个镜头时间段内的动作量是否能在给定秒数内完成？（1拍≈2.5s）',
-          '4. 否定句检测：所有"不要XX"必须改为正向描述（"不要移动"→"保持固定"）。',
-          '5. 表演细节：每个镜头描述是否有 ≥3 句具体描述？是否包含了表情微变化、身体语言、环境反应、光影变化？如果看到"表情凝重"、"表情烦躁"等抽象情绪标签而非具体动作，必须展开为具体描述。',
-          '6. 发现任何问题 → 在输出中直接给出修正后的 prompt，不要只提意见。',
+          '【脑内预演 — 每条 seedance_prompt 自检】',
+          '1. 动作链是否按时间顺序描述？运镜是否有矛盾（如"固定"+"环绕"）？',
+          '2. 每个时间段动作量是否在给定秒数内可完成（1拍≈2.5s）？',
+          '3. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
+          '4. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
           '',
-          '必须做 Prompt 可执行性检查、剪辑连续性检查；如发现问题，在输出中直接给出修正后的最终 sequences。',
-          '输出最终完整 JSON 对象，必须保留前面步骤的核心字段，并包含：prompt_executability_check、editing_continuity_check、sequences、copyable_prompt_list。',
-          '不要为了迎合固定段数或固定时长改写原 Skill 规则。',
+          '执行 Skill 第 11 步的完整质量门检查（17 项）和第 11.1 步的剪辑连续性检查（8 项）。',
+          '输出最终完整 JSON，保留前面步骤的核心字段。不要为迎合固定段数或时长改写 Skill 规则。',
         ].join('\n'),
         { script, step1, step2, step3 }
       )
@@ -784,17 +763,14 @@ export async function analyzeSeedanceScript(
         const retryStep2 = await requestStep(
           `第 8 步（修正重试 ${retry}）：Sequence 分组表 — 必须 ≥ ${minRequired} 段，每条 ≤ 15s`,
           [
-            `上一次输出有 ${issues.length} 个问题：${issues.join('；')}`,
+            `上一次问题：${issues.join('；')}`,
             '',
-            '请重新执行分组，必须同时满足：',
-            `1. Sequence 总数 ≥ ${minRequired} 段（预估总时长 ${estimatedTotal}s ÷ 12s/段）`,
-            '2. 每条 Sequence 的【镜头列表】声明总时长 ≤ 15s（Seedance 2.0 硬上限，不可突破）',
-            '3. 如果当前某个 Sequence 声明时长 > 15s，必须拆成 2 段，每段 ≤ 15s',
-            '4. 强情绪停顿、闪回、图鉴卡独立成 5-8 秒的短 Sequence',
-            '5. 不要合并场景不同的镜头',
+            '重新执行分组，必须满足：',
+            `1. Sequence 总数 ≥ ${minRequired} 段（${estimatedTotal}s ÷ 12s/段）`,
+            '2. 每条 Sequence ≤ 15s。超过则拆成 2 段。',
+            '3. 强情绪/闪回/图鉴卡独立 5-8s；不合并不同场景的镜头。',
             '',
-            '输出 JSON 对象，字段包含：sequence_grouping、sequence_count、average_sequence_duration、duration_check_result。',
-            '在 duration_check_result 中必须验证：① sequence_count × 12 ≥ estimated_total_duration_seconds；② 每条 Sequence 声明时长 ≤ 15s。',
+            'duration_check_result 必须验证段数底线和单条时长。',
           ].join('\n'),
           { script, previous_result: step1 }
         )
@@ -805,18 +781,10 @@ export async function analyzeSeedanceScript(
           [
             '基于新的分组结果，重新生成所有 Sequence Prompt。',
             '',
-            '【镜头改写规则 — 每个镜头的描述必须包含以下维度，用导演叙述式段落写，不要一句话带过】',
-            '1. 表情与微表情：不要写"表情凝重"、"表情烦躁"这类抽象标签。写具体变化——眉头怎么动、嘴唇怎么抿、瞳孔怎么扫、耳朵/脸颊有没有变色、呼吸节奏有没有变化。',
-            '2. 身体语言：手指、肩膀、翅膀、尾巴等身体部位的具体动作。不是"紧张"而是"双手食指在身前轻轻对点，翅膀收拢贴在背后"。',
-            '3. 环境反应：角色的情绪如何影响周围环境——冰霜从哪里开始蔓延、冰晶怎么漂浮、花瓣怎么飘落、光影怎么变化。精灵角色的情绪应该外化为视觉特效。',
-            '4. 光影与氛围：光源方向、色调冷暖、有没有丁达尔光柱、阴影软硬。光不是背景，是和角色互动的——"她发消息的瞬间，色调从暖金向冷蓝偏移"。',
-            '5. 动作链：用"→"思维串起连续动作（起身→走到门前→推开门），不要只写孤立的单个动作。',
-            '6. 精灵世界观：角色默认悬浮/漂浮/绕飞，不要写"站"、"走"、"坐"等地面人类动作。',
+            '【镜头改写规则】',
+            '每个镜头用导演叙述式段落写（≥3 句话），涵盖：表情与微表情的具体变化、身体语言的细节动作、情绪外化的环境反应、光影与氛围的互动变化、动作链的连续推进。精灵角色默认悬浮/漂浮/绕飞。',
             '',
-            '每条 seedance_prompt 的【镜头列表】中，每个镜头必须是一段 ≥ 3 句话的导演叙述，不是一行摘要。',
-            '',
-            '每条 seedance_prompt 必须包含【视觉风格】【资产引用】【镜头列表】【声音总设计】【禁止项】【强制声明】六个模块。',
-            '输出 JSON 对象，字段包含：sequences、optimization_overview。',
+            '每条 seedance_prompt 必须包含六模块格式。输出字段详见 Skill 定义。',
           ].join('\n'),
           { script, step1, retryStep2 },
           0.4
@@ -828,17 +796,13 @@ export async function analyzeSeedanceScript(
           [
             '基于前三步结果，执行原 Skill 第 11 步到第 13 步。',
             '',
-            '【脑内预演 — 每条 seedance_prompt 必须自检】',
-            '对每条 Sequence Prompt，想象它被送进 Seedance 2.0 后生成的视频：',
-            '1. 动作顺序：提示词中的动作链是否按时间顺序描述？Seedance 是否会理解反了？',
-            '2. 运镜矛盾：同一段内是否同时要求了互斥的镜头（如"固定"+"环绕"）？',
-            '3. 时间可行性：每个镜头时间段内的动作量是否能在给定秒数内完成？（1拍≈2.5s）',
-            '4. 否定句检测：所有"不要XX"必须改为正向描述（"不要移动"→"保持固定"）。',
-            '5. 表演细节：每个镜头描述是否有 ≥3 句具体描述？是否包含了表情微变化、身体语言、环境反应、光影变化？',
-            '6. 详细检查：sequence_count × 12 ≥ estimated_total_duration_seconds 是否仍成立？如果不成立，必须进一步拆分长 Sequence。',
-            '7. 发现任何问题 → 在输出中直接给出修正后的 prompt，不要只提意见。',
+            '【脑内预演】',
+            '1. 动作链时间顺序是否正确？有无运镜矛盾？动作量是否在秒数内可完成（1拍≈2.5s）？',
+            '2. 否定句改正向描述。表演细节 ≥3 句。',
+            `3. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
+            '4. 发现问题 → 直接给出修正后的 prompt。',
             '',
-            '输出最终完整 JSON 对象，必须保留前面步骤的核心字段，并包含：prompt_executability_check、editing_continuity_check、sequences、copyable_prompt_list。',
+            '执行完整质量门检查（17 项）和剪辑连续性检查（8 项）。输出最终完整 JSON。',
           ].join('\n'),
           { script, step1, retryStep2, retryStep3 }
         )

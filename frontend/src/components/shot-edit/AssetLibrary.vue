@@ -175,11 +175,13 @@ const TYPE_LABELS: Record<AssetCatalogType, string> = {
   effect: '特效',
   reference: '参考',
   video: '视频',
+  audio: '声音',
 }
 
 const FILE_TYPE_LABELS: Record<AssetFileType, string> = {
   image: '图片',
   video: '视频',
+  audio: '声音',
   model: '模型',
   texture: '贴图',
   reference: '参考',
@@ -194,6 +196,7 @@ const tabs: Array<{ value: AssetCatalogType; label: string }> = [
   { value: 'costume', label: '服装' },
   { value: 'effect', label: '特效' },
   { value: 'video', label: '视频' },
+  { value: 'audio', label: '声音' },
 ]
 
 const props = defineProps<{

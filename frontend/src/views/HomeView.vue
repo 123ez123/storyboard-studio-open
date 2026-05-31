@@ -45,9 +45,9 @@
             class="card-hover p-0 overflow-hidden block group relative cursor-pointer"
             role="button"
             tabindex="0"
-            @click="openProject(project.id)"
-            @keydown.enter.prevent="openProject(project.id)"
-            @keydown.space.prevent="openProject(project.id)"
+            @click="openProject(project)"
+            @keydown.enter.prevent="openProject(project)"
+            @keydown.space.prevent="openProject(project)"
           >
             <!-- 封面 -->
             <div
@@ -179,6 +179,7 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useAuthStore } from '@/stores/authStore'
 import { projectsApi } from '@/api/projects'
+import type { ProjectSummary } from '@/types'
 
 const store = useProjectStore()
 const auth = useAuthStore()
@@ -193,9 +194,14 @@ const deletingId = ref<string | null>(null)
 const editingId = ref<string | null>(null)
 const editingTitle = ref('')
 
-function openProject(projectId: string) {
-  // 中文说明：整个项目卡片都能进入项目，避免用户点到卡片空白区时看起来“没反应”。
-  router.push({ name: 'Storyboard', params: { id: projectId } })
+function openProject(project: ProjectSummary) {
+  // 中文说明：只有 Seedance 卡片、没有普通分镜的项目，点击封面时直接进入 Seedance 工作台。
+  if (project.shot_count === 0 && (project.seedance_card_count ?? 0) > 0) {
+    router.push({ name: 'Seedance', params: { id: project.id } })
+    return
+  }
+  // 中文说明：普通项目仍然保持原来的分镜入口，避免改变已有主流程。
+  router.push({ name: 'Storyboard', params: { id: project.id } })
 }
 
 onMounted(async () => {

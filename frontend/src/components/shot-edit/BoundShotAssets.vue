@@ -115,6 +115,7 @@ const TYPE_LABELS: Partial<Record<AssetCatalogType, string>> = {
 const FILE_TYPE_LABELS: Record<AssetFileType, string> = {
   image: '图片',
   video: '视频',
+  audio: '声音',
   model: '模型',
   texture: '贴图',
   reference: '参考',

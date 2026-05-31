@@ -126,6 +126,11 @@
                   <div v-if="file.public_url && file.file_type === 'image'" class="h-full w-full bg-bg-panel">
                     <img :src="file.public_url" class="w-full h-full object-cover" :alt="file.display_name" />
                   </div>
+                  <div v-else-if="file.public_url && file.file_type === 'audio'" class="flex h-full w-full flex-col items-center justify-center gap-2 bg-bg-panel p-3">
+                    <span class="flex h-12 w-12 items-center justify-center rounded-full border border-brand-500/30 bg-brand-50 text-sm text-brand-400">声音</span>
+                    <span class="line-clamp-2 text-center text-xs text-ink-secondary">{{ file.display_name }}</span>
+                    <audio :src="file.public_url" controls class="w-full max-w-[10rem]" @click.stop />
+                  </div>
                   <div v-else class="h-full w-full bg-bg-panel" />
                   <div
                     v-if="file.public_url && file.file_type === 'image'"
@@ -317,6 +322,7 @@
               <select v-model="uploadForm.file_type" class="input">
                 <option value="image">图片</option>
                 <option value="video">视频</option>
+                <option value="audio">声音</option>
                 <option value="model">模型</option>
                 <option value="texture">贴图</option>
                 <option value="reference">参考</option>
@@ -369,6 +375,7 @@ const assetTypes: { value: AssetCatalogType; label: string }[] = [
   { value: 'effect', label: '特效' },
   { value: 'reference', label: '参考图' },
   { value: 'video', label: '视频' },
+  { value: 'audio', label: '声音' },
 ]
 
 const variantTypes: { value: AssetVariantType; label: string }[] = [
@@ -611,7 +618,7 @@ async function saveVariant() {
 function openUploadDialog() {
   uploadFileRef.value = null
   fileUploadError.value = ''
-  uploadForm.file_type = 'image'
+  uploadForm.file_type = selectedType.value === 'audio' ? 'audio' : 'image'
   uploadForm.variant_id = ''
   uploadForm.display_name = ''
   uploadForm.note = ''
@@ -632,6 +639,7 @@ function openFilePreview(file: AssetCatalogEntity['files'][number]) {
 function inferUploadFileType(file: File): AssetFileType {
   if (file.type.startsWith('image/')) return 'image'
   if (file.type.startsWith('video/')) return 'video'
+  if (file.type.startsWith('audio/')) return 'audio'
   return 'reference'
 }
 

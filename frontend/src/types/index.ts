@@ -82,9 +82,9 @@ export interface AuthUser {
   updated_at: string
 }
 
-export type AssetCatalogType = 'character' | 'scene' | 'prop' | 'costume' | 'effect' | 'reference' | 'video'
+export type AssetCatalogType = 'character' | 'scene' | 'prop' | 'costume' | 'effect' | 'reference' | 'video' | 'audio'
 export type AssetVariantType = 'costume' | 'state' | 'time' | 'damage' | 'transformation' | 'weather' | 'style' | 'default'
-export type AssetFileType = 'image' | 'video' | 'model' | 'texture' | 'reference' | 'other'
+export type AssetFileType = 'image' | 'video' | 'audio' | 'model' | 'texture' | 'reference' | 'other'
 export type AssetFileStatus = 'draft' | 'approved' | 'deprecated'
 export type AssetBindingStatus = 'unbound' | 'auto' | 'confirmed' | 'needs_review'
 
@@ -272,7 +272,7 @@ export interface SeedanceAssetBinding {
   file_id: string
   entity_id: string
   name: string
-  type: AssetType
+  type: AssetType | 'reference' | 'audio'
   public_url?: string
 }
 
@@ -557,6 +557,7 @@ export interface ProjectSummary {
   title: string
   description: string
   shot_count: number
+  seedance_card_count?: number
   thumbnail?: string
   updated_at: string
   created_at: string

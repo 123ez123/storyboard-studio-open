@@ -219,6 +219,7 @@ export interface ProjectSummary {
   title: string
   description: string
   shot_count: number
+  seedance_card_count?: number
   thumbnail?: string
   updated_at: string
   created_at: string
@@ -396,7 +397,7 @@ export interface SeedanceAssetBinding {
   file_id: string
   entity_id: string
   name: string
-  type: AssetType
+  type: AssetType | 'reference' | 'audio'
   public_url?: string
 }
 

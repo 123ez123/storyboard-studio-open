@@ -2,9 +2,9 @@ import Database from 'better-sqlite3'
 import { nanoid } from 'nanoid'
 import { getAppDatabase } from './authDb.js'
 
-export type AssetCatalogType = 'character' | 'scene' | 'prop' | 'costume' | 'effect' | 'reference' | 'video'
+export type AssetCatalogType = 'character' | 'scene' | 'prop' | 'costume' | 'effect' | 'reference' | 'video' | 'audio'
 export type AssetVariantType = 'costume' | 'state' | 'time' | 'damage' | 'transformation' | 'weather' | 'style' | 'default'
-export type AssetFileType = 'image' | 'video' | 'model' | 'texture' | 'reference' | 'other'
+export type AssetFileType = 'image' | 'video' | 'audio' | 'model' | 'texture' | 'reference' | 'other'
 export type AssetFileStatus = 'draft' | 'approved' | 'deprecated'
 
 export interface AssetEntity {
@@ -112,7 +112,7 @@ function migrateAssetCatalog(database: Database.Database) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS asset_entities (
       id TEXT PRIMARY KEY,
-      type TEXT NOT NULL CHECK(type IN ('character', 'scene', 'prop', 'costume', 'effect', 'reference', 'video')),
+      type TEXT NOT NULL CHECK(type IN ('character', 'scene', 'prop', 'costume', 'effect', 'reference', 'video', 'audio')),
       display_name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       default_variant_id TEXT,
@@ -171,6 +171,37 @@ function migrateAssetCatalog(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_asset_files_entity ON asset_files(entity_id);
     CREATE INDEX IF NOT EXISTS idx_asset_files_variant ON asset_files(variant_id);
   `)
+
+  const entitiesSchema = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'asset_entities'")
+    .get() as { sql?: string } | undefined
+  if (entitiesSchema?.sql && !entitiesSchema.sql.includes("'audio'")) {
+    // 中文说明：旧资产库的 CHECK 约束没有“声音”，SQLite 只能通过重建表来升级。
+    database.pragma('foreign_keys = OFF')
+    const migrateEntities = database.transaction(() => {
+      database.exec(`
+        ALTER TABLE asset_entities RENAME TO asset_entities_audio_migration_old;
+        CREATE TABLE asset_entities (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL CHECK(type IN ('character', 'scene', 'prop', 'costume', 'effect', 'reference', 'video', 'audio')),
+          display_name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          default_variant_id TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          archived INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO asset_entities (id, type, display_name, description, default_variant_id, created_by, created_at, updated_at, archived)
+        SELECT id, type, display_name, description, default_variant_id, created_by, created_at, updated_at, archived
+        FROM asset_entities_audio_migration_old;
+        DROP TABLE asset_entities_audio_migration_old;
+      `)
+    })
+    migrateEntities()
+    database.pragma('foreign_keys = ON')
+  }
+
 }
 
 function hydrateEntities(rows: AssetEntityRow[]): AssetEntityDetail[] {
