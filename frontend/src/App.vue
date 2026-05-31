@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-screen bg-bg-base">
+  <div class="flex min-h-screen bg-bg-base justify-center">
     <router-view v-if="isLoginPage" />
 
     <template v-else>

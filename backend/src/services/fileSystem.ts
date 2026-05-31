@@ -199,6 +199,32 @@ function projectThumbnailFromShot(projectId: string, shotId: string, shot: Shot)
   return `/images/${projectId}/${shotId}/${current.filename}`
 }
 
+async function projectThumbnailFromSeedance(projectId: string) {
+  try {
+    const raw = await fs.readFile(path.join(PROJECTS_DIR, projectId, '_seedance', 'board.json'), 'utf-8')
+    const board = JSON.parse(raw) as {
+      cards?: Array<{
+        id?: string
+        selected_preview_version?: number
+        selected_video_version?: number
+        preview_versions?: Array<{ version: number; public_url?: string }>
+        video_versions?: Array<{ version: number; poster_url?: string }>
+      }>
+    }
+    for (const card of board.cards ?? []) {
+      const selectedVideo = card.video_versions?.find((version) => version.version === card.selected_video_version)
+        ?? card.video_versions?.[card.video_versions.length - 1]
+      if (selectedVideo?.poster_url) return selectedVideo.poster_url
+      const selectedPreview = card.preview_versions?.find((version) => version.version === card.selected_preview_version)
+        ?? card.preview_versions?.[card.preview_versions.length - 1]
+      if (selectedPreview?.public_url) return selectedPreview.public_url
+    }
+  } catch {
+    // 没有 Seedance 数据时保持普通项目封面逻辑。
+  }
+  return undefined
+}
+
 export async function listProjects(): Promise<ProjectSummary[]> {
   await ensureDir(PROJECTS_DIR)
   const entries = await fs.readdir(PROJECTS_DIR, { withFileTypes: true })
@@ -217,6 +243,10 @@ export async function listProjects(): Promise<ProjectSummary[]> {
         } catch {
           // ignore missing shot
         }
+      }
+      if (!thumbnail) {
+        // 中文说明：有些项目只做 Seedance 视频卡片，还没有普通分镜图；首页封面用 Seedance 预览图兜底。
+        thumbnail = await projectThumbnailFromSeedance(proj.id)
       }
       summaries.push({
         id: proj.id,

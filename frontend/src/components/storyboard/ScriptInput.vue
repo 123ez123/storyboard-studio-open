@@ -27,21 +27,34 @@
         />
       </div>
 
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-xs text-ink-muted">
-          AI 将自动识别场景节拍，拆分为独立分镜并生成提示词
+          解析剧本会生成分镜表；Seedance 会直接用当前文本生成视频 Sequence 卡片
         </p>
-        <button
-          class="btn-primary flex items-center gap-2"
-          :disabled="!scriptText.trim() || loading"
-          @click="handleParse"
-        >
-          <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-          </svg>
-          <span>{{ loading ? '解析中...' : '解析剧本' }}</span>
-        </button>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <button
+            class="btn-secondary flex items-center gap-2"
+            :disabled="!scriptText.trim() || loading || seedanceLoading"
+            @click="handleSeedanceExtract"
+          >
+            <svg v-if="seedanceLoading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+            </svg>
+            <span>{{ seedanceLoading ? '提交中...' : '生成 Seedance 视频卡片' }}</span>
+          </button>
+          <button
+            class="btn-primary flex items-center gap-2"
+            :disabled="!scriptText.trim() || loading || seedanceLoading"
+            @click="handleParse"
+          >
+            <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+            </svg>
+            <span>{{ loading ? '解析中...' : '解析剧本' }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="boundInfo" class="text-sm text-success bg-success-bg px-3 py-2 rounded-lg">
@@ -56,12 +69,16 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { seedanceApi } from '@/api/seedance'
 import { useProjectStore } from '@/stores/projectStore'
 
 const store = useProjectStore()
+const router = useRouter()
 const expanded = ref(false)
 const scriptText = ref('')
 const loading = ref(false)
+const seedanceLoading = ref(false)
 const error = ref('')
 const boundInfo = ref('')
 
@@ -81,6 +98,22 @@ async function handleParse() {
     error.value = err instanceof Error ? err.message : '解析失败，请重试'
   } finally {
     loading.value = false
+  }
+}
+
+async function handleSeedanceExtract() {
+  if (!scriptText.value.trim() || !store.currentProject) return
+  seedanceLoading.value = true
+  error.value = ''
+  boundInfo.value = ''
+  try {
+    await seedanceApi.extract(store.currentProject.id, scriptText.value)
+    await store.fetchProject(store.currentProject.id)
+    await router.push({ name: 'Seedance', params: { id: store.currentProject.id } })
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '提交 Seedance 视频卡片失败，请重试'
+  } finally {
+    seedanceLoading.value = false
   }
 }
 </script>

@@ -88,24 +88,44 @@
             <h2 class="font-semibold text-ink-primary">剧本拆分提示词</h2>
             <p class="mt-1 text-sm text-ink-muted">这里改的是后台真正使用的拆分规则。保存后下一次剧本分析会立刻使用新提示词。</p>
           </div>
-          <button class="btn-secondary text-sm text-warning" :disabled="saving" @click="resetPrompts">
-            恢复默认提示词
-          </button>
+          <div class="flex flex-wrap gap-2">
+            <button class="btn-secondary text-sm" @click="openPromptFullscreen('analyze_script_system', '剧本拆分 system prompt')">
+              全屏编辑
+            </button>
+            <button class="btn-secondary text-sm text-warning" :disabled="saving" @click="resetPrompts">
+              恢复默认提示词
+            </button>
+          </div>
         </div>
 
         <div class="mt-5 grid gap-4">
           <div>
-            <label class="label">剧本拆分 system prompt</label>
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <label class="label mb-0">剧本拆分 system prompt</label>
+              <button class="text-xs text-brand-400 hover:text-brand-300" @click="openPromptFullscreen('analyze_script_system', '剧本拆分 system prompt')">
+                放大
+              </button>
+            </div>
             <textarea v-model="prompts.analyze_script_system" class="input min-h-[260px] font-mono text-sm leading-6" />
           </div>
           <div>
-            <label class="label">用户 prompt 模板</label>
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <label class="label mb-0">用户 prompt 模板</label>
+              <button class="text-xs text-brand-400 hover:text-brand-300" @click="openPromptFullscreen('user_prompt_template', '用户 prompt 模板')">
+                放大
+              </button>
+            </div>
             <textarea v-model="prompts.user_prompt_template" class="input min-h-[130px] font-mono text-sm leading-6" />
             <p class="mt-1 text-xs text-ink-muted">可使用 <code class="font-mono">{{ stylePresetToken }}</code> 和 <code class="font-mono">{{ scriptToken }}</code>，系统会自动替换成风格和剧本文本。</p>
           </div>
           <details class="rounded-lg border border-line bg-bg-elevated p-4">
             <summary class="cursor-pointer text-sm font-medium text-ink-secondary">旧版简单拆分 prompt</summary>
-            <textarea v-model="prompts.parse_script_system" class="input mt-3 min-h-[180px] font-mono text-sm leading-6" />
+            <div class="mt-3 flex justify-end">
+              <button class="text-xs text-brand-400 hover:text-brand-300" @click="openPromptFullscreen('parse_script_system', '旧版简单拆分 prompt')">
+                放大
+              </button>
+            </div>
+            <textarea v-model="prompts.parse_script_system" class="input mt-2 min-h-[180px] font-mono text-sm leading-6" />
           </details>
         </div>
 
@@ -172,6 +192,36 @@
       <p v-if="message" class="rounded-lg border border-success/20 bg-success-bg px-4 py-3 text-sm text-success">{{ message }}</p>
       <p v-if="error" class="rounded-lg border border-danger/20 bg-danger-bg px-4 py-3 text-sm text-danger">{{ error }}</p>
     </main>
+
+    <Transition name="fade">
+      <div
+        v-if="fullscreenPrompt"
+        class="fixed inset-0 z-[80] flex flex-col bg-bg-base/95 backdrop-blur"
+      >
+        <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-bg-panel px-5 py-3">
+          <div>
+            <h3 class="font-semibold text-ink-primary">{{ fullscreenPrompt.title }}</h3>
+            <p class="mt-0.5 text-xs text-ink-muted">全屏编辑，关闭后内容会保留在当前表单里，点击保存提示词才会写入后台。</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn-primary text-sm" :disabled="saving" @click="savePrompts">
+              {{ saving ? '保存中...' : '保存提示词' }}
+            </button>
+            <button class="btn-secondary text-sm" @click="fullscreenPrompt = null">
+              关闭
+            </button>
+          </div>
+        </div>
+        <div class="min-h-0 flex-1 p-5">
+          <textarea
+            :value="fullscreenPromptValue"
+            class="input h-full min-h-0 w-full resize-none font-mono text-sm leading-6"
+            spellcheck="false"
+            @input="updateFullscreenPrompt"
+          />
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -181,6 +231,8 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import { systemSettingsApi, type LauncherStatus, type PromptSettings, type RuntimeSettings, type TaskWorkerStatus } from '@/api/systemSettings'
 import type { Character, Prop, Scene, ShotTableRow } from '@/types'
 
+type PromptKey = keyof PromptSettings
+
 const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
@@ -189,6 +241,7 @@ const error = ref('')
 const updatedRaw = ref('')
 const worker = ref<TaskWorkerStatus | null>(null)
 const launcher = ref<LauncherStatus | null>(null)
+const fullscreenPrompt = ref<{ key: PromptKey; title: string } | null>(null)
 
 const prompts = reactive<PromptSettings>({
   parse_script_system: '',
@@ -219,6 +272,16 @@ const testResult = ref<{
 } | null>(null)
 
 const updatedAt = computed(() => updatedRaw.value ? new Date(updatedRaw.value).toLocaleString('zh-CN', { hour12: false }) : '')
+const fullscreenPromptValue = computed(() => fullscreenPrompt.value ? prompts[fullscreenPrompt.value.key] : '')
+
+function openPromptFullscreen(key: PromptKey, title: string) {
+  fullscreenPrompt.value = { key, title }
+}
+
+function updateFullscreenPrompt(event: Event) {
+  if (!fullscreenPrompt.value) return
+  prompts[fullscreenPrompt.value.key] = (event.target as HTMLTextAreaElement).value
+}
 
 function applySettings(payload: Awaited<ReturnType<typeof systemSettingsApi.get>>) {
   Object.assign(prompts, payload.settings.prompts)

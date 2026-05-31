@@ -69,6 +69,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/NineGridView.vue'),
     props: true,
   },
+  {
+    path: '/project/:id/seedance',
+    name: 'Seedance',
+    component: () => import('@/views/SeedanceView.vue'),
+    props: true,
+  },
 ]
 
 const router = createRouter({

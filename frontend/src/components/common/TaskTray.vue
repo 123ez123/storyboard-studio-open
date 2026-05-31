@@ -108,18 +108,27 @@ function getTaskTitle(task: TaskRecord) {
   if (task.type === 'image.generate') return `出图 · ${shotLabel}`
   if (task.type === 'image.inpaint') return `局部重绘 · ${shotLabel}`
   if (task.type === 'art.image.generate') return '美术资产生成'
+  if (task.type === 'seedance.extract') return 'Seedance 剧本拆分'
+  if (task.type === 'seedance.preview.generate') return 'Seedance 图片预览'
+  if (task.type === 'seedance.video.generate') return 'Seedance 视频生成'
   return `视频生成 · ${shotLabel}`
 }
 
 function getTaskMeta(task: TaskRecord) {
   const progress = Math.round(task.progress || 0)
   const attempt = `${task.attempts}/${task.maxAttempts}`
+  const stage = getTaskStage(task)
   if (task.status === 'pending') return `等待执行 · 第 ${attempt} 次`
   if (task.status === 'running') {
     const runtime = task.startedAt ? formatDuration(nowTick.value - task.startedAt) : ''
-    return `执行中 · ${progress}% · 第 ${attempt} 次${runtime ? ` · ${runtime}` : ''}`
+    return `${stage || '执行中'} · ${progress}% · 第 ${attempt} 次${runtime ? ` · ${runtime}` : ''}`
   }
   return `执行失败 · 第 ${attempt} 次`
+}
+
+function getTaskStage(task: TaskRecord) {
+  const result = task.result as { stage?: unknown } | null | undefined
+  return typeof result?.stage === 'string' ? result.stage : ''
 }
 
 function getStatusLabel(task: TaskRecord) {

@@ -61,7 +61,7 @@
 
     <!-- 资产库抽屉只在支持打开抽屉的页面显示；独立工具页没有抽屉监听，避免出现无效按钮。 -->
     <button
-      v-if="navigationProjectId && route.name !== 'ArtDesign' && route.name !== 'NineGrid'"
+      v-if="navigationProjectId && route.name !== 'ArtDesign' && route.name !== 'NineGrid' && route.name !== 'Seedance'"
       class="sidebar-btn"
       aria-label="项目资产库"
       data-tooltip="项目资产库"
@@ -87,6 +87,21 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 20a8 8 0 100-16 7 7 0 00-1 13.93c.8.16 1.5-.45 1.5-1.27v-.31c0-.75.6-1.35 1.35-1.35H15a5 5 0 005-5c0-3.31-3.58-6-8-6"/>
         <circle cx="7.5" cy="10" r="1" fill="currentColor"/>
         <circle cx="10" cy="7" r="1" fill="currentColor"/>
+      </svg>
+    </router-link>
+
+    <!-- Seedance 视频：独立视频卡片工作台，不写入普通分镜和九宫格流程。 -->
+    <router-link
+      v-if="navigationProjectId"
+      :to="`/project/${navigationProjectId}/seedance`"
+      class="sidebar-btn"
+      :class="{ 'sidebar-btn-active': route.name === 'Seedance' }"
+      aria-label="Seedance 视频"
+      data-tooltip="Seedance 视频"
+    >
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="14" rx="2" stroke-width="1.8"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10 9l5 3-5 3V9z"/>
       </svg>
     </router-link>
 

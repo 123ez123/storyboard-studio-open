@@ -63,6 +63,26 @@ function runningHubUrl(pathname: string) {
   return `${config.runningHub.baseUrl.replace(/\/$/, '')}${pathname.startsWith('/') ? pathname : `/${pathname}`}`
 }
 
+function mergeAbortSignals(signal: AbortSignal | undefined, timeoutMs: number) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  if (!signal) return timeoutSignal
+  return AbortSignal.any([signal, timeoutSignal])
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 function extractErrorMessage(payload: unknown, fallback: string) {
   if (!payload || typeof payload !== 'object') return fallback
   const record = payload as Record<string, unknown>
@@ -108,17 +128,17 @@ async function parseJsonResponse<T>(response: Response, fallbackMessage: string)
   return payload as T
 }
 
-async function requestJson<T>(pathname: string, body: unknown, signal?: AbortSignal): Promise<T> {
+async function requestJson<T>(pathname: string, body: unknown, signal?: AbortSignal, timeoutMs = 120000): Promise<T> {
   assertApiKey()
-  const response = await fetch(runningHubUrl(pathname), {
+  const response = await withTimeout(fetch(runningHubUrl(pathname), {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${config.runningHub.apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
-    signal,
-  })
+    signal: mergeAbortSignals(signal, timeoutMs),
+  }), timeoutMs + 1000, 'RunningHub 请求超时，请稍后重试或检查接口参数')
   return parseJsonResponse<T>(response, 'RunningHub 请求失败')
 }
 
@@ -127,6 +147,7 @@ export async function uploadRunningHubFile(input: {
   mime: string
   buffer: Buffer
   signal?: AbortSignal
+  timeoutMs?: number
 }): Promise<RunningHubUploadResult> {
   assertApiKey()
   const formData = new FormData()
@@ -134,14 +155,14 @@ export async function uploadRunningHubFile(input: {
   formData.append('file', blob, input.filename)
 
   // 中文说明：RunningHub 标准模型不能直接吃本地 Buffer，必须先上传拿到临时 download_url。
-  const response = await fetch(runningHubUrl('/openapi/v2/media/upload/binary'), {
+  const response = await withTimeout(fetch(runningHubUrl('/openapi/v2/media/upload/binary'), {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${config.runningHub.apiKey}`,
     },
     body: formData,
-    signal: input.signal,
-  })
+    signal: mergeAbortSignals(input.signal, input.timeoutMs ?? 120000),
+  }), (input.timeoutMs ?? 120000) + 1000, 'RunningHub 文件上传超时，请稍后重试')
 
   const payload = await parseJsonResponse<RunningHubEnvelope<{
     type?: string

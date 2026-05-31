@@ -1,6 +1,6 @@
 export interface TaskRecord {
   id: string
-  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate' | 'seedance.extract' | 'seedance.preview.generate' | 'seedance.video.generate'
   projectId: string
   shotId?: string
   payload: unknown
@@ -236,6 +236,79 @@ export interface NineGridBoard {
   updated_at: string
 }
 
+export type SeedanceCardStatus =
+  | 'draft'
+  | 'extracting'
+  | 'preview_generating'
+  | 'preview_ready'
+  | 'video_generating'
+  | 'video_ready'
+  | 'failed'
+
+export interface SeedancePreviewVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface SeedanceVideoVersion {
+  version: number
+  filename: string
+  public_url: string
+  poster_url?: string
+  generated_at: string
+  prompt: string
+  provider_job_id?: string
+  duration_ms?: number
+  width?: number
+  height?: number
+}
+
+export interface SeedanceAssetBinding {
+  file_id: string
+  entity_id: string
+  name: string
+  type: AssetType
+  public_url?: string
+}
+
+export interface SeedanceCard {
+  id: string
+  index: number
+  title: string
+  description: string
+  prompt: string
+  duration: number
+  aspect_ratio: '16:9'
+  resolution: '480p' | '720p' | '1080p' | '4k'
+  character_names: string[]
+  scene_names: string[]
+  prop_names: string[]
+  asset_catalog_file_ids: string[]
+  asset_bindings: SeedanceAssetBinding[]
+  status: SeedanceCardStatus
+  task_id?: string
+  error?: string
+  preview_versions: SeedancePreviewVersion[]
+  video_versions: SeedanceVideoVersion[]
+  selected_preview_version?: number
+  selected_video_version?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface SeedanceBoard {
+  project_id: string
+  source_script: string
+  workflow_result?: unknown
+  cards: SeedanceCard[]
+  updated_at: string
+}
+
 export interface ShotEditLock {
   project_id: string
   shot_id: string
@@ -252,7 +325,7 @@ export interface TaskEventPayload {
   project_id: string
   shot_id?: string
   status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
-  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate'
+  type: 'image.generate' | 'image.inpaint' | 'video.generate' | 'art.image.generate' | 'nine-grid.generate' | 'seedance.extract' | 'seedance.preview.generate' | 'seedance.video.generate'
   progress: number
   attempts: number
   max_attempts: number

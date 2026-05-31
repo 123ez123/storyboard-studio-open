@@ -973,7 +973,7 @@ const precheckDialog = ref<{
   unbound: Shot[]
   risky: Array<{ shot: Shot; issues: string[] }>
 } | null>(null)
-const batchGenerateModel = ref('rh-image-v2')
+const batchGenerateModel = ref('rh-image-g-2')
 const batchImageSize = ref('2k')
 const batchAspectRatio = ref<'1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'>('16:9')
 const batchFixedSize = ref('1024x1024')
@@ -987,7 +987,7 @@ const BATCH_IMAGE_MODELS = [
   { value: 'rh-image-v2', label: 'RH V2 低价', desc: 'RunningHub 图生图低价版，需要已绑定素材和企业级共享 API Key。' },
   { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: 'RunningHub PRO 图生图官方稳定版，需要企业级共享 API Key。' },
   { value: 'rh-image-pro', label: 'RH PRO 低价', desc: 'RunningHub PRO 图生图低价版，需要企业级共享 API Key。' },
-  { value: 'rh-image-g-2', label: 'RH G-2', desc: 'RunningHub G-2 图生图低价版，需要企业级共享 API Key。' },
+  { value: 'rh-image-g-2', label: 'RH G-2 低价', desc: 'RunningHub G-2 图生图低价版，需要企业级共享 API Key。' },
   { value: 'rh-image-g-1.5-official', label: 'RH G-1.5 官方', desc: 'RunningHub G-1.5 图生图官方版，需要企业级共享 API Key。' },
 ]
 const selectedBatchModelDesc = computed(() =>
