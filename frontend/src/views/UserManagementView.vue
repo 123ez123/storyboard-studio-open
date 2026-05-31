@@ -81,6 +81,8 @@
                 <option value="director">导演</option>
                 <option value="artist">制作人员</option>
                 <option value="asset_artist">美术</option>
+                <option value="producer">制片人（只读）</option>
+                <option value="boss">老板（只读）</option>
               </select>
             </div>
             <label class="flex items-center gap-2 text-sm text-ink-secondary">
@@ -114,6 +116,8 @@ const ROLE_LABELS: Record<UserRole, string> = {
   director: '导演',
   artist: '制作人员',
   asset_artist: '美术',
+  producer: '制片人',
+  boss: '老板',
 }
 
 const users = ref<AuthUser[]>([])
@@ -135,6 +139,7 @@ function roleClass(role: UserRole) {
   if (role === 'admin') return 'bg-brand-50 text-brand-400 border border-brand-500/20'
   if (role === 'director') return 'bg-warning/10 text-warning border border-warning/20'
   if (role === 'asset_artist') return 'bg-success/10 text-success border border-success/20'
+  if (role === 'producer' || role === 'boss') return 'bg-bg-elevated text-ink-primary border border-line'
   return 'bg-bg-elevated text-ink-secondary border border-line'
 }
 

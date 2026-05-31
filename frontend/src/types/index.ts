@@ -16,7 +16,7 @@ export interface TaskRecord {
   cancelRequested: boolean
 }
 
-export type UserRole = 'admin' | 'director' | 'artist' | 'asset_artist'
+export type UserRole = 'admin' | 'director' | 'artist' | 'asset_artist' | 'producer' | 'boss'
 export type SystemLogLevel = 'info' | 'warn' | 'error'
 export type SystemLogCategory = 'auth' | 'user' | 'shot' | 'task' | 'generation' | 'review' | 'permission' | 'backup' | 'asset' | 'system'
 export type SystemLogResult = 'success' | 'failed' | 'blocked' | 'running'

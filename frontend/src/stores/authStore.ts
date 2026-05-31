@@ -16,6 +16,7 @@ export const useAuthStore = defineStore('auth', () => {
   const isAdmin = computed(() => user.value?.role === 'admin')
   const isDirector = computed(() => user.value?.role === 'director')
   const isAssetArtist = computed(() => user.value?.role === 'asset_artist')
+  const isReadOnlyViewer = computed(() => user.value?.role === 'producer' || user.value?.role === 'boss')
   const canReviewShots = computed(() => isAdmin.value || isDirector.value)
   const canManageShots = computed(() => isAdmin.value)
   const canManageAssets = computed(() => isAdmin.value || isAssetArtist.value)
@@ -75,6 +76,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAdmin,
     isDirector,
     isAssetArtist,
+    isReadOnlyViewer,
     canReviewShots,
     canManageShots,
     canManageAssets,

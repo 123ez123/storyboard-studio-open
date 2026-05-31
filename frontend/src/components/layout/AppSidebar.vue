@@ -107,7 +107,7 @@
 
     <!-- 九宫格分镜：独立生成多张 3x3 故事节拍图，不影响普通分镜卡片。 -->
     <router-link
-      v-if="navigationProjectId"
+      v-if="navigationProjectId && !auth.isReadOnlyViewer"
       :to="`/project/${navigationProjectId}/nine-grid`"
       class="sidebar-btn"
       :class="{ 'sidebar-btn-active': route.name === 'NineGrid' }"
@@ -292,6 +292,8 @@ const roleLabel = computed(() => {
   if (auth.user?.role === 'director') return '导演'
   if (auth.user?.role === 'artist') return '制作人员'
   if (auth.user?.role === 'asset_artist') return '美术'
+  if (auth.user?.role === 'producer') return '制片人'
+  if (auth.user?.role === 'boss') return '老板'
   return '未登录'
 })
 

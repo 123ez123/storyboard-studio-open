@@ -39,6 +39,10 @@ function canPatchState(user: AuthUser, status: ReviewStatus) {
   return user.role === 'artist' || user.role === 'director'
 }
 
+function isReadOnlyRole(user: AuthUser) {
+  return user.role === 'producer' || user.role === 'boss'
+}
+
 export async function collabRoutes(fastify: FastifyInstance) {
   fastify.get('/collab/users', async (request, reply) => {
     if (!requireAuthUser(request, reply)) return reply
@@ -197,6 +201,9 @@ export async function collabRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       const user = requireAuthUser(request, reply)
       if (!user) return reply
+      if (isReadOnlyRole(user)) {
+        return reply.code(403).send({ error: 'FORBIDDEN', message: '当前账号只有查看权限，不能新增批注' })
+      }
       const body = request.body.body?.trim()
       if (!body) return reply.code(400).send({ error: 'INVALID_INPUT', message: '批注内容不能为空' })
 

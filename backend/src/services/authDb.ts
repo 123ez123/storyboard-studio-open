@@ -5,7 +5,7 @@ import path from 'path'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
 
-export type UserRole = 'admin' | 'director' | 'artist' | 'asset_artist'
+export type UserRole = 'admin' | 'director' | 'artist' | 'asset_artist' | 'producer' | 'boss'
 
 export interface AuthUser {
   id: string
@@ -85,7 +85,7 @@ function migrate(database: Database.Database) {
       name TEXT NOT NULL,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist', 'asset_artist')),
+      role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist', 'asset_artist', 'producer', 'boss')),
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -106,8 +106,8 @@ function migrate(database: Database.Database) {
   const usersSchema = database
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
     .get() as { sql?: string } | undefined
-  if (usersSchema?.sql && !usersSchema.sql.includes('asset_artist')) {
-    // SQLite 不能直接修改 CHECK 约束，这里用重建表的方式加入“美术”角色。
+  if (usersSchema?.sql && (!usersSchema.sql.includes('asset_artist') || !usersSchema.sql.includes('producer') || !usersSchema.sql.includes('boss'))) {
+    // SQLite 不能直接修改 CHECK 约束，这里用重建表的方式加入新角色。
     database.pragma('foreign_keys = OFF')
     const migrateUsers = database.transaction(() => {
       database.exec(`
@@ -118,7 +118,7 @@ function migrate(database: Database.Database) {
           name TEXT NOT NULL,
           username TEXT NOT NULL UNIQUE,
           password_hash TEXT NOT NULL,
-          role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist', 'asset_artist')),
+          role TEXT NOT NULL CHECK(role IN ('admin', 'director', 'artist', 'asset_artist', 'producer', 'boss')),
           active INTEGER NOT NULL DEFAULT 1,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL

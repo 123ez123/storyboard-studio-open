@@ -44,7 +44,14 @@ function requireAdminOrDirector(request: FastifyRequest, reply: FastifyReply) {
 }
 
 function normalizeRole(value: unknown): UserRole | null {
-  return value === 'admin' || value === 'director' || value === 'artist' || value === 'asset_artist' ? value : null
+  return value === 'admin'
+    || value === 'director'
+    || value === 'artist'
+    || value === 'asset_artist'
+    || value === 'producer'
+    || value === 'boss'
+    ? value
+    : null
 }
 
 export async function authRoutes(fastify: FastifyInstance) {

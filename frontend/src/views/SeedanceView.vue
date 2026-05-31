@@ -12,6 +12,7 @@
         </button>
         <button class="btn-secondary text-xs px-3 py-1.5" :disabled="loading" @click="loadData">刷新</button>
         <button
+          v-if="canOperateSeedance"
           class="btn-secondary text-xs px-3 py-1.5"
           :disabled="creatingCard || loading"
           title="手动新增一张 Seedance 视频卡片"
@@ -20,6 +21,7 @@
           {{ creatingCard ? '新增中...' : '新增卡片' }}
         </button>
         <button
+          v-if="canOperateSeedance"
           class="btn-secondary text-xs px-3 py-1.5"
           :disabled="exportingPackage || !videoCount"
           :title="videoCount ? '导出所有 Seedance 视频卡片到达芬奇剪辑包' : '请先生成至少一个视频，再导出剪辑包'"
@@ -28,6 +30,7 @@
           {{ exportingPackage ? '导出中...' : '导出剪辑包' }}
         </button>
         <button
+          v-if="canOperateSeedance"
           class="btn-primary text-xs px-3 py-1.5"
           :disabled="extracting || Boolean(extractDisabledReason)"
           :title="extractDisabledReason || '从当前剧本生成 Seedance 视频卡片'"
@@ -92,11 +95,11 @@
         <pre v-if="viewingReport && failedReportText" class="mt-3 max-h-72 overflow-auto rounded border border-line bg-bg-page p-3 text-xs text-ink-secondary whitespace-pre-wrap">{{ failedReportText }}</pre>
         <p v-if="viewingReport && !failedReportText" class="mt-2 text-xs text-ink-muted">加载中...</p>
       </div>
-      <div v-if="extractDisabledReason && !loading" class="rounded-lg border border-warning/25 bg-warning-bg px-4 py-3 text-sm text-warning">
+      <div v-if="canOperateSeedance && extractDisabledReason && !loading" class="rounded-lg border border-warning/25 bg-warning-bg px-4 py-3 text-sm text-warning">
         {{ extractDisabledReason }}
       </div>
 
-      <section v-if="cards.length && !immersiveMode" class="card p-4 flex flex-wrap items-center gap-3">
+      <section v-if="cards.length && !immersiveMode && canOperateSeedance" class="card p-4 flex flex-wrap items-center gap-3">
         <button class="btn-primary text-sm px-5" :disabled="batchPreviewing || !cards.length" @click="generatePreviewBatch">
           {{ batchPreviewing ? '提交中...' : '批量生成图片预览' }}
         </button>
@@ -127,7 +130,9 @@
       <section v-if="loading" class="card p-14 text-center text-ink-muted">读取中...</section>
       <section v-else-if="!cards.length" class="card p-14 text-center">
         <p class="text-lg font-medium text-ink-primary">还没有 Seedance 视频卡片</p>
-        <p class="mt-2 text-sm text-ink-muted">点击“生成视频卡片”，系统会按当前项目剧本拆分视频段落。</p>
+        <p class="mt-2 text-sm text-ink-muted">
+          {{ canOperateSeedance ? '点击“生成视频卡片”，系统会按当前项目剧本拆分视频段落。' : '当前项目还没有可查看的视频卡片。' }}
+        </p>
       </section>
 
       <section
@@ -239,7 +244,7 @@
                   未绑定 @资产
                 </span>
               </div>
-              <button class="btn-secondary text-xs px-3 py-1.5" @click="toggleEdit(card.id)">
+              <button v-if="canOperateSeedance" class="btn-secondary text-xs px-3 py-1.5" @click="toggleEdit(card.id)">
                 {{ editingCardId === card.id ? '收起' : '编辑' }}
               </button>
             </div>
@@ -250,7 +255,7 @@
               {{ assetReviewText(card) }}
             </p>
 
-            <div class="flex gap-2">
+            <div v-if="canOperateSeedance" class="flex gap-2">
               <button class="btn-secondary text-sm flex-1" :disabled="isBusy(card)" @click="generatePreview(card)">
                 {{ card.preview_versions.length ? '重做预览' : '生成预览' }}
               </button>
@@ -424,7 +429,7 @@
           </div>
           </article>
           <button
-            v-if="!immersiveMode"
+            v-if="!immersiveMode && canOperateSeedance"
             class="absolute -right-3 top-24 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-brand-500 bg-bg-panel text-brand-400 opacity-0 shadow-sm transition-all duration-150 hover:bg-brand-500 hover:text-white hover:shadow-glow-sm group-hover/seedance-card:opacity-100"
             :disabled="creatingCard"
             title="在此之后插入视频卡片"
@@ -617,6 +622,12 @@ const pageTitle = computed(() => currentProject.value ? `${currentProject.value.
 const previewCount = computed(() => cards.value.filter((card) => card.preview_versions.length).length)
 const videoCount = computed(() => cards.value.filter((card) => card.video_versions.length).length)
 const canDeleteCards = computed(() => auth.isAdmin || auth.isDirector)
+const canOperateSeedance = computed(() => (
+  auth.isAdmin
+  || auth.isDirector
+  || auth.isAssetArtist
+  || auth.user?.role === 'artist'
+))
 const viewableCards = computed(() => cards.value.filter((card) => selectedVideo(card)?.public_url || selectedPreview(card)?.public_url))
 const activeViewerIndex = computed(() => {
   if (!activeViewerCardId.value) return -1

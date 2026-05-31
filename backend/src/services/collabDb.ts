@@ -5,7 +5,7 @@ import { nanoid } from 'nanoid'
 import { config } from '../config.js'
 import { findUserById } from './authDb.js'
 
-export type UserRole = 'director' | 'artist' | 'admin' | 'asset_artist'
+export type UserRole = 'director' | 'artist' | 'admin' | 'asset_artist' | 'producer' | 'boss'
 export type ReviewStatus = 'todo' | 'in_progress' | 'review' | 'changes_requested' | 'approved' | 'locked'
 
 export interface CollabUser {
