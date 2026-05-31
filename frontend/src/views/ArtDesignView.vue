@@ -87,6 +87,7 @@
               <div class="w-32">
                 <label class="label">画幅</label>
                 <select v-model="generateOptions.aspectRatio" class="input text-sm">
+                  <option value="21:9">21:9 资产设定页</option>
                   <option value="16:9">16:9 横屏</option>
                   <option value="1:1">1:1</option>
                   <option value="3:2">3:2</option>
@@ -135,7 +136,7 @@
               <span class="rounded-full border px-2.5 py-1 text-[11px]" :class="statusClass(item)">{{ statusLabel(item) }}</span>
             </div>
 
-            <div class="mx-4 rounded-xl overflow-hidden border border-line bg-bg-elevated aspect-video">
+            <div class="mx-4 rounded-xl overflow-hidden border border-line bg-bg-elevated aspect-[21/9]">
               <img
                 v-if="selectedVersion(item)"
                 :src="selectedVersion(item)?.public_url"
@@ -183,7 +184,7 @@
                   <button
                     v-for="version in item.versions"
                     :key="version.version"
-                    class="w-24 aspect-video rounded-lg overflow-hidden border shrink-0"
+                    class="w-24 aspect-[21/9] rounded-lg overflow-hidden border shrink-0"
                     :class="item.selected_version === version.version ? 'border-brand-500' : 'border-line'"
                     @click="selectVersion(item, version.version)"
                   >
@@ -232,7 +233,7 @@
         <summary class="cursor-pointer text-sm font-medium text-ink-secondary">本项目已加入资产库（{{ publishedItems.length }}）</summary>
         <div class="mt-4 grid gap-3 md:grid-cols-3 xl:grid-cols-4">
           <div v-for="item in publishedItems" :key="item.id" class="rounded-xl border border-line bg-bg-elevated/50 p-3">
-            <img v-if="selectedVersion(item)" :src="selectedVersion(item)?.public_url" class="w-full aspect-video rounded-lg object-cover" :alt="item.name" />
+            <img v-if="selectedVersion(item)" :src="selectedVersion(item)?.public_url" class="w-full aspect-[21/9] rounded-lg object-cover" :alt="item.name" />
             <p class="mt-2 text-sm text-ink-primary truncate">{{ item.name }}</p>
           </div>
         </div>
@@ -295,7 +296,7 @@ const FILTER_TYPES: Array<{ value: '' | ArtDesignType; label: string }> = [
 const generateOptions = reactive({
   model: 'rh-image-g-2',
   imageSize: '2k',
-  aspectRatio: '16:9' as '1:1' | '2:3' | '3:2' | '16:9',
+  aspectRatio: '21:9' as '1:1' | '2:3' | '3:2' | '16:9' | '21:9',
 })
 
 const ART_IMAGE_MODELS = [

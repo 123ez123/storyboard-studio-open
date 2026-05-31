@@ -69,6 +69,9 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
   await reportProgress(20)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
+  // 中文说明：资产图统一做成 21:9 设定页，方便人物/场景/道具都容纳主图和细节视图。
+  const artAssetAspectRatio = '21:9' as const
+
   // 中文说明：制作现有资产的新变体时自动携带旧图，避免角色换装后脸型和造型完全漂移。
   // 全新资产第一张通常没有参考图。G-2 本身支持文生图首图，只有真正仅支持图生图的模型才需要回退。
   const result = await generateImage({
@@ -77,7 +80,7 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
     height: payload.body.height ?? project.settings.image_height,
     size: payload.body.size,
     imageSize: payload.body.imageSize,
-    aspectRatio: payload.body.aspectRatio,
+    aspectRatio: artAssetAspectRatio,
     seed: payload.body.seed,
     steps: payload.body.steps,
     cfg_scale: payload.body.cfg_scale,
