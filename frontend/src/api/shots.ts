@@ -1,11 +1,70 @@
 import client from './client'
 import type { MaterialSource, ReferenceMode, Shot, ShotType } from '@/types'
 
-export type VideoGenerateModel = 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio'
+export type VideoGenerateModel =
+  | 'runninghub_ltx_23'
+  | 'runninghub_seedance_15_fast'
+  | 'runninghub_seedance_20'
+  | 'runninghub_veo_31_fast'
+  | 'runninghub_video_x'
 export type VideoGenerateMode = 'single-frame' | 'first-last-frame'
-export type VideoAspectRatio = '16:9' | '9:16' | '1:1'
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | '2:3' | '3:2' | 'adaptive'
+export type VideoResolution = '480p' | '720p' | 'native1080p' | '1080p' | '2k' | '4k'
+
+export interface BlenderWorkspaceResult {
+  workspacePath: string
+  sourcePath: string
+  outputPath: string
+  contextPath: string
+  scriptPath: string
+  blendPath: string
+  backupPath?: string
+  opened?: boolean
+  executable?: string
+  message: string
+}
+
+export interface BlenderStatusResult {
+  configured: boolean
+  executable?: string
+  message: string
+}
+
+export interface BlenderImportResult {
+  imported: boolean
+  version?: number
+  fileName?: string
+  filePath?: string
+  mediaType?: 'image' | 'video'
+  workspacePath: string
+  outputPath: string
+  message: string
+}
+
+export interface BlenderOutputFile {
+  name: string
+  path: string
+  url: string
+  mediaType: 'image' | 'video'
+  size: number
+  mtimeMs: number
+  mtime: string
+}
+
+export interface BlenderOutputStatus {
+  workspacePath: string
+  outputPath: string
+  files: BlenderOutputFile[]
+  latest: BlenderOutputFile | null
+  message: string
+}
 
 export const shotsApi = {
+  getBlenderStatus: () =>
+    client
+      .get<BlenderStatusResult>('/tools/blender/status')
+      .then((r) => r.data),
+
   list: (projectId: string) =>
     client.get<Shot[]>(`/projects/${projectId}/shots`).then((r) => r.data),
 
@@ -14,7 +73,15 @@ export const shotsApi = {
 
   create: (
     projectId: string,
-    payload: { after_shot_id?: string | null; description?: string; shot_type?: ShotType }
+    payload: {
+      after_shot_id?: string | null
+      shot_code?: string
+      description?: string
+      shot_type?: ShotType
+      assignee_id?: string
+      assignee_name?: string
+      task_status?: Shot['task_status']
+    }
   ) => client.post<Shot>(`/projects/${projectId}/shots`, payload).then((r) => r.data),
 
   update: (
@@ -23,10 +90,15 @@ export const shotsApi = {
     data: Partial<{
       description: string
       shot_type: ShotType
+      shot_code: string
       prompt: string
       notes: string
       current_version: number
       approved_version: number
+      review_status: Shot['review_status']
+      assignee_id: string
+      assignee_name: string
+      task_status: Shot['task_status']
       reference_ids: string[]
       generation_context: Shot['generation_context']
     }>
@@ -52,6 +124,7 @@ export const shotsApi = {
       reference_images?: string[]
       materials?: MaterialSource[]
       reference_mode?: ReferenceMode
+      generation_source?: 'batch' | 'manual'
     }
   ) =>
     client
@@ -104,6 +177,7 @@ export const shotsApi = {
       materials?: MaterialSource[]
       duration?: number
       aspect_ratio?: VideoAspectRatio
+      resolution?: VideoResolution
       seed?: number
     }
   ) =>
@@ -113,6 +187,47 @@ export const shotsApi = {
 
   approve: (projectId: string, shotId: string, version: number) =>
     client
-      .patch<Shot>(`/projects/${projectId}/shots/${shotId}/approve/${version}`)
+      // 中文说明：Fastify 在 application/json 下不接受空 PATCH body；传空对象避免导演通过按钮被 400 拦截。
+      .patch<Shot>(`/projects/${projectId}/shots/${shotId}/approve/${version}`, {})
+      .then((r) => r.data),
+
+  openVersionFolder: (projectId: string, shotId: string, version: number) =>
+    client
+      .post<{ ok: boolean }>(`/projects/${projectId}/shots/${shotId}/open-version-folder/${version}`)
+      .then((r) => r.data),
+
+  deleteVersion: (projectId: string, shotId: string, version: number) =>
+    client
+      .delete<{ shot: Shot }>(`/projects/${projectId}/shots/${shotId}/versions/${version}`)
+      .then((r) => r.data),
+
+  prepareBlender: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/prepare`)
+      .then((r) => r.data),
+
+  rebuildBlender: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/rebuild`)
+      .then((r) => r.data),
+
+  openBlender: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderWorkspaceResult>(`/projects/${projectId}/shots/${shotId}/blender/open`)
+      .then((r) => r.data),
+
+  importBlenderOutput: (projectId: string, shotId: string) =>
+    client
+      .post<BlenderImportResult>(`/projects/${projectId}/shots/${shotId}/blender/import`)
+      .then((r) => r.data),
+
+  getBlenderOutput: (projectId: string, shotId: string) =>
+    client
+      .get<BlenderOutputStatus>(`/projects/${projectId}/shots/${shotId}/blender/output`)
+      .then((r) => r.data),
+
+  openBlenderOutputFolder: (projectId: string, shotId: string) =>
+    client
+      .post<{ workspacePath: string; outputPath: string; message: string }>(`/projects/${projectId}/shots/${shotId}/blender/output/open-folder`)
       .then((r) => r.data),
 }

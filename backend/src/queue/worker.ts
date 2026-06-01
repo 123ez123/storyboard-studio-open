@@ -6,6 +6,7 @@ import {
 } from './queue.js'
 import { broadcast, broadcastTask } from '../services/sse.js'
 import type { TaskRecord } from './types.js'
+import { recordSystemLog } from '../services/systemLog.js'
 
 export interface TaskWorkerHandlerContext {
   task: TaskRecord
@@ -26,6 +27,8 @@ const handlers = new Map<TaskRecord['type'], TaskWorkerHandler>()
 const runningControllers = new Map<string, AbortController>()
 
 let started = false
+let paused = false
+let currentConcurrency = DEFAULT_CONCURRENCY
 let loopPromise: Promise<void> | null = null
 let stopSyncCancelledTasks: (() => void) | null = null
 
@@ -91,6 +94,17 @@ async function runTask(task: TaskRecord) {
       return
     }
     emitTaskEvent(runningTask)
+    recordSystemLog({
+      level: 'info',
+      category: runningTask.type.startsWith('video') ? 'generation' : 'task',
+      action: 'task_started',
+      result: 'running',
+      project_id: runningTask.projectId,
+      shot_id: runningTask.shotId,
+      task_id: runningTask.id,
+      message: `任务开始执行：${runningTask.type}`,
+      cn_message: '任务队列开始执行这个任务。',
+    })
 
     const handler = handlers.get(task.type)
     if (!handler) {
@@ -125,6 +139,17 @@ async function runTask(task: TaskRecord) {
     })
     if (finishedTask) {
       emitTaskEvent(finishedTask)
+      recordSystemLog({
+        level: 'info',
+        category: finishedTask.type.startsWith('video') || finishedTask.type.startsWith('image') ? 'generation' : 'task',
+        action: 'task_done',
+        result: 'success',
+        project_id: finishedTask.projectId,
+        shot_id: finishedTask.shotId,
+        task_id: finishedTask.id,
+        message: `任务执行完成：${finishedTask.type}`,
+        cn_message: '任务已经成功完成，相关镜头结果已保存。',
+      })
       if (finishedTask.shotId) {
         broadcast('shot:updated', { project_id: finishedTask.projectId, shot_id: finishedTask.shotId })
       }
@@ -141,6 +166,17 @@ async function runTask(task: TaskRecord) {
       })
       if (cancelledTask) {
         emitTaskEvent(cancelledTask)
+        recordSystemLog({
+          level: 'warn',
+          category: 'task',
+          action: 'task_cancelled',
+          result: 'blocked',
+          project_id: cancelledTask.projectId,
+          shot_id: cancelledTask.shotId,
+          task_id: cancelledTask.id,
+          message: `任务已取消：${cancelledTask.type}`,
+          raw_error: message,
+        })
       }
       return
     }
@@ -155,6 +191,17 @@ async function runTask(task: TaskRecord) {
       })
       if (retriedTask) {
         emitTaskEvent(retriedTask)
+        recordSystemLog({
+          level: 'warn',
+          category: 'task',
+          action: 'task_retry_wait',
+          result: 'running',
+          project_id: retriedTask.projectId,
+          shot_id: retriedTask.shotId,
+          task_id: retriedTask.id,
+          message: `任务失败，准备重试：${retriedTask.type}`,
+          raw_error: message,
+        })
       }
       return
     }
@@ -166,6 +213,17 @@ async function runTask(task: TaskRecord) {
     })
     if (failedTask) {
       emitTaskEvent(failedTask)
+      recordSystemLog({
+        level: 'error',
+        category: failedTask.type.startsWith('video') || failedTask.type.startsWith('image') ? 'generation' : 'task',
+        action: 'task_failed',
+        result: 'failed',
+        project_id: failedTask.projectId,
+        shot_id: failedTask.shotId,
+        task_id: failedTask.id,
+        message: `任务执行失败：${failedTask.type}`,
+        raw_error: message,
+      })
     }
   } finally {
     runningControllers.delete(task.id)
@@ -174,8 +232,13 @@ async function runTask(task: TaskRecord) {
 
 async function runLoop() {
   while (started) {
+    if (paused) {
+      await sleep(500)
+      continue
+    }
+
     const activeCount = runningControllers.size
-    if (activeCount >= DEFAULT_CONCURRENCY) {
+    if (activeCount >= currentConcurrency) {
       await sleep(200)
       continue
     }
@@ -202,7 +265,7 @@ export function registerTaskHandler(type: TaskRecord['type'], handler: TaskWorke
 export function startTaskWorker() {
   if (started) return
   started = true
-  console.log(`[task-worker] started with concurrency=${DEFAULT_CONCURRENCY}`)
+  console.log(`[task-worker] started with concurrency=${currentConcurrency}`)
   stopSyncCancelledTasks = syncCancelledTasks()
   loopPromise = runLoop()
 }
@@ -216,6 +279,29 @@ export async function stopTaskWorker() {
   }
   await loopPromise
   loopPromise = null
+}
+
+export function configureTaskWorker(options: { concurrency?: number; paused?: boolean }) {
+  if (options.concurrency !== undefined) {
+    const next = Math.floor(Number(options.concurrency))
+    if (Number.isFinite(next) && next > 0) {
+      currentConcurrency = Math.min(100, next)
+    }
+  }
+  if (options.paused !== undefined) {
+    paused = options.paused
+  }
+  // 中文说明：这里调整的是“接下来新任务”的调度；已经 running 的任务不会被强行中断。
+  console.log(`[task-worker] configured concurrency=${currentConcurrency} paused=${paused}`)
+}
+
+export function getTaskWorkerStatus() {
+  return {
+    started,
+    paused,
+    concurrency: currentConcurrency,
+    running_count: runningControllers.size,
+  }
 }
 
 export function syncCancelledTasks() {

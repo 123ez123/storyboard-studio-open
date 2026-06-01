@@ -10,11 +10,19 @@ import {
   updateSceneEntity,
   updatePropEntity,
 } from '../routes/references.js'
-import type { ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
+import type { MaterialSource, ParseScriptBody, AnalyzeScriptBody, CommitShotTableBody, ShotTableRow } from '../types/index.js'
+import { currentAuthUser } from '../services/authRequest.js'
+import { createBackup } from '../services/backupService.js'
+import { bindShotRowsToAssetCatalog } from '../services/assetBindingMatcher.js'
+import { requireAdmin } from '../services/shotLockGuard.js'
+import { getAssetFile } from '../services/assetCatalogDb.js'
 
 export async function aiRoutes(fastify: FastifyInstance) {
   // 剧本解析 → 自动创建镜头（兼容旧接口）
   fastify.post<{ Body: ParseScriptBody }>('/ai/parse-script', async (request, reply) => {
+    // 剧本解析会覆盖项目镜头，必须先确认是管理员，再进入任何项目读写。
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const { project_id, script, style_preset } = request.body
     if (!project_id || !script?.trim()) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '缺少 project_id 或 script' })
@@ -22,6 +30,12 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
     try {
       const project = await fsService.readProject(project_id)
+      await createBackup({
+        reason: 'shot_table_commit',
+        projectId: project_id,
+        user: currentAuthUser(request),
+        note: '旧版剧本解析覆盖镜头前自动创建恢复点',
+      })
       project.script = script
       project.updated_at = new Date().toISOString()
       await fsService.writeProject(project)
@@ -54,6 +68,9 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
   // 分析剧本 → 生成人物/场景/道具 + 分镜表格草稿
   fastify.post<{ Body: AnalyzeScriptBody }>('/ai/analyze-script', async (request, reply) => {
+    // 分析结果会写入项目草稿和全局实体，非管理员不能绕过前端直接调用。
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const { project_id, script, style_preset } = request.body
     if (!project_id || !script?.trim()) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '缺少 project_id 或 script' })
@@ -115,9 +132,16 @@ export async function aiRoutes(fastify: FastifyInstance) {
         await writeRefs(project_id, refs)
       }
 
-      const rows = analysis.rows.map((row) =>
-        buildShotTableRow(row, mergedCharacters, mergedScenes, mergedProps)
+      const validReferenceIds = new Set(refs.map((ref) => ref.id))
+      const rawRows = analysis.rows.map((row) =>
+        buildShotTableRow(row, mergedCharacters, mergedScenes, mergedProps, validReferenceIds)
       )
+      const assetBinding = bindShotRowsToAssetCatalog(rawRows, {
+        characters: mergedCharacters,
+        scenes: mergedScenes,
+        props: mergedProps,
+      })
+      const rows = assetBinding.rows
 
       // 写入全局实体
       await fsService.writeGlobalEntities({
@@ -142,7 +166,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
         props: mergedProps,
         rows,
         count: rows.length,
-        bound_count: boundCount,
+        bound_count: boundCount + assetBinding.boundCount,
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '分析失败'
@@ -152,6 +176,9 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
   // 提交分镜表格 → 生成正式镜头卡片
   fastify.post<{ Body: CommitShotTableBody }>('/ai/commit-shot-table', async (request, reply) => {
+    // 提交分镜表会重建正式镜头列表，权限要在读取项目文件前完成。
+    const admin = requireAdmin(request, reply)
+    if (!admin) return reply
     const { project_id, rows } = request.body
     if (!project_id || !Array.isArray(rows)) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '缺少 project_id 或 rows' })
@@ -159,6 +186,12 @@ export async function aiRoutes(fastify: FastifyInstance) {
 
     try {
       const project = await fsService.readProject(project_id)
+      await createBackup({
+        reason: 'shot_table_commit',
+        projectId: project_id,
+        user: currentAuthUser(request),
+        note: '提交分镜表格并生成故事版卡片前自动创建恢复点',
+      })
       const oldShotOrder = [...project.shot_order]
 
       // 从全局实体获取角色/场景/道具（用于 buildShotTableRow 兜底）
@@ -168,7 +201,7 @@ export async function aiRoutes(fastify: FastifyInstance) {
       const createdShots = []
       const createdShotIds: string[] = []
 
-      for (const row of rows) {
+      for (const [index, row] of rows.entries()) {
         // 如果行的 scene_id/character_bindings/prop_ids 未能解析，用全局实体补一下
         const rowWithFallback = {
           ...row,
@@ -177,15 +210,33 @@ export async function aiRoutes(fastify: FastifyInstance) {
           // 保留已有 scene_id，否则从全局实体按名称查找
         }
 
+        const imageMaterials = buildGenerationMaterials(row)
+        const videoPrompt = row.video_prompt || buildVideoPromptFallback(row)
         const shot = await fsService.writeNewShot(project_id, {
+          shot_code: String((index + 1) * 10).padStart(4, '0'),
           description: row.description,
           shot_type: row.shot_type,
           prompt: row.prompt,
           dialogue: row.dialogue,
           scene_id: row.scene_id,
+          scene_asset_entity_id: row.scene_asset_entity_id,
+          scene_asset_variant_id: row.scene_asset_variant_id,
           character_bindings: row.character_bindings,
           prop_ids: row.prop_ids,
+          prop_asset_bindings: row.prop_asset_bindings,
           reference_ids: row.reference_asset_ids,
+          asset_catalog_file_ids: row.asset_catalog_file_ids,
+          generation_context: {
+            image: {
+              materials: imageMaterials,
+            },
+            video: {
+              prompt: videoPrompt,
+              materials: imageMaterials,
+            },
+          },
+          asset_binding_status: row.asset_binding_status,
+          asset_binding_note: row.asset_binding_note,
         })
         createdShotIds.push(shot.id)
         createdShots.push(shot)
@@ -217,6 +268,46 @@ export async function aiRoutes(fastify: FastifyInstance) {
       return reply.code(500).send({ error: 'COMMIT_FAILED', message: msg })
     }
   })
+}
+
+function uniqueMaterials(materials: MaterialSource[]) {
+  const seen = new Set<string>()
+  return materials.filter((material) => {
+    const key = material.kind === 'asset'
+      ? `asset:${material.asset_id}`
+      : material.kind === 'asset-catalog-file'
+        ? `catalog:${material.file_id}`
+        : `version:${material.version}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+function buildGenerationMaterials(row: ShotTableRow): MaterialSource[] {
+  const legacyRefIds = new Set(
+    (row.asset_catalog_file_ids ?? [])
+      .map((fileId) => legacyRefIdFromCatalogFile(fileId))
+      .filter((refId): refId is string => Boolean(refId))
+  )
+
+  // 中文说明：正式镜头一创建，就把分镜表确认过的参考图放进生成卡槽，用户进精修页能直接看到并微调。
+  // 如果资产库文件本来就是从旧参考图迁移来的，同一张图只保留资产库版本，避免素材槽里出现两张一模一样的图。
+  return uniqueMaterials([
+    ...(row.asset_catalog_file_ids ?? []).map((fileId) => ({ kind: 'asset-catalog-file' as const, file_id: fileId })),
+    ...(row.reference_asset_ids ?? [])
+      .filter((assetId) => !legacyRefIds.has(assetId))
+      .map((assetId) => ({ kind: 'asset' as const, asset_id: assetId })),
+  ])
+}
+
+function legacyRefIdFromCatalogFile(fileId: string) {
+  const note = getAssetFile(fileId)?.note ?? ''
+  return note.match(/legacy_ref:([A-Za-z0-9_-]+)/)?.[1]
+}
+
+function buildVideoPromptFallback(row: ShotTableRow) {
+  return `基于首帧画面，保持角色、服装、场景和道具一致。镜头轻微推进或平移，人物动作自然连贯，环境元素轻微运动，节奏符合“${row.description}”的情绪。`
 }
 
 function mergeEntities<T>(existing: T[], incoming: T[], match: (a: T, b: T) => boolean): T[] {

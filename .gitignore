@@ -1,28 +1,21 @@
-# 依赖
 node_modules/
+dist/
+
 backend/node_modules/
-frontend/node_modules/
-
-# 编译产物
 backend/dist/
+frontend/node_modules/
 frontend/dist/
+frontend-react/node_modules/
+frontend-react/dist/
 
-# 环境变量（含 API 密钥，绝不上传）
-backend/.env
-.env
-
-# 本地项目数据
 projects/
 assets/
+logs/
+reports/
+backend/logs/
 
-# 日志
+.env
+backend/.env
 *.log
-npm-debug.log*
-
-# 系统文件
+*.err.log
 .DS_Store
-Thumbs.db
-
-# 编辑器
-.vscode/
-.idea/

@@ -16,14 +16,32 @@ import { videosRoutes } from './routes/videos.js'
 import { tasksRoutes } from './routes/tasks.js'
 import { assetsRoutes } from './routes/assets.js'
 import { entitiesRoutes } from './routes/entities.js'
+import { collabRoutes } from './routes/collab.js'
+import { authRoutes } from './routes/auth.js'
+import { systemLogsRoutes } from './routes/systemLogs.js'
+import { systemSettingsRoutes } from './routes/systemSettings.js'
+import { backupsRoutes } from './routes/backups.js'
+import { assetCatalogRoutes, managedAssetPublicRoot } from './routes/assetCatalog.js'
+import { editingExportRoutes } from './routes/editingExport.js'
+import { blenderRoutes } from './routes/blender.js'
+import { artDesignRoutes } from './routes/artDesign.js'
+import { nineGridRoutes } from './routes/nineGrid.js'
+import { seedanceRoutes } from './routes/seedance.js'
 import fs from 'fs'
 import { bootstrapTaskQueue } from './queue/queue.js'
-import { registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
+import { configureTaskWorker, registerTaskHandler, startTaskWorker, stopTaskWorker } from './queue/worker.js'
 import { handleImageGenerateTask, handleImageInpaintTask } from './queue/handlers/imageTasks.js'
 import { handleVideoGenerateTask } from './queue/handlers/videoTask.js'
+import { handleArtImageGenerateTask } from './queue/handlers/artImageTask.js'
+import { handleNineGridGenerateTask } from './queue/handlers/nineGridTask.js'
+import { handleSeedanceExtractTask, handleSeedancePreviewTask, handleSeedanceVideoTask } from './queue/handlers/seedanceTasks.js'
 import { migrateToGlobalPool } from './services/migrationService.js'
 import { broadcastLog, addLogClient } from './services/logStream.js'
+import { initializeAuthDb } from './services/authDb.js'
 import type { LogEntry } from './services/logStream.js'
+import { recordSystemLog } from './services/systemLog.js'
+import { runStartupHealthCheck } from './services/startupHealth.js'
+import { readSystemSettings } from './services/systemSettings.js'
 
 // 捕获应用级 console 日志并广播到 SSE
 const _log = console.log.bind(console)
@@ -90,14 +108,35 @@ fastify.addHook('onError', (_request, _reply, error, done) => {
     level: 'error',
     message: error.message,
   })
+  recordSystemLog({
+    request: _request,
+    level: 'error',
+    category: 'system',
+    action: 'api_error',
+    result: 'failed',
+    message: '接口执行异常',
+    raw_error: error,
+  })
   done()
 })
 
 registerTaskHandler('image.generate', handleImageGenerateTask)
 registerTaskHandler('image.inpaint', handleImageInpaintTask)
 registerTaskHandler('video.generate', handleVideoGenerateTask)
-await bootstrapTaskQueue()
+registerTaskHandler('art.image.generate', handleArtImageGenerateTask)
+registerTaskHandler('nine-grid.generate', handleNineGridGenerateTask)
+registerTaskHandler('seedance.extract', handleSeedanceExtractTask)
+registerTaskHandler('seedance.preview.generate', handleSeedancePreviewTask)
+registerTaskHandler('seedance.video.generate', handleSeedanceVideoTask)
+const taskBootstrap = await bootstrapTaskQueue()
+const systemSettings = readSystemSettings()
+configureTaskWorker({
+  concurrency: systemSettings.runtime.task_queue_concurrency,
+  paused: systemSettings.runtime.task_queue_paused,
+})
 startTaskWorker()
+initializeAuthDb()
+await runStartupHealthCheck(taskBootstrap.recoveredInterruptedTasks)
 
 // 迁移资产到全局池（首次启动时执行）
 await migrateToGlobalPool()
@@ -119,6 +158,15 @@ fs.mkdirSync(globalRefsDir, { recursive: true })
 await fastify.register(staticPlugin, {
   root: globalRefsDir,
   prefix: '/images/refs/',
+  decorateReply: false,
+})
+
+// 静态服务：美术资产管理上传的文件
+const managedAssetsDir = managedAssetPublicRoot()
+fs.mkdirSync(managedAssetsDir, { recursive: true })
+await fastify.register(staticPlugin, {
+  root: managedAssetsDir,
+  prefix: '/managed-assets/',
   decorateReply: false,
 })
 
@@ -149,6 +197,17 @@ await fastify.register(
     await app.register(tasksRoutes)
     await app.register(assetsRoutes)
     await app.register(entitiesRoutes)
+    await app.register(collabRoutes)
+    await app.register(authRoutes)
+    await app.register(systemLogsRoutes)
+    await app.register(systemSettingsRoutes)
+    await app.register(backupsRoutes)
+    await app.register(assetCatalogRoutes)
+    await app.register(editingExportRoutes)
+    await app.register(blenderRoutes)
+    await app.register(artDesignRoutes)
+    await app.register(nineGridRoutes)
+    await app.register(seedanceRoutes)
 
     // SSE 日志流
     app.get('/logs/stream', (request, reply) => {
@@ -184,7 +243,7 @@ fastify.addHook('onClose', async () => {
 })
 
 try {
-  await fastify.listen({ port: config.port, host: '127.0.0.1' })
+  await fastify.listen({ port: config.port, host: config.host })
   console.log(`\n✅ 分镜平台后端已启动`)
   console.log(`   本机访问：http://localhost:${config.port}`)
   console.log(`   局域网访问：http://<本机IP>:${config.port}`)

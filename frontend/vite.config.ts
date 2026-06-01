@@ -29,6 +29,10 @@ export default defineConfig({
         target: backendTarget,
         changeOrigin: true,
       },
+      '/managed-assets': {
+        target: backendTarget,
+        changeOrigin: true,
+      },
     },
   },
   build: {

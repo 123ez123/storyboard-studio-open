@@ -1,11 +1,25 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { projectsApi } from '@/api/projects'
-import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGenerateModel } from '@/api/shots'
+import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGenerateModel, type VideoResolution } from '@/api/shots'
 import { aiApi } from '@/api/ai'
 import { entitiesApi } from '@/api/entities'
 import { useTaskStore } from '@/stores/taskStore'
 import type { MaterialSource, Project, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop, ReferenceMode } from '@/types'
+
+function uniqueMaterialSources(materials: MaterialSource[]) {
+  const seen = new Set<string>()
+  return materials.filter((item) => {
+    const key = item.kind === 'asset'
+      ? `asset:${item.asset_id}`
+      : item.kind === 'asset-catalog-file'
+        ? `catalog:${item.file_id}`
+        : `version:${item.version}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
 
 export const useProjectStore = defineStore('project', () => {
   const taskStore = useTaskStore()
@@ -93,10 +107,15 @@ export const useProjectStore = defineStore('project', () => {
       ])
       currentProject.value = project
       shots.value = project.shots ?? []
-      // 恢复已提交的分镜表格（只读查阅）
-      if (project.shot_table_draft?.status === 'ready' && project.shot_table_draft.rows?.length > 0) {
-        shotTableDraft.value = project.shot_table_draft.rows
-        tableCommitted.value = true
+      // 中文说明：刷新页面后也要恢复草稿表格，否则用户校对到一半会看不到未提交内容。
+      const draft = project.shot_table_draft
+      if ((draft?.rows?.length ?? 0) > 0) {
+        shotTableDraft.value = draft?.rows ?? []
+        tableCommitted.value = draft?.status === 'ready'
+        storyboardViewMode.value = draft?.status === 'draft' ? 'table' : storyboardViewMode.value
+      } else {
+        shotTableDraft.value = null
+        tableCommitted.value = false
       }
     } finally {
       if (isInitial) loadingProject.value = false
@@ -186,10 +205,16 @@ export const useProjectStore = defineStore('project', () => {
     if (!rows) tableCommitted.value = false
   }
 
-  async function addShot(afterShotId: string | null = null) {
+  async function addShot(afterShotId: string | null = null, shotCode?: string, assignment?: {
+    assignee_id?: string
+    assignee_name?: string
+    task_status?: Shot['task_status']
+  }) {
     if (!currentProject.value) return null
     const shot = await shotsApi.create(currentProject.value.id, {
       after_shot_id: afterShotId,
+      shot_code: shotCode,
+      ...assignment,
     })
     shots.value.push(shot)
     await fetchProject(currentProject.value.id)
@@ -210,10 +235,15 @@ export const useProjectStore = defineStore('project', () => {
     data: Partial<{
       description: string
       shot_type: ShotType
+      shot_code: string
       prompt: string
       notes: string
       current_version: number
       approved_version: number
+      review_status: Shot['review_status']
+      assignee_id: string
+      assignee_name: string
+      task_status: Shot['task_status']
       reference_ids: string[]
       generation_context: Shot['generation_context']
     }>
@@ -260,6 +290,10 @@ export const useProjectStore = defineStore('project', () => {
     const ids: string[] = []
     const materials: MaterialSource[] = []
 
+    for (const fileId of shot.asset_catalog_file_ids ?? []) {
+      materials.push({ kind: 'asset-catalog-file', file_id: fileId })
+    }
+
     if (shot.scene_id) {
       const scene = scenes.find((s) => s.id === shot.scene_id)
       if (scene?.asset_ids?.length) {
@@ -295,11 +329,13 @@ export const useProjectStore = defineStore('project', () => {
       }
     }
 
-    const referenceMode: ReferenceMode = materials.length > 3 ? 'light' : 'full'
+    const uniqueMaterials = uniqueMaterialSources(materials)
+    // 中文说明：批量生成优先保证角色不串图；多角色镜头默认传完整参考图，不再因为数量超过 3 自动丢图。
+    const referenceMode: ReferenceMode = 'full'
 
     return {
       referenceIds: ids.length > 0 ? ids : undefined,
-      materials: materials.length > 0 ? materials : undefined,
+      materials: uniqueMaterials.length > 0 ? uniqueMaterials : undefined,
       referenceMode,
     }
   }
@@ -319,22 +355,59 @@ export const useProjectStore = defineStore('project', () => {
     return { hasBindings: details.length > 0, details }
   }
 
+  function shotText(shot: Shot) {
+    return `${shot.description ?? ''} ${shot.dialogue ?? ''} ${shot.prompt ?? ''}`.toLowerCase()
+  }
+
+  function checkShotGenerationIssues(shot: Shot) {
+    const issues: string[] = []
+    const text = shotText(shot)
+    const mentionedCharacters = effectiveCharacters.value.filter((character) =>
+      character.name.trim() && text.includes(character.name.trim().toLowerCase())
+    )
+    const boundCharacterIds = new Set(shot.character_bindings?.map((binding) => binding.character_id) ?? [])
+    const missingCharacters = mentionedCharacters.filter((character) => !boundCharacterIds.has(character.id))
+    const hasCatalogBinding = Boolean(
+      shot.asset_catalog_file_ids?.length ||
+      shot.scene_asset_entity_id ||
+      shot.character_bindings?.some((binding) => binding.asset_entity_id) ||
+      shot.prop_ids?.some((propId) => shot.prop_asset_bindings?.[propId]?.asset_entity_id)
+    )
+
+    if (!shot.prompt.trim() || shot.prompt.trim().length < 12) issues.push('提示词过短')
+    if (!shot.scene_id) issues.push('缺场景')
+    if (mentionedCharacters.length > 0 && missingCharacters.length > 0) {
+      issues.push(`漏角色：${missingCharacters.map((item) => item.name).join('、')}`)
+    }
+    if ((shot.character_bindings?.length ?? 0) > 4) issues.push('单镜头角色较多')
+    if (!hasCatalogBinding) issues.push('缺资产绑定')
+    return issues
+  }
+
   function precheckBatchGenerate() {
-    if (!currentProject.value) return { total: 0, bound: [] as Shot[], unbound: [] as Shot[] }
+    if (!currentProject.value) return { total: 0, bound: [] as Shot[], unbound: [] as Shot[], risky: [] as Array<{ shot: Shot; issues: string[] }> }
     const pending = orderedShots.value.filter((s) => s.current_version === 0)
     const bound: Shot[] = []
     const unbound: Shot[] = []
+    const risky: Array<{ shot: Shot; issues: string[] }> = []
     for (const shot of pending) {
       if (checkShotBindings(shot).hasBindings) {
         bound.push(shot)
       } else {
         unbound.push(shot)
       }
+      const issues = checkShotGenerationIssues(shot)
+      if (issues.length > 0) risky.push({ shot, issues })
     }
-    return { total: pending.length, bound, unbound }
+    return { total: pending.length, bound, unbound, risky }
   }
 
-  async function batchGenerateImages() {
+  async function batchGenerateImages(options: {
+    model?: string
+    imageSize?: string
+    aspectRatio?: '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9'
+    size?: string
+  } = {}) {
     if (!currentProject.value || batchGenerating.value) return []
     const pending = orderedShots.value.filter((s) => s.current_version === 0)
     if (pending.length === 0) return []
@@ -346,7 +419,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const errors: string[] = []
       const taskIds: string[] = []
-      const maxConcurrent = 2
+      const maxConcurrent = 20
       let cursor = 0
 
       async function runNext() {
@@ -357,9 +430,14 @@ export const useProjectStore = defineStore('project', () => {
         try {
           const { referenceIds, materials, referenceMode } = buildShotGenerateParams(shot)
           const task = await generateShotImage(shot.id, {
+            model: options.model || undefined,
+            imageSize: options.imageSize,
+            aspectRatio: options.aspectRatio,
+            size: options.size,
             reference_ids: referenceIds,
             materials,
             reference_mode: referenceMode,
+            generation_source: 'batch',
           })
           if (task?.taskId) taskIds.push(task.taskId)
         } catch (error) {
@@ -396,6 +474,7 @@ export const useProjectStore = defineStore('project', () => {
     reference_images?: string[]
     materials?: MaterialSource[]
     reference_mode?: ReferenceMode
+    generation_source?: 'batch' | 'manual'
   } = {}) {
     if (!currentProject.value) return
     generatingShot.value = shotId
@@ -431,6 +510,7 @@ export const useProjectStore = defineStore('project', () => {
     materials?: MaterialSource[]
     duration?: number
     aspect_ratio?: VideoAspectRatio
+    resolution?: VideoResolution
     seed?: number
   }) {
     if (!currentProject.value) return
@@ -507,6 +587,13 @@ export const useProjectStore = defineStore('project', () => {
     return shot
   }
 
+  async function deleteShotVersion(shotId: string, version: number) {
+    if (!currentProject.value) return
+    const { shot } = await shotsApi.deleteVersion(currentProject.value.id, shotId, version)
+    replaceShotLocally(shot)
+    return shot
+  }
+
   async function reorderShots(newOrder: string[]) {
     if (!currentProject.value) return
     await projectsApi.reorder(currentProject.value.id, newOrder)
@@ -534,15 +621,22 @@ export const useProjectStore = defineStore('project', () => {
     return `/images/${shot.project_id}/${shot.id}/${target.poster_filename}`
   }
 
+  function mediaVersionCacheKey(shot: Shot, filename: string) {
+    const version = shot.versions.find((item) => item.filename === filename || item.poster_filename === filename)
+    return encodeURIComponent(`${version?.version ?? 0}:${filename}:${version?.generated_at ?? ''}`)
+  }
+
   function getCurrentMediaUrl(shot: Shot) {
     const current = getCurrentVersion(shot)
-    return current ? `/images/${shot.project_id}/${shot.id}/${current.filename}?t=${encodeURIComponent(shot.updated_at)}` : null
+    if (!current) return null
+    // 中文说明：提示词自动保存会更新 shot.updated_at；图片 URL 只跟媒体版本走，避免右侧分镜缩略图反复闪烁。
+    return `/images/${shot.project_id}/${shot.id}/${current.filename}?v=${mediaVersionCacheKey(shot, current.filename)}`
   }
 
   function getCurrentImageUrl(shot: Shot) {
     const current = getCurrentVersion(shot)
     if (!current || (current.media_type ?? 'image') !== 'image') return null
-    return `/images/${shot.project_id}/${shot.id}/${current.filename}?t=${encodeURIComponent(shot.updated_at)}`
+    return `/images/${shot.project_id}/${shot.id}/${current.filename}?v=${mediaVersionCacheKey(shot, current.filename)}`
   }
 
   return {
@@ -589,6 +683,7 @@ export const useProjectStore = defineStore('project', () => {
     saveShotSketch,
     inpaintShot,
     approveVersion,
+    deleteShotVersion,
     reorderShots,
     getVersionByNumber,
     getCurrentVersion,
@@ -600,6 +695,7 @@ export const useProjectStore = defineStore('project', () => {
     removeShotLocally,
     buildShotGenerateParams,
     checkShotBindings,
+    checkShotGenerationIssues,
     precheckBatchGenerate,
   }
 })

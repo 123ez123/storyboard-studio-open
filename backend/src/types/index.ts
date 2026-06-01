@@ -1,4 +1,5 @@
 export type AssetType = 'character' | 'scene' | 'prop'
+export type AssetBindingStatus = 'unbound' | 'auto' | 'confirmed' | 'needs_review'
 
 export interface RefAsset {
   id: string
@@ -44,6 +45,8 @@ export interface Prop {
 export interface CharacterBinding {
   character_id: string
   variant_id?: string
+  asset_entity_id?: string
+  asset_variant_id?: string
 }
 
 export interface ShotTableRow {
@@ -53,10 +56,20 @@ export interface ShotTableRow {
   dialogue: string
   shot_type: ShotType
   scene_id?: string
+  scene_asset_entity_id?: string
+  scene_asset_variant_id?: string
   character_bindings: CharacterBinding[]
   prop_ids: string[]
+  prop_asset_bindings?: Record<string, {
+    asset_entity_id?: string
+    asset_variant_id?: string
+  }>
   prompt: string
+  video_prompt?: string
   reference_asset_ids: string[]
+  asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
   level: string
   confirmed: boolean
 }
@@ -78,16 +91,32 @@ export interface ShotVersion {
     | 'uploaded'
     | 'sketch'
     | 'plato_ai'
+    | 'rh-image-x'
+    | 'rh-image-x-official'
+    | 'rh-image-v2'
+    | 'rh-image-v2-official'
+    | 'rh-image-pro'
+    | 'rh-image-pro-official'
+    | 'rh-image-g-2'
+    | 'rh-image-g-1.5-official'
+    | 'blender'
     | 'seedance'
     | 'kling'
     | 'vidu'
     | 'hailuo'
     | 'ltx_studio'
+    | 'runninghub_seedance'
+    | 'runninghub_seedance_fast'
+    | 'runninghub_ltx_23'
+    | 'runninghub_seedance_15_fast'
+    | 'runninghub_seedance_20'
+    | 'runninghub_veo_31_fast'
+    | 'runninghub_video_x'
   media_type?: 'image' | 'video'
   mime?: string
   poster_filename?: string
   duration_ms?: number
-  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio'
+  provider?: 'seedance' | 'kling' | 'vidu' | 'hailuo' | 'ltx_studio' | 'runninghub_seedance' | 'runninghub_seedance_fast' | 'runninghub_ltx_23' | 'runninghub_seedance_15_fast' | 'runninghub_seedance_20' | 'runninghub_veo_31_fast' | 'runninghub_video_x'
   provider_job_id?: string
   status?: 'completed' | 'processing' | 'failed'
   seed?: number | null
@@ -99,13 +128,16 @@ export interface ShotVersion {
 
 export type MaterialSource =
   | { kind: 'asset'; asset_id: string }
+  | { kind: 'asset-catalog-file'; file_id: string }
   | { kind: 'shot-version'; version: number }
+  | { kind: 'nine-grid-version'; group_id: string; version: number; public_url?: string; title?: string }
 
 export interface ShotGenerationContext {
   image: {
     materials: MaterialSource[]
   }
   video: {
+    prompt?: string
     start?: MaterialSource
     end?: MaterialSource
     materials: MaterialSource[]
@@ -115,19 +147,33 @@ export interface ShotGenerationContext {
 export interface Shot {
   id: string
   project_id: string
+  shot_code?: string
   description: string
   shot_type: ShotType
   prompt: string
   current_version: number
   approved_version: number
+  review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
   versions: ShotVersion[]
   notes: string
   dialogue: string
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
   scene_id?: string
+  scene_asset_entity_id?: string
+  scene_asset_variant_id?: string
   character_bindings?: CharacterBinding[]
   prop_ids?: string[]
+  prop_asset_bindings?: Record<string, {
+    asset_entity_id?: string
+    asset_variant_id?: string
+  }>
+  asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
   created_at: string
   updated_at: string
 }
@@ -150,6 +196,7 @@ export interface ProjectSettings {
   default_image_model: string
   image_width: number
   image_height: number
+  project_code?: string
 }
 
 export interface Project {
@@ -172,6 +219,7 @@ export interface ProjectSummary {
   title: string
   description: string
   shot_count: number
+  seedance_card_count?: number
   thumbnail?: string
   updated_at: string
   created_at: string
@@ -191,18 +239,27 @@ export interface UpdateProjectBody {
 
 export interface CreateShotBody {
   after_shot_id?: string | null
+  shot_code?: string
   description?: string
   shot_type?: ShotType
   prompt?: string
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
 }
 
 export interface UpdateShotBody {
+  shot_code?: string
   description?: string
   shot_type?: ShotType
   prompt?: string
   notes?: string
   current_version?: number
   approved_version?: number
+  review_status?: 'todo' | 'review' | 'changes_requested' | 'approved'
+  assignee_id?: string
+  assignee_name?: string
+  task_status?: 'todo' | 'doing' | 'submitted' | 'done'
   reference_ids?: string[]
   generation_context?: ShotGenerationContext
 }
@@ -253,12 +310,180 @@ export interface GenerateImageBody {
   reference_images?: string[]
   materials?: MaterialSource[]
   reference_mode?: 'full' | 'light' | 'none'
+  generation_source?: 'batch' | 'manual'
+}
+
+export type NineGridStatus = 'draft' | 'generating' | 'generated' | 'failed'
+
+export interface NineGridCell {
+  index: number
+  description: string
+  prompt: string
+}
+
+export interface NineGridVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  model: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface NineGridGroup {
+  id: string
+  index: number
+  title: string
+  story_function: string
+  emotion_arc: string
+  scene_names: string[]
+  character_names: string[]
+  prop_names: string[]
+  cells: NineGridCell[]
+  grid_prompt: string
+  asset_catalog_file_ids?: string[]
+  asset_binding_status?: AssetBindingStatus
+  asset_binding_note?: string
+  status: NineGridStatus
+  task_id?: string
+  error?: string
+  versions: NineGridVersion[]
+  created_at: string
+  updated_at: string
+}
+
+export interface NineGridBoard {
+  project_id: string
+  source_script: string
+  groups: NineGridGroup[]
+  updated_at: string
+}
+
+export type SeedanceCardStatus =
+  | 'draft'
+  | 'extracting'
+  | 'preview_generating'
+  | 'preview_ready'
+  | 'video_generating'
+  | 'video_ready'
+  | 'failed'
+
+export interface SeedancePreviewVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface SeedanceVideoVersion {
+  version: number
+  filename: string
+  public_url: string
+  poster_url?: string
+  generated_at: string
+  prompt: string
+  provider_job_id?: string
+  duration_ms?: number
+  width?: number
+  height?: number
+}
+
+export interface SeedanceAssetBinding {
+  file_id: string
+  entity_id: string
+  name: string
+  type: AssetType | 'reference' | 'audio'
+  public_url?: string
+}
+
+export interface SeedanceCard {
+  id: string
+  index: number
+  title: string
+  description: string
+  prompt: string
+  duration: number
+  aspect_ratio: '16:9'
+  resolution: '480p' | '720p' | '1080p' | '4k'
+  character_names: string[]
+  scene_names: string[]
+  prop_names: string[]
+  asset_catalog_file_ids: string[]
+  asset_bindings: SeedanceAssetBinding[]
+  status: SeedanceCardStatus
+  task_id?: string
+  error?: string
+  preview_versions: SeedancePreviewVersion[]
+  video_versions: SeedanceVideoVersion[]
+  selected_preview_version?: number
+  selected_video_version?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface SeedanceBoard {
+  project_id: string
+  source_script: string
+  workflow_result?: unknown
+  cards: SeedanceCard[]
+  updated_at: string
 }
 
 export interface GlobalEntities {
   characters: Character[]
   scenes: Scene[]
   props: Prop[]
+}
+
+export type ArtDesignType = 'character' | 'scene' | 'prop'
+export type ArtDesignDecision = 'pending' | 'reuse' | 'new_asset' | 'new_variant' | 'removed'
+export type ArtDesignStatus = 'pending_review' | 'ready_to_generate' | 'generating' | 'generated' | 'selected' | 'review' | 'changes_requested' | 'submitted' | 'removed'
+
+export interface ArtDesignVersion {
+  version: number
+  filename: string
+  public_url: string
+  generated_at: string
+  model: string
+  prompt: string
+  width?: number
+  height?: number
+}
+
+export interface ArtDesignItem {
+  id: string
+  type: ArtDesignType
+  name: string
+  description: string
+  variant_name: string
+  prompt: string
+  decision: ArtDesignDecision
+  status: ArtDesignStatus
+  existing_entity_id?: string
+  existing_variant_id?: string
+  selected_version?: number
+  submitted_entity_id?: string
+  submitted_file_id?: string
+  review_submitted_at?: string
+  reviewer_id?: string
+  reviewer_name?: string
+  review_note?: string
+  reviewed_at?: string
+  versions: ArtDesignVersion[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ArtDesignBoard {
+  project_id: string
+  source_script: string
+  items: ArtDesignItem[]
+  updated_at: string
 }
 
 export interface ApiError {

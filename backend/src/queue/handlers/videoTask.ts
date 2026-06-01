@@ -1,19 +1,23 @@
 import fs from 'fs/promises'
 import path from 'path'
+import sharp from 'sharp'
 import { config } from '../../config.js'
+import { readSystemSettings } from '../../services/systemSettings.js'
 import * as fsService from '../../services/fileSystem.js'
 import {
-  createHttpVideoProvider,
   createPlaceholderProvider,
+  createRunningHubVideoProvider,
   type GenerateVideoOptions,
   type VideoAspectRatio,
   type VideoGenerateMode,
   type VideoModel,
+  type VideoResolution,
   type VideoProvider,
 } from '../../services/video-providers/index.js'
 import type { MaterialSource } from '../../types/index.js'
 import type { VideoProviderImageInput } from '../../services/video-providers/types.js'
 import type { TaskWorkerHandler } from '../worker.js'
+import { getAssetFile } from '../../services/assetCatalogDb.js'
 
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -22,10 +26,19 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
-function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined) {
-  if (aspectRatio === '9:16') return { width: 720, height: 1280 }
-  if (aspectRatio === '1:1') return { width: 1024, height: 1024 }
-  return { width: 1280, height: 720 }
+const VIDEO_INPUT_MAX_PX = 1536
+
+function inferVideoDimensions(aspectRatio: VideoAspectRatio | undefined, resolution: VideoResolution | undefined) {
+  const longEdge = resolution === '4k' ? 3840 : resolution === '2k' ? 2560 : resolution === '1080p' || resolution === 'native1080p' ? 1920 : resolution === '480p' ? 854 : 1280
+  const shortEdge = resolution === '4k' ? 2160 : resolution === '2k' ? 1440 : resolution === '1080p' || resolution === 'native1080p' ? 1080 : resolution === '480p' ? 480 : 720
+  if (aspectRatio === '9:16') return { width: shortEdge, height: longEdge }
+  if (aspectRatio === '1:1') return { width: shortEdge, height: shortEdge }
+  if (aspectRatio === '4:3') return { width: Math.round(shortEdge * 4 / 3), height: shortEdge }
+  if (aspectRatio === '3:4') return { width: shortEdge, height: Math.round(shortEdge * 4 / 3) }
+  if (aspectRatio === '2:3') return { width: Math.round(shortEdge * 2 / 3), height: shortEdge }
+  if (aspectRatio === '3:2') return { width: longEdge, height: Math.round(longEdge * 2 / 3) }
+  if (aspectRatio === '21:9') return { width: longEdge, height: Math.round(longEdge * 9 / 21) }
+  return { width: longEdge, height: shortEdge }
 }
 
 function decodeDataUrl(dataUrl: string) {
@@ -39,36 +52,11 @@ function decodeDataUrl(dataUrl: string) {
 
 function createProviderMap(): Record<VideoModel, VideoProvider> {
   return {
-    seedance: createHttpVideoProvider({
-      provider: 'seedance',
-      baseUrl: config.video.seedanceBaseUrl,
-      apiKey: config.video.seedanceApiKey,
-      pollIntervalMs: config.video.seedancePollIntervalMs,
-    }),
-    kling: createHttpVideoProvider({
-      provider: 'kling',
-      baseUrl: config.video.klingBaseUrl,
-      apiKey: config.video.klingApiKey,
-      pollIntervalMs: config.video.klingPollIntervalMs,
-    }),
-    vidu: createHttpVideoProvider({
-      provider: 'vidu',
-      baseUrl: config.video.viduBaseUrl,
-      apiKey: config.video.viduApiKey,
-      pollIntervalMs: config.video.viduPollIntervalMs,
-    }),
-    hailuo: createHttpVideoProvider({
-      provider: 'hailuo',
-      baseUrl: config.video.hailuoBaseUrl,
-      apiKey: config.video.hailuoApiKey,
-      pollIntervalMs: config.video.hailuoPollIntervalMs,
-    }),
-    ltx_studio: createHttpVideoProvider({
-      provider: 'ltx_studio',
-      baseUrl: config.video.ltxStudioBaseUrl,
-      apiKey: config.video.ltxStudioApiKey,
-      pollIntervalMs: config.video.ltxStudioPollIntervalMs,
-    }),
+    runninghub_ltx_23: createRunningHubVideoProvider('runninghub_ltx_23'),
+    runninghub_seedance_15_fast: createRunningHubVideoProvider('runninghub_seedance_15_fast'),
+    runninghub_seedance_20: createRunningHubVideoProvider('runninghub_seedance_20'),
+    runninghub_veo_31_fast: createRunningHubVideoProvider('runninghub_veo_31_fast'),
+    runninghub_video_x: createRunningHubVideoProvider('runninghub_video_x'),
   }
 }
 
@@ -110,14 +98,15 @@ async function loadShotVersionImage(projectId: string, shotId: string, version: 
   }
 
   const filePath = fsService.getMediaPath(projectId, shotId, target.filename)
-  const buffer = await fs.readFile(filePath)
+  const rawBuffer = await fs.readFile(filePath)
   const ext = path.extname(target.filename).toLowerCase()
   const mime = target.mime ?? IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+  const image = await normalizeVideoInputImage(rawBuffer, mime, target.filename)
 
   return {
-    filename: target.filename,
-    mime,
-    dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+    filename: image.filename,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${image.buffer.toString('base64')}`,
   }
 }
 
@@ -130,14 +119,34 @@ async function loadReferenceAssetImage(_projectId: string, assetId: string): Pro
   }
 
   const filePath = path.join(refsDir, target.filename)
-  const buffer = await fs.readFile(filePath)
+  const rawBuffer = await fs.readFile(filePath)
   const ext = path.extname(target.filename).toLowerCase()
   const mime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+  const image = await normalizeVideoInputImage(rawBuffer, mime, target.filename)
 
   return {
-    filename: target.filename,
-    mime,
-    dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+    filename: image.filename,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${image.buffer.toString('base64')}`,
+  }
+}
+
+async function loadAssetCatalogFileImage(fileId: string): Promise<VideoProviderImageInput> {
+  const target = getAssetFile(fileId)
+  if (!target) {
+    throw new Error('未找到资产库文件')
+  }
+
+  const rawBuffer = await fs.readFile(target.file_path)
+  const sourceName = target.original_name || path.basename(target.file_path)
+  const ext = path.extname(sourceName).toLowerCase()
+  const mime = IMAGE_MIME_BY_EXT[ext] ?? 'image/png'
+  const image = await normalizeVideoInputImage(rawBuffer, mime, sourceName)
+
+  return {
+    filename: image.filename,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${image.buffer.toString('base64')}`,
   }
 }
 
@@ -145,7 +154,34 @@ async function loadMaterialImage(projectId: string, shotId: string, material: Ma
   if (material.kind === 'asset') {
     return loadReferenceAssetImage(projectId, material.asset_id)
   }
+  if (material.kind === 'asset-catalog-file') {
+    return loadAssetCatalogFileImage(material.file_id)
+  }
   return loadShotVersionImage(projectId, shotId, material.version)
+}
+
+async function normalizeVideoInputImage(buffer: Buffer, mime: string, filename: string) {
+  try {
+    const metadata = await sharp(buffer).metadata()
+    const width = metadata.width ?? VIDEO_INPUT_MAX_PX * 2
+    const height = metadata.height ?? VIDEO_INPUT_MAX_PX * 2
+    if (width <= VIDEO_INPUT_MAX_PX && height <= VIDEO_INPUT_MAX_PX && mime !== 'image/webp') {
+      return { buffer, mime, filename }
+    }
+
+    // 中文说明：视频接口先要上传参考图；大图会拖慢上传甚至失败，所以统一压到适合图生视频的尺寸。
+    const resized = await sharp(buffer)
+      .resize(VIDEO_INPUT_MAX_PX, VIDEO_INPUT_MAX_PX, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 92 })
+      .toBuffer()
+    return {
+      buffer: resized,
+      mime: 'image/jpeg',
+      filename: filename.replace(/\.[^.]+$/, '') + '.jpg',
+    }
+  } catch {
+    return { buffer, mime, filename }
+  }
 }
 
 interface VideoGenerateTaskPayload {
@@ -162,6 +198,7 @@ interface VideoGenerateTaskPayload {
     materials?: MaterialSource[]
     duration?: number
     aspect_ratio?: VideoAspectRatio
+    resolution?: VideoResolution
     seed?: number
   }
 }
@@ -171,7 +208,8 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
   if (!payload?.projectId || !payload?.shotId) {
     throw new Error('无效的视频生成任务参数')
   }
-  if (!config.video.enabled) {
+  const runtimeSettings = readSystemSettings().runtime
+  if (!runtimeSettings.video_enabled) {
     throw new Error('视频生成功能未启用')
   }
 
@@ -197,13 +235,17 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
   const extraImages = payload.body.materials?.length
     ? await Promise.all(payload.body.materials.map((item) => loadMaterialImage(payload.projectId, payload.shotId, item)))
     : undefined
+  const savedVideoMaterials = [startSource, ...(payload.body.materials ?? [])]
 
   await reportProgress(20)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
-  const provider = config.video.placeholder
+  const provider = runtimeSettings.video_placeholder
     ? createPlaceholderProvider({ provider: payload.body.model })
     : createProviderMap()[payload.body.model]
+  if (!provider) {
+    throw new Error(`不支持的视频模型：${payload.body.model}`)
+  }
 
   const options: GenerateVideoOptions = {
     model: payload.body.model,
@@ -214,7 +256,9 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
     referenceImages: extraImages,
     duration: payload.body.duration,
     aspectRatio: payload.body.aspect_ratio,
+    resolution: payload.body.resolution,
     seed: payload.body.seed,
+    signal,
   }
 
   const submission = await provider.submit(options)
@@ -229,7 +273,8 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
   const posterSource = resolved.posterUrl
     ? await fetchBinary(resolved.posterUrl, signal)
     : decodeDataUrl(options.startImage.dataUrl)
-  const fallbackSize = inferVideoDimensions(options.aspectRatio)
+  // 中文说明：RunningHub 查询结果不一定带宽高，这里按用户选择的分辨率补齐版本元数据。
+  const fallbackSize = inferVideoDimensions(options.aspectRatio, options.resolution)
 
   await fsService.updateShot(payload.projectId, payload.shotId, {
     generation_context: {
@@ -237,9 +282,11 @@ export const handleVideoGenerateTask: TaskWorkerHandler = async ({ task, reportP
         materials: shot.generation_context?.image.materials ?? [],
       },
       video: {
+        prompt: payload.body.prompt ?? shot.generation_context?.video.prompt ?? '',
         start: startSource,
         end: payload.body.mode === 'first-last-frame' ? endSource : undefined,
-        materials: payload.body.materials ?? shot.generation_context?.video.materials ?? [],
+        // 中文说明：新视频模型使用“全局参考图”，保存时把第一张主参考图也放回 materials，刷新页面后不会丢。
+        materials: savedVideoMaterials,
       },
     },
   })

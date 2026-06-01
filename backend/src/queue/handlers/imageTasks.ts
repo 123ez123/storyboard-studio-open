@@ -2,12 +2,69 @@ import fs from 'fs/promises'
 import path from 'path'
 import sharp from 'sharp'
 import * as fsService from '../../services/fileSystem.js'
-import { generateImage, inpaintImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
+import {
+  generateImage,
+  inpaintImage,
+  selectReferenceImages,
+  type GenerateReferenceImage,
+} from '../../services/imageGenerator.js'
 import { config } from '../../config.js'
 import type { CharacterBinding, GenerateImageBody, MaterialSource, RefAsset } from '../../types/index.js'
 import type { TaskWorkerHandler } from '../worker.js'
+import { getAssetEntity, getAssetFile } from '../../services/assetCatalogDb.js'
+import { resolveNineGridVersionPath } from '../../services/nineGridStore.js'
 
 const REF_MAX_PX = 1536
+
+interface ReferenceIdentity {
+  label: string
+  role: 'character' | 'scene' | 'prop' | 'reference' | 'shot-version' | 'unknown'
+  usage: string
+  source: 'legacy-reference' | 'asset-catalog' | 'shot-version' | 'inline'
+}
+
+type IdentifiedReferenceImage = GenerateReferenceImage & {
+  identity?: ReferenceIdentity
+}
+
+function roleLabel(role: ReferenceIdentity['role']) {
+  if (role === 'character') return '角色参考'
+  if (role === 'scene') return '场景参考'
+  if (role === 'prop') return '道具参考'
+  if (role === 'shot-version') return '镜头版本参考'
+  return '参考图'
+}
+
+function usageForRole(role: ReferenceIdentity['role'], label: string) {
+  if (role === 'character') return `只用于角色“${label}”的外貌、脸型、发型、服装和身份特征。`
+  if (role === 'scene') return `只用于场景“${label}”的环境、空间结构、光线和氛围。`
+  if (role === 'prop') return `只用于道具“${label}”的造型、材质、颜色和细节。`
+  if (role === 'shot-version') return `优先作为当前镜头的主要画面参考，保留它的构图、空间关系、主体元素和视觉连续性。`
+  return `用于参考“${label}”的视觉特征。`
+}
+
+function refTypeToIdentityRole(type: string): ReferenceIdentity['role'] {
+  if (type === 'character') return 'character'
+  if (type === 'scene') return 'scene'
+  if (type === 'prop') return 'prop'
+  if (type === 'shot-version') return 'shot-version'
+  if (type === 'asset-catalog-file') return 'reference'
+  return 'reference'
+}
+
+function makeIdentity(input: {
+  label: string
+  role: ReferenceIdentity['role']
+  source: ReferenceIdentity['source']
+  usage?: string
+}): ReferenceIdentity {
+  return {
+    label: input.label,
+    role: input.role,
+    source: input.source,
+    usage: input.usage ?? usageForRole(input.role, input.label),
+  }
+}
 
 async function resizeReferenceImage(buffer: Buffer): Promise<{ buffer: Buffer; mime: string }> {
   try {
@@ -28,13 +85,25 @@ async function resizeReferenceImage(buffer: Buffer): Promise<{ buffer: Buffer; m
   }
 }
 
+async function readImageSize(buffer: Buffer) {
+  try {
+    const metadata = await sharp(buffer).metadata()
+    return {
+      width: metadata.width,
+      height: metadata.height,
+    }
+  } catch {
+    return {}
+  }
+}
+
 async function readGlobalRefIndex() {
   const refsDir = fsService.globalRefsDir()
   const refs = await fsService.readGlobalRefs()
   return { refsDir, refs }
 }
 
-async function loadReferenceImages(_projectId: string, referenceIds: string[] | undefined): Promise<GenerateReferenceImage[]> {
+async function loadReferenceImages(_projectId: string, referenceIds: string[] | undefined): Promise<IdentifiedReferenceImage[]> {
   if (!referenceIds?.length) return []
 
   const { refsDir, refs } = await readGlobalRefIndex()
@@ -52,11 +121,16 @@ async function loadReferenceImages(_projectId: string, referenceIds: string[] | 
       filename: item.filename,
       buffer,
       data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+      identity: makeIdentity({
+        label: item.name,
+        role: refTypeToIdentityRole(item.type),
+        source: 'legacy-reference',
+      }),
     }
   }))
 }
 
-async function loadReferenceAssetImage(_projectId: string, assetId: string): Promise<GenerateReferenceImage> {
+async function loadReferenceAssetImage(_projectId: string, assetId: string): Promise<IdentifiedReferenceImage> {
   const { refsDir, refs } = await readGlobalRefIndex()
   const target = refs.find((item) => item.id === assetId)
   if (!target) {
@@ -75,10 +149,43 @@ async function loadReferenceAssetImage(_projectId: string, assetId: string): Pro
     filename: target.filename,
     buffer,
     data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label: target.name,
+      role: refTypeToIdentityRole(target.type),
+      source: 'legacy-reference',
+    }),
   }
 }
 
-async function loadShotVersionMaterial(projectId: string, shotId: string, version: number): Promise<GenerateReferenceImage> {
+async function loadAssetCatalogFileImage(fileId: string): Promise<IdentifiedReferenceImage> {
+  const target = getAssetFile(fileId)
+  if (!target) {
+    throw new Error('未找到资产库文件')
+  }
+  const entity = getAssetEntity(target.entity_id)
+  const identityRole = entity ? refTypeToIdentityRole(entity.type) : 'reference'
+  const label = entity?.display_name || target.display_name || target.original_name
+
+  const rawBuffer = await fs.readFile(target.file_path)
+  const { buffer, mime } = await resizeReferenceImage(rawBuffer)
+
+  return {
+    id: target.id,
+    name: label,
+    type: identityRole === 'reference' ? 'asset-catalog-file' : identityRole,
+    mime,
+    filename: target.original_name,
+    buffer,
+    data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label,
+      role: identityRole,
+      source: 'asset-catalog',
+    }),
+  }
+}
+
+async function loadShotVersionMaterial(projectId: string, shotId: string, version: number): Promise<IdentifiedReferenceImage> {
   const shot = await fsService.readShot(projectId, shotId)
   const target = shot.versions.find((item) => item.version === version)
   if (!target) {
@@ -100,6 +207,33 @@ async function loadShotVersionMaterial(projectId: string, shotId: string, versio
     filename: target.filename,
     buffer,
     data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label: `镜头版本 v${version}`,
+      role: 'shot-version',
+      source: 'shot-version',
+    }),
+  }
+}
+
+async function loadNineGridVersionMaterial(projectId: string, groupId: string, versionNumber: number): Promise<IdentifiedReferenceImage> {
+  const resolved = await resolveNineGridVersionPath(projectId, groupId, versionNumber)
+  const rawBuffer = await fs.readFile(resolved.filePath)
+  const { buffer, mime } = await resizeReferenceImage(rawBuffer)
+
+  return {
+    id: `nine_grid_${groupId}_${versionNumber}`,
+    name: `九宫格 ${resolved.group.title} v${versionNumber}`,
+    type: 'shot-version',
+    mime,
+    filename: resolved.version.filename,
+    buffer,
+    data_url: `data:${mime};base64,${buffer.toString('base64')}`,
+    identity: makeIdentity({
+      label: `九宫格 ${resolved.group.title} v${versionNumber}`,
+      role: 'shot-version',
+      source: 'shot-version',
+      usage: '作为九宫格故事节拍和构图参考，保留整体分镜节奏、画格关系和角色站位方向。',
+    }),
   }
 }
 
@@ -110,12 +244,95 @@ async function loadMaterialImages(projectId: string, shotId: string, materials: 
     if (material.kind === 'asset') {
       return loadReferenceAssetImage(projectId, material.asset_id)
     }
+    if (material.kind === 'asset-catalog-file') {
+      return loadAssetCatalogFileImage(material.file_id)
+    }
+    if (material.kind === 'nine-grid-version') {
+      return loadNineGridVersionMaterial(projectId, material.group_id, material.version)
+    }
     return loadShotVersionMaterial(projectId, shotId, material.version)
   }))
 }
 
+function buildReferenceIdentityPrompt(refs: IdentifiedReferenceImage[]) {
+  if (refs.length === 0) return ''
+
+  const lines = refs.map((ref, index) => {
+    const identity = ref.identity ?? makeIdentity({
+      label: ref.name || ref.filename || `参考图${index + 1}`,
+      role: refTypeToIdentityRole(ref.type),
+      source: 'legacy-reference',
+    })
+    return `参考图${index + 1}：${roleLabel(identity.role)}，名称“${identity.label}”。${identity.usage}`
+  })
+
+  return [
+    '【参考图身份表】',
+    ...lines,
+    '【使用规则】',
+    '1. 每个角色只能使用自己对应参考图的脸型、发型、服装和身份特征。',
+    '2. 不要把一个角色参考图的五官、服装或发色混用到另一个角色身上。',
+    '3. 场景参考图只用于背景、空间、光线和氛围，不要当作角色外貌参考。',
+    '4. 道具参考图只用于对应道具，不要改变角色身份。',
+  ].join('\n')
+}
+
 function uniqueAssetIds(ids: string[]) {
   return Array.from(new Set(ids))
+}
+
+function existingRefIdSet(refs: RefAsset[]) {
+  return new Set(refs.map((item) => item.id))
+}
+
+function filterExistingAssetIds(ids: string[] | undefined, refs: RefAsset[]) {
+  if (!ids?.length) return []
+  const existing = existingRefIdSet(refs)
+  return uniqueAssetIds(ids.filter((id) => existing.has(id)))
+}
+
+function uniqueMaterials(materials: MaterialSource[]) {
+  const seen = new Set<string>()
+  return materials.filter((item) => {
+    const key = item.kind === 'asset'
+      ? `asset:${item.asset_id}`
+      : item.kind === 'asset-catalog-file'
+        ? `catalog:${item.file_id}`
+        : item.kind === 'nine-grid-version'
+          ? `nine-grid:${item.group_id}:${item.version}`
+          : `version:${item.version}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+function prioritizeMaterials(materials: MaterialSource[]) {
+  // 中文说明：编辑页的卡槽顺序就是用户的参考图优先级，后端不要再擅自把版本图排到最前面。
+  return [...materials]
+}
+
+function sanitizeMaterials(materials: MaterialSource[] | undefined, refs: RefAsset[]) {
+  if (!materials?.length) return undefined
+  const existing = existingRefIdSet(refs)
+  const cleaned = uniqueMaterials(materials.filter((item) => (
+    item.kind !== 'asset' || existing.has(item.asset_id)
+  )))
+  return cleaned.length > 0 ? cleaned : undefined
+}
+
+function deriveShotVersionMaterialsFromPrompt(prompt: string | undefined, shot: Awaited<ReturnType<typeof fsService.readShot>>) {
+  if (!prompt) return []
+  const versions = new Set<number>()
+  for (const match of prompt.matchAll(/@v(\d+)/gi)) {
+    const version = Number(match[1])
+    if (!Number.isFinite(version)) continue
+    const target = shot.versions.find((item) => item.version === version)
+    if (target && (target.media_type ?? 'image') === 'image' && target.status !== 'failed') {
+      versions.add(version)
+    }
+  }
+  return Array.from(versions).map((version) => ({ kind: 'shot-version' as const, version }))
 }
 
 function findFallbackRefsByEntity(refs: RefAsset[], type: RefAsset['type'], entityKeys: string[]) {
@@ -131,8 +348,9 @@ function resolveSceneAssetIds(
 ): string[] {
   if (!shot.scene_id) return []
   const scene = globalEntities.scenes.find((item) => item.id === shot.scene_id)
-  if (scene?.asset_ids?.length) return uniqueAssetIds(scene.asset_ids)
   if (!scene) return []
+  const existingAssetIds = filterExistingAssetIds(scene.asset_ids, refs)
+  if (existingAssetIds.length) return existingAssetIds
   return uniqueAssetIds(findFallbackRefsByEntity(refs, 'scene', [scene.id, scene.name]).map((item) => item.id))
 }
 
@@ -146,8 +364,9 @@ function resolveCharacterAssetIds(
     ?? character?.variants.find((item) => item.id === character.default_variant_id)
     ?? character?.variants[0]
 
-  if (variant?.asset_ids?.length) return uniqueAssetIds(variant.asset_ids)
   if (!character) return []
+  const existingVariantAssetIds = filterExistingAssetIds(variant?.asset_ids, refs)
+  if (existingVariantAssetIds.length) return existingVariantAssetIds
 
   const fallbackRefs = findFallbackRefsByEntity(refs, 'character', [character.id, character.name])
   if (!fallbackRefs.length) return []
@@ -166,8 +385,9 @@ function resolvePropAssetIds(
   refs: RefAsset[]
 ): string[] {
   const prop = globalEntities.props.find((item) => item.id === propId)
-  if (prop?.asset_ids?.length) return uniqueAssetIds(prop.asset_ids)
   if (!prop) return []
+  const existingAssetIds = filterExistingAssetIds(prop.asset_ids, refs)
+  if (existingAssetIds.length) return existingAssetIds
   return uniqueAssetIds(findFallbackRefsByEntity(refs, 'prop', [prop.id, prop.name]).map((item) => item.id))
 }
 
@@ -196,12 +416,29 @@ function deriveReferenceIdsFromShot(
   return uniqueIds.length > 0 ? uniqueIds : undefined
 }
 
+function applyBatchStoryboardStyle(prompt: string) {
+  return [
+    '【批量故事版风格】',
+    '这是单个镜头的一张画面：只生成一幅横向16:9故事版，不要生成九宫格、多格分镜板、前后对比图、缩略图、画框边注、字幕、标注或文字。',
+    '必须生成黑白或灰阶手绘故事版草图。即使参考资产图是彩色或写实图，也只借用身份、造型和空间信息，不沿用彩色或写实渲染风格。',
+    '必须优先服从当前镜头 prompt 里的景别：写了近景、特写、极致特写、手部特写或道具特写时，不要自动拉远成半身中景或多人中景。',
+    '画面重点：故事情绪、镜头构图、角色站位、前景/中间层次/背景层次、明暗关系、视线引导、动作节奏。',
+    '视觉要求：黑白线稿，灰阶明暗，铅笔或炭笔质感，保留清晰主体轮廓和空间关系，适合导演审阅构图。',
+    '禁止：彩色成片、拼图排版、复杂纹理、过度精修、摄影级写实、商业海报质感、过多装饰细节。',
+    prompt,
+  ].join('\n')
+}
+
 function deriveMaterialsFromShot(
   shot: Awaited<ReturnType<typeof fsService.readShot>>,
   globalEntities: Awaited<ReturnType<typeof fsService.readGlobalEntities>>,
   refs: RefAsset[]
 ): MaterialSource[] | undefined {
   const materials: MaterialSource[] = []
+
+  for (const fileId of shot.asset_catalog_file_ids ?? []) {
+    materials.push({ kind: 'asset-catalog-file', file_id: fileId })
+  }
 
   for (const assetId of resolveSceneAssetIds(shot, globalEntities, refs)) {
     materials.push({ kind: 'asset', asset_id: assetId })
@@ -223,13 +460,8 @@ function deriveMaterialsFromShot(
     }
   }
 
-  const uniqueMaterials = uniqueAssetIds(
-    materials
-      .filter((item): item is Extract<MaterialSource, { kind: 'asset' }> => item.kind === 'asset')
-      .map((item) => item.asset_id)
-  ).map((assetId) => ({ kind: 'asset', asset_id: assetId } satisfies MaterialSource))
-
-  return uniqueMaterials.length > 0 ? uniqueMaterials : undefined
+  const unique = uniqueMaterials(materials)
+  return unique.length > 0 ? unique : undefined
 }
 
 interface ImageGenerateTaskPayload {
@@ -310,17 +542,37 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
 
   const derivedRefIds = deriveReferenceIdsFromShot(shot, globalEntities, refs)
   const derivedMaterials = deriveMaterialsFromShot(shot, globalEntities, refs)
-  const effectiveRefIds = payload.body.reference_ids ?? derivedRefIds
-  let effectiveMaterials = payload.body.materials ?? derivedMaterials
-  const referenceMode = payload.body.reference_mode
-    ?? (effectiveMaterials && effectiveMaterials.length > 3 ? 'light' : 'full')
+  const requestedRefIds = filterExistingAssetIds(payload.body.reference_ids, refs)
+  const hasRequestedMaterials = Array.isArray(payload.body.materials)
+  const requestedMaterials = sanitizeMaterials(payload.body.materials, refs) ?? []
+  const existingImageMaterials = sanitizeMaterials(shot.generation_context?.image.materials, refs) ?? []
+  // 中文说明：编辑页手动生成时，@ 只能引用“图生图素材”卡槽里的图片。
+  // 不能再靠 @v6 这类文字反推版本图，否则会绕过用户清空/重放卡槽的操作。
+  const promptMaterials = payload.body.generation_source === 'manual'
+    ? []
+    : deriveShotVersionMaterialsFromPrompt(payload.body.prompt ?? shot.prompt, shot)
+  const manualMaterials = prioritizeMaterials(uniqueMaterials([
+    ...promptMaterials,
+    ...(hasRequestedMaterials ? requestedMaterials : existingImageMaterials),
+  ]))
+  // 中文说明：编辑页精修时，只要用户手动 @/拖入了图片，就尊重用户选择，不再混入批量阶段自动绑定的旧资产。
+  // 批量生成仍然使用自动绑定，保证角色、场景和道具能批量一致。
+  const manualOnlyReferences = payload.body.generation_source === 'manual' && manualMaterials.length > 0
+  // 中文说明：旧项目里可能残留已经迁移/删除的 ref_id。这里先清洗，再用镜头实体重新兜底，避免图生图因为坏引用直接失败。
+  const mergedRefIds = manualOnlyReferences ? [] : uniqueAssetIds([...(derivedRefIds ?? []), ...requestedRefIds])
+  const effectiveRefIds = mergedRefIds.length > 0 ? mergedRefIds : undefined
+  // 中文说明：手动 @ / 拖入的素材必须排在自动绑定素材前面。RunningHub 有参考图数量上限，
+  // 如果把自动素材放前面，用户明确 @ 的图可能被截掉，模型就看不到它。
+  const mergedMaterials = manualOnlyReferences
+    ? manualMaterials
+    : prioritizeMaterials(uniqueMaterials([...manualMaterials, ...(derivedMaterials ?? [])]))
+  let effectiveMaterials = mergedMaterials.length > 0 ? mergedMaterials : undefined
+  // 中文说明：多角色镜头最怕漏传角色图，所以默认使用 full，把已绑定参考图尽量全部传给模型。
+  const referenceMode = payload.body.reference_mode ?? 'full'
 
   const referenceImages = await loadReferenceImages(payload.projectId, effectiveRefIds)
-  if ((!effectiveMaterials || effectiveMaterials.length === 0) && shot.generation_context?.image.materials?.length) {
-    effectiveMaterials = shot.generation_context.image.materials
-  }
   const materialImages = await loadMaterialImages(payload.projectId, payload.shotId, effectiveMaterials)
-  const inlineImages: GenerateReferenceImage[] = (payload.body.reference_images ?? []).map((data_url, i) => ({
+  const inlineImages: IdentifiedReferenceImage[] = (payload.body.reference_images ?? []).map((data_url, i) => ({
     id: `inline_${i}`,
     name: '修稿标记',
     type: 'mark' as const,
@@ -328,13 +580,20 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     filename: `inline_${i}.png`,
     buffer: Buffer.from(data_url.split(',')[1] ?? '', 'base64'),
     data_url,
+    identity: makeIdentity({
+      label: `修稿标记${i + 1}`,
+      role: 'reference',
+      source: 'inline',
+      usage: '用于说明需要修改或强调的画面区域。',
+    }),
   }))
 
   await reportProgress(35)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
   const seenIds = new Set<string>()
-  let allRefs = [...referenceImages, ...materialImages, ...inlineImages].filter((r) => {
+  // 中文说明：图生图素材面板里的图是用户最明确的意图，所以排在普通自动参考图前面。
+  let allRefs = [...materialImages, ...referenceImages, ...inlineImages].filter((r) => {
     if (seenIds.has(r.id)) return false
     seenIds.add(r.id)
     return true
@@ -354,25 +613,34 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     }
   }
 
-  const hasCharacterRefs = allRefs.some((r) => r.type === 'character')
+  const selectedRefs = selectReferenceImages(allRefs, referenceMode) as IdentifiedReferenceImage[]
+  const hasCharacterRefs = selectedRefs.some((r) => r.identity?.role === 'character' || r.type === 'character')
   console.log('[image.generate.refs]', {
     shotId: payload.shotId,
     derivedRefIds,
     effectiveRefIds,
+    manualMaterials,
+    derivedMaterials,
     effectiveMaterials,
     allRefs: allRefs.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
-    localFiles: allRefs.map((item) => ({ id: item.id, filename: item.filename, mime: item.mime })),
+    selectedRefs: selectedRefs.map((item) => ({ id: item.id, type: item.type, name: item.name, filename: item.filename })),
+    localFiles: selectedRefs.map((item) => ({ id: item.id, filename: item.filename, mime: item.mime })),
     referenceMode,
     usedFallbackShotImage,
     usedTextOnlyFallbackModel,
     resolvedModel,
   })
-  let effectivePrompt = payload.body.prompt ?? shot.prompt
-  if (allRefs.length > 0) {
+	  let effectivePrompt = payload.body.prompt ?? shot.prompt
+	  if (payload.body.generation_source === 'batch') {
+	    // 中文说明：批量故事版阶段先服务导演看构图和情绪，不追求成片质感；单镜头精修仍可生成彩色高质量图。
+	    effectivePrompt = applyBatchStoryboardStyle(effectivePrompt)
+	  }
+	  if (selectedRefs.length > 0) {
+    const identityPrompt = buildReferenceIdentityPrompt(selectedRefs)
     const consistencyNote = hasCharacterRefs
       ? '【重要：请严格参考提供的人物参考图，保持人物外貌、服装、发型、特征完全一致。同时参考场景和道具图的风格。】'
       : '【重要：请严格参考提供的参考图，保持场景、道具的风格和细节一致。】'
-    effectivePrompt = `${consistencyNote} ${effectivePrompt}`
+    effectivePrompt = `${identityPrompt}\n${consistencyNote}\n${effectivePrompt}`
   }
 
   const result = await generateImage(
@@ -388,7 +656,7 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
       imageSize: payload.body.imageSize,
       aspectRatio: payload.body.aspectRatio,
       reference_mode: referenceMode,
-      reference_images: allRefs,
+      reference_images: selectedRefs,
       signal,
     },
     `镜头 ${payload.shotId}`
@@ -401,9 +669,12 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     reference_ids: effectiveRefIds ?? shot.reference_ids ?? [],
     generation_context: {
       image: {
-        materials: effectiveMaterials ?? shot.generation_context?.image.materials ?? [],
+        // 中文说明：这里只保存“用户手动选择的素材”。自动绑定素材只参与本次生成，
+        // 不写回面板，避免用户清空后生成完成又自动冒出来。
+        materials: hasRequestedMaterials ? requestedMaterials : shot.generation_context?.image.materials ?? [],
       },
       video: {
+        prompt: shot.generation_context?.video.prompt ?? '',
         start: shot.generation_context?.video.start,
         end: shot.generation_context?.video.end,
         materials: shot.generation_context?.video.materials ?? [],
@@ -411,16 +682,34 @@ export const handleImageGenerateTask: TaskWorkerHandler = async ({ task, reportP
     },
   })
 
+  const actualImageSize = await readImageSize(result.buffer)
   const version = await fsService.saveImageVersion(payload.projectId, payload.shotId, result.buffer, {
     model: result.model as any,
     seed: result.seed,
     source: 'generated',
-    width: result.width,
-    height: result.height,
+    width: actualImageSize.width ?? result.width,
+    height: actualImageSize.height ?? result.height,
     steps: result.steps,
   })
 
-  const updatedShot = await fsService.readShot(payload.projectId, payload.shotId)
+  const shotAfterImage = await fsService.readShot(payload.projectId, payload.shotId)
+  let updatedShot = shotAfterImage
+  if (!shotAfterImage.generation_context?.video.start) {
+    // 中文说明：故事版图片生成成功后，自动把新图放进视频首帧槽位；用户进视频面板即可微调并生成视频。
+    updatedShot = await fsService.updateShot(payload.projectId, payload.shotId, {
+      generation_context: {
+        image: {
+          materials: shotAfterImage.generation_context?.image.materials ?? [],
+        },
+        video: {
+          prompt: shotAfterImage.generation_context?.video.prompt ?? '',
+          start: { kind: 'shot-version', version },
+          end: shotAfterImage.generation_context?.video.end,
+          materials: shotAfterImage.generation_context?.video.materials ?? [],
+        },
+      },
+    })
+  }
   await reportProgress(100, { version, shot: updatedShot })
   return { version, shot: updatedShot }
 }
@@ -444,10 +733,13 @@ export const handleImageInpaintTask: TaskWorkerHandler = async ({ task, reportPr
   await reportProgress(75)
   if (signal.aborted) throw new Error('TASK_CANCELLED')
 
+  const actualImageSize = await readImageSize(result.buffer)
   const version = await fsService.saveImageVersion(payload.projectId, payload.shotId, result.buffer, {
     model: result.model as any,
     seed: result.seed,
     source: 'generated',
+    width: actualImageSize.width ?? result.width,
+    height: actualImageSize.height ?? result.height,
   })
 
   const updatedShot = await fsService.readShot(payload.projectId, payload.shotId)
