@@ -8,6 +8,15 @@ const client = new OpenAI({
   baseURL: config.llm.baseUrl,
 })
 
+const COMMUNICATION_CARD_WORLD_RULES = [
+  '【星卡梦少女世界观补充：精灵通讯卡】',
+  '1. 精灵世界里的通讯器不是手机，而是一张悬浮通讯卡。通讯卡大小约等于精灵一只手掌，通常漂浮在精灵胸前或手掌前方。',
+  '2. 精灵输入文字时，不是手打字、按键或触摸屏幕，而是用手指引出细小闪电状灵力，把信息传送到面前漂浮的通讯卡中。prompt 必须写清“指尖闪电状灵力连接悬浮通讯卡”。',
+  '3. 精灵阅读或输入信息时，画面重点应放在精灵表情、眼神、手指动作、身体姿态和情绪外化上；不要把镜头重点放在通讯卡屏幕内部的文字细节。',
+  '4. 需要展示消息内容时，用画面上方或旁侧的屏幕对话泡泡/悬浮消息框显示中文文字，例如“寒香归处，自有相逢”。不要要求卡牌屏幕里出现密集小字。',
+  '5. 通讯卡画面应像魔法卡片与轻量 UI 的结合：卡片悬浮、边缘有微弱灵光，消息泡泡清楚但不抢走角色表演。',
+].join('\n')
+
 interface ParsedShot {
   id: string
   description: string
@@ -43,7 +52,7 @@ export async function parseScript(
   }
 
   try {
-    const systemPrompt = getParseScriptSystemPrompt()
+    const systemPrompt = `${getParseScriptSystemPrompt()}\n\n${COMMUNICATION_CARD_WORLD_RULES}`
     const userPrompt = getUserPrompt(stylePreset, script)
     const response = await client.chat.completions.create({
       model: config.llm.model,
@@ -76,7 +85,7 @@ export async function analyzeScript(script: string, stylePreset = '3d_animation'
   }
 
   try {
-    const systemPrompt = getAnalyzeScriptSystemPrompt()
+    const systemPrompt = `${getAnalyzeScriptSystemPrompt()}\n\n${COMMUNICATION_CARD_WORLD_RULES}`
     const userPrompt = getUserPrompt(stylePreset, script)
     const response = await client.chat.completions.create({
       model: config.llm.model,

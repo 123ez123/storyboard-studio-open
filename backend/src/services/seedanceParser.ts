@@ -15,6 +15,15 @@ const SKILL_ROOT = path.resolve(process.cwd(), 'skills/seedance-workflow')
 const MAIN_SKILL_PATH = path.join(SKILL_ROOT, 'script-to-seedance-storyboard/SKILL.md')
 const SEEDANCE_SKILL_PATH = path.join(SKILL_ROOT, 'reference-skills/seedance2-skill/zh/SKILL.md')
 
+const COMMUNICATION_CARD_WORLD_RULES = [
+  '【星卡梦少女世界观补充：精灵通讯卡】',
+  '1. 精灵世界里的通讯器不是手机，而是一张悬浮通讯卡。通讯卡大小约等于精灵一只手掌，通常漂浮在精灵胸前或手掌前方。',
+  '2. 精灵输入文字时，不是手打字、按键或触摸屏幕，而是用手指引出细小闪电状灵力，把信息传送到面前漂浮的通讯卡中。seedance_prompt 必须写清“指尖闪电状灵力连接悬浮通讯卡”。',
+  '3. 精灵阅读或输入信息时，画面重点应放在精灵表情、眼神、手指动作、身体姿态和情绪外化上；不要把镜头重点放在通讯卡屏幕内部的文字细节。',
+  '4. 需要展示消息内容时，用画面上方或旁侧的屏幕对话泡泡/悬浮消息框显示中文文字，例如“寒香归处，自有相逢”。不要要求卡牌屏幕里出现密集小字。',
+  '5. 通讯卡画面应像魔法卡片与轻量 UI 的结合：卡片悬浮、边缘有微弱灵光，消息泡泡清楚但不抢走角色表演。',
+].join('\n')
+
 interface SeedanceAnalysisCard {
   title: string
   description: string
@@ -225,7 +234,7 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
     convertedPrompt,
     '',
     '请保持所有参考素材的身份、造型、场景和道具一致，不出现水印、LOGO。',
-  ].join('\n')
+  ].join('\n') + '\n\n' + COMMUNICATION_CARD_WORLD_RULES
 }
 
 function seedanceSystemPrompt() {
@@ -359,6 +368,20 @@ function extractJsonValue(content: string) {
   return cleaned
 }
 
+function isWorkflowSequence(value: unknown): value is SeedanceWorkflowSequence {
+  if (!value || typeof value !== 'object') return false
+  const item = value as SeedanceWorkflowSequence
+  return Boolean(item.seedance_prompt || item.sequence_id || item.sequence_function)
+}
+
+function numericKeySequences(value: Record<string, unknown>) {
+  return Object.entries(value)
+    .filter(([key, item]) => /^\d+$/.test(key) && isWorkflowSequence(item))
+    .sort(([left], [right]) => Number(left) - Number(right))
+    .map(([, item]) => item as SeedanceWorkflowSequence)
+    .filter((item) => String(item.seedance_prompt ?? '').trim())
+}
+
 function normalizeWorkflowResult(raw: unknown): SeedanceWorkflowResult {
   if (Array.isArray(raw)) return { sequences: raw as SeedanceWorkflowSequence[] }
   const value = raw as Record<string, unknown>
@@ -376,6 +399,22 @@ function normalizeWorkflowResult(raw: unknown): SeedanceWorkflowResult {
   for (const candidate of candidates) {
     if (Array.isArray(candidate)) return { sequences: candidate as unknown as SeedanceWorkflowSequence[] }
     if (Array.isArray(candidate.sequences) || Array.isArray(candidate.shots) || Array.isArray(candidate.cards)) return candidate as SeedanceWorkflowResult
+    const sequences = numericKeySequences(candidate)
+    if (sequences.length) {
+      return {
+        ...(candidate as SeedanceWorkflowResult),
+        sequences,
+        sequence_count: Number((candidate as SeedanceWorkflowResult).sequence_count ?? sequences.length),
+      }
+    }
+  }
+  const sequences = numericKeySequences(value)
+  if (sequences.length) {
+    return {
+      ...(value as SeedanceWorkflowResult),
+      sequences,
+      sequence_count: Number((value as SeedanceWorkflowResult).sequence_count ?? sequences.length),
+    }
   }
   return value as SeedanceWorkflowResult
 }
@@ -745,7 +784,11 @@ export async function analyzeSeedanceScript(
         const issues = validateWorkflowStructure(workflowResult)
         if (!issues.length) break
 
-        const hasRetryableIssue = issues.some((i) => i.includes('段数不足') || i.includes('超过 Seedance 2.0 的 15s 硬上限'))
+        const hasRetryableIssue = issues.some((i) => (
+          i.includes('缺少最终 sequences 数组') ||
+          i.includes('段数不足') ||
+          i.includes('超过 Seedance 2.0 的 15s 硬上限')
+        ))
         if (!hasRetryableIssue) {
           // 非可重试问题（如缺六模块），直接报错
           await writeSeedanceFailedWorkflowReport(projectId, script, workflowResult, issues)

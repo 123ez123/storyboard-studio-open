@@ -136,13 +136,24 @@
               <span class="rounded-full border px-2.5 py-1 text-[11px]" :class="statusClass(item)">{{ statusLabel(item) }}</span>
             </div>
 
-            <div class="mx-4 rounded-xl overflow-hidden border border-line bg-bg-elevated aspect-[21/9]">
+            <div class="group/preview relative mx-4 rounded-xl overflow-hidden border border-line bg-bg-elevated aspect-[21/9]">
               <img
                 v-if="selectedVersion(item)"
                 :src="selectedVersion(item)?.public_url"
                 class="w-full h-full object-cover"
                 :alt="item.name"
               />
+              <button
+                v-if="selectedVersion(item)"
+                class="absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 group-hover/preview:opacity-100"
+                title="放大查看"
+                aria-label="放大查看"
+                @click="openImagePreview(item)"
+              >
+                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 3h6m0 0v6m0-6-7 7M9 21H3m0 0v-6m0 6 7-7" />
+                </svg>
+              </button>
               <div v-else class="h-full flex flex-col items-center justify-center text-ink-muted gap-2">
                 <svg class="w-7 h-7 opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M4 16l4-4 4 4 3-3 5 5M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
@@ -233,7 +244,19 @@
         <summary class="cursor-pointer text-sm font-medium text-ink-secondary">本项目已加入资产库（{{ publishedItems.length }}）</summary>
         <div class="mt-4 grid gap-3 md:grid-cols-3 xl:grid-cols-4">
           <div v-for="item in publishedItems" :key="item.id" class="rounded-xl border border-line bg-bg-elevated/50 p-3">
-            <img v-if="selectedVersion(item)" :src="selectedVersion(item)?.public_url" class="w-full aspect-[21/9] rounded-lg object-cover" :alt="item.name" />
+            <div v-if="selectedVersion(item)" class="group/preview relative overflow-hidden rounded-lg">
+              <img :src="selectedVersion(item)?.public_url" class="w-full aspect-[21/9] object-cover" :alt="item.name" />
+              <button
+                class="absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 group-hover/preview:opacity-100"
+                title="放大查看"
+                aria-label="放大查看"
+                @click="openImagePreview(item)"
+              >
+                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 3h6m0 0v6m0-6-7 7M9 21H3m0 0v-6m0 6 7-7" />
+                </svg>
+              </button>
+            </div>
             <p class="mt-2 text-sm text-ink-primary truncate">{{ item.name }}</p>
           </div>
         </div>
@@ -253,6 +276,12 @@
         </div>
       </details>
     </main>
+
+    <ImagePreviewModal
+      :image-url="previewImageUrl"
+      :title="previewImageTitle"
+      @close="closeImagePreview"
+    />
   </div>
 </template>
 
@@ -260,6 +289,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
+import ImagePreviewModal from '@/components/common/ImagePreviewModal.vue'
 import { artDesignApi } from '@/api/artDesign'
 import { assetCatalogApi } from '@/api/assetCatalog'
 import { projectsApi } from '@/api/projects'
@@ -284,6 +314,8 @@ const publishingIds = ref(new Set<string>())
 const trackedTasks = ref(new Map<string, string>())
 const message = ref('')
 const error = ref('')
+const previewImageUrl = ref('')
+const previewImageTitle = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const FILTER_TYPES: Array<{ value: '' | ArtDesignType; label: string }> = [
@@ -351,6 +383,18 @@ function canGenerate(item: ArtDesignItem) {
 function selectedVersion(item: ArtDesignItem) {
   const selected = item.versions.find((version) => version.version === item.selected_version)
   return selected ?? item.versions[item.versions.length - 1]
+}
+
+function openImagePreview(item: ArtDesignItem) {
+  const version = selectedVersion(item)
+  if (!version?.public_url) return
+  previewImageUrl.value = version.public_url
+  previewImageTitle.value = `${item.name} v${version.version}`
+}
+
+function closeImagePreview() {
+  previewImageUrl.value = ''
+  previewImageTitle.value = ''
 }
 
 function normalize(value: string) {

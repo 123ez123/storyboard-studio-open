@@ -31,6 +31,31 @@ function textCapableModel(requested?: string) {
   return requested
 }
 
+function appendViewLabelInstruction(prompt: string, type: string) {
+  if (type === 'character') {
+    return [
+      prompt,
+      '',
+      '【视图文字标注要求】',
+      '这是一张角色多视图设定页。每个独立视图下方必须有清晰中文小标题，至少包含：正视图、侧视图、背视图、近景头像、服饰细节。文字要放在对应视图正下方，像设定图标签一样清楚可读，避免模型把多视图混成同一个姿势。',
+    ].join('\n')
+  }
+  if (type === 'scene') {
+    return [
+      prompt,
+      '',
+      '【视图文字标注要求】',
+      '这是一张场景多视图设定页。每个独立视图下方必须有清晰中文小标题，至少包含：场景图、鸟瞰图、细节展示、侧向结构图。文字要放在对应视图正下方，像设定图标签一样清楚可读，避免模型把不同角度理解成同一个画面。',
+    ].join('\n')
+  }
+  return [
+    prompt,
+    '',
+    '【视图文字标注要求】',
+    '这是一张道具多视图设定页。每个独立视图下方必须有清晰中文小标题，至少包含：正视图、侧视图、背视图、细节展示。文字要放在对应视图正下方，像设定图标签一样清楚可读，避免模型把三视图混在一起。',
+  ].join('\n')
+}
+
 export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, reportProgress, signal }) => {
   const payload = task.payload as ArtImageTaskPayload
   if (!payload?.projectId || !payload?.itemId) throw new Error('无效的美术生成任务参数')
@@ -39,7 +64,7 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
   const item = board.items.find((candidate) => candidate.id === payload.itemId)
   if (!item) throw new Error('美术卡片不存在')
   const project = await readProject(payload.projectId)
-  const prompt = payload.body.prompt?.trim() || item.prompt
+  const prompt = appendViewLabelInstruction(payload.body.prompt?.trim() || item.prompt, item.type)
   if (!prompt) throw new Error('美术提示词不能为空')
   const references: GenerateReferenceImage[] = []
   if (item.decision === 'new_variant' && item.existing_entity_id) {
