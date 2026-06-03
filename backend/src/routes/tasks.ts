@@ -5,6 +5,8 @@ import { recordSystemLog } from '../services/systemLog.js'
 import { requireAuthUser } from '../services/authRequest.js'
 import type { AuthUser } from '../services/authDb.js'
 import { readShot } from '../services/fileSystem.js'
+import { updateSeedanceCard } from '../services/seedanceStore.js'
+import { broadcast } from '../services/sse.js'
 
 async function canOperateTask(user: AuthUser, task: { projectId: string; shotId?: string }) {
   if (user.role === 'admin') return true
@@ -24,6 +26,27 @@ async function requireTaskOperator(user: AuthUser, task: { projectId: string; sh
   if (await canOperateTask(user, task)) return true
   reply.code(403).send({ error: 'FORBIDDEN', message: '只能管理自己负责镜头的任务，或由管理员处理' })
   return false
+}
+
+async function syncSeedanceCardAfterCancel(task: {
+  type: string
+  projectId: string
+  id: string
+  error?: string
+  payload?: unknown
+}) {
+  if (task.type !== 'seedance.preview.generate' && task.type !== 'seedance.video.generate') return
+  const payload = task.payload as { cardId?: string } | undefined
+  if (!payload?.cardId) return
+  const message = task.type === 'seedance.video.generate'
+    ? '视频生成任务已取消，可重新生成。'
+    : '图片预览任务已取消，可重新生成。'
+  await updateSeedanceCard(task.projectId, payload.cardId, {
+    status: 'failed',
+    task_id: task.id,
+    error: task.error || message,
+  })
+  broadcast('seedance:updated', { project_id: task.projectId, card_id: payload.cardId })
 }
 
 export async function tasksRoutes(fastify: FastifyInstance) {
@@ -67,6 +90,7 @@ export async function tasksRoutes(fastify: FastifyInstance) {
     if (!task) {
       return reply.code(404).send({ error: 'TASK_NOT_FOUND', message: '任务不存在' })
     }
+    await syncSeedanceCardAfterCancel(task)
     recordSystemLog({
       request,
       user,

@@ -335,10 +335,6 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
     if (signal.aborted) throw new Error('TASK_CANCELLED')
     const result = await generateSeedanceGlobalVideo(card, references, audioFileIds, signal, reportProgress)
     await reportProgress(82, { stage: '正在保存视频结果' })
-    const poster = card.preview_versions.find((item) => item.version === card.selected_preview_version)
-    const posterBuffer = poster
-      ? await fs.readFile(path.join(config.projectsDir, payload.projectId, '_seedance', card.id, poster.filename)).catch(() => undefined)
-      : undefined
     const size = inferVideoSize()
     const version = await saveSeedanceVideo(payload.projectId, payload.cardId, result.buffer, {
       mime: result.mime,
@@ -347,7 +343,6 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
       duration_ms: card.duration * 1000,
       width: size.width,
       height: size.height,
-      posterBuffer,
     })
     await reportProgress(100, { stage: 'Seedance 视频已完成', version })
     return { card_id: card.id, version: version.version }

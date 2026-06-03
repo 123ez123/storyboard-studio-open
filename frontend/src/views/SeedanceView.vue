@@ -139,8 +139,8 @@
                 muted
                 loop
                 playsinline
-                preload="metadata"
-                :poster="selectedVideo(card)?.poster_url"
+                autoplay
+                preload="auto"
                 :src="selectedVideo(card)?.public_url"
                 @click="openViewer(card.id)"
                 @pointerenter="playCardVideo(card.id)"
@@ -399,14 +399,24 @@
               <button class="btn-secondary text-sm" :disabled="savingIds.has(card.id)" @click="saveCard(card)">
                 {{ savingIds.has(card.id) ? '保存中...' : '保存修改' }}
               </button>
-              <button
-                v-if="canDeleteCards"
-                class="btn-secondary text-sm border-danger/30 text-danger hover:bg-danger-bg"
-                :disabled="deletingCardId === card.id || isBusy(card)"
-                @click="deleteCard(card)"
-              >
-                {{ deletingCardId === card.id ? '删除中...' : '删除卡片' }}
-              </button>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <button
+                  v-if="canOperateSeedance && isBusy(card)"
+                  class="btn-secondary text-sm border-warning/30 text-warning hover:bg-warning-bg"
+                  :disabled="!card.task_id || cancellingTaskIds.has(card.task_id)"
+                  @click="cancelCardTask(card)"
+                >
+                  {{ card.task_id && cancellingTaskIds.has(card.task_id) ? '取消中...' : '取消生成' }}
+                </button>
+                <button
+                  v-if="canDeleteCards"
+                  class="btn-secondary text-sm border-danger/30 text-danger hover:bg-danger-bg"
+                  :disabled="deletingCardId === card.id || isBusy(card)"
+                  @click="deleteCard(card)"
+                >
+                  {{ deletingCardId === card.id ? '删除中...' : '删除卡片' }}
+                </button>
+              </div>
             </div>
           </div>
           </article>
@@ -434,8 +444,9 @@
       <div
         v-if="promptFullscreenCard"
         class="fixed inset-0 z-[165] bg-black/80 p-5 backdrop-blur-sm"
+        @wheel.stop
       >
-        <div class="mx-auto flex h-full max-w-6xl flex-col rounded-2xl border border-line bg-bg-panel shadow-2xl">
+        <div class="mx-auto flex h-full max-w-[min(96vw,1760px)] flex-col rounded-2xl border border-line bg-bg-panel shadow-2xl" @wheel.stop>
           <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
             <div class="min-w-0">
               <p class="text-sm font-medium text-ink-primary truncate">{{ promptFullscreenCard.title }}</p>
@@ -451,19 +462,47 @@
               </svg>
             </button>
           </div>
-          <div class="flex min-h-0 flex-1 flex-col p-4">
-            <textarea
-              ref="fullscreenPromptRef"
-              v-model="promptFullscreenCard.prompt"
-              class="input min-h-0 flex-1 resize-none text-sm leading-7"
-              placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片。"
-              @input="handlePromptInput(promptFullscreenCard)"
-              @keydown="handlePromptKeydown($event, promptFullscreenCard)"
-              @blur="handlePromptBlur"
-            />
-            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-              <span>@ 仍然只会选择当前卡片资产卡槽里已勾选的图片。</span>
-              <button class="btn-primary text-xs px-4 py-1.5" @click="closePromptFullscreen">完成</button>
+          <div class="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(30rem,60%)_minmax(0,1fr)]">
+            <aside class="flex min-h-0 flex-col border-r border-line bg-bg-elevated/60">
+              <div class="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+                <p class="truncate text-xs font-medium text-ink-secondary">最新图片预览</p>
+                <span v-if="promptFullscreenPreview" class="rounded-full border border-success/25 bg-success-bg px-2 py-0.5 text-[11px] text-success">
+                  v{{ promptFullscreenPreview.version }}
+                </span>
+              </div>
+              <button
+                v-if="promptFullscreenPreview?.public_url"
+                type="button"
+                class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
+                title="放大查看图片预览"
+                @click="openLatestPreviewModal(promptFullscreenCard)"
+              >
+                <img
+                  :src="promptFullscreenPreview.public_url"
+                  :alt="`${promptFullscreenCard.title} 最新图片预览`"
+                  class="max-h-full max-w-full object-contain"
+                  draggable="false"
+                />
+              </button>
+              <div v-else class="flex min-h-[18rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-muted">
+                这张卡片还没有图片预览，先生成图片预览后再对图修改提示词。
+              </div>
+            </aside>
+            <div class="flex min-h-0 flex-col p-4">
+              <textarea
+                ref="fullscreenPromptRef"
+                v-model="promptFullscreenCard.prompt"
+                class="input min-h-0 flex-1 resize-none text-sm leading-7"
+                placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片。"
+                @input="handlePromptInput(promptFullscreenCard)"
+                @keydown="handlePromptKeydown($event, promptFullscreenCard)"
+                @blur="handlePromptBlur"
+                @wheel.stop
+              />
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                <span>@ 仍然只会选择当前卡片资产卡槽里已勾选的图片。</span>
+                <button class="btn-primary text-xs px-4 py-1.5" @click="closePromptFullscreen">完成</button>
+              </div>
             </div>
           </div>
         </div>
@@ -523,7 +562,6 @@
             :key="activeViewerCard.id"
             class="max-h-full max-w-full rounded-xl bg-black shadow-2xl"
             :src="activeViewerUrl"
-            :poster="activeViewerPosterUrl || undefined"
             controls
             autoplay
             playsinline
@@ -565,6 +603,7 @@ const batchPreviewing = ref(false)
 const creatingCard = ref(false)
 const exportingPackage = ref(false)
 const deletingCardId = ref('')
+const cancellingTaskIds = ref(new Set<string>())
 const extractStage = ref('正在准备')
 const extractProgress = ref(0)
 const savingIds = ref(new Set<string>())
@@ -624,6 +663,7 @@ const activeViewerPosterUrl = computed(() => activeViewerVideo.value?.poster_url
 const canViewerPrev = computed(() => activeViewerIndex.value > 0)
 const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < viewableCards.value.length - 1)
 const promptFullscreenCard = computed(() => cards.value.find((card) => card.id === promptFullscreenCardId.value) ?? null)
+const promptFullscreenPreview = computed(() => promptFullscreenCard.value ? latestPreview(promptFullscreenCard.value) : undefined)
 const extractDisabledReason = computed(() => {
   if (loading.value || extracting.value) return ''
   if (!currentProject.value) return ''
@@ -803,6 +843,10 @@ function selectedPreview(card: SeedanceCard) {
     ?? card.preview_versions[card.preview_versions.length - 1]
 }
 
+function latestPreview(card: SeedanceCard) {
+  return card.preview_versions[card.preview_versions.length - 1]
+}
+
 function selectedVideo(card: SeedanceCard) {
   return card.video_versions.find((version) => version.version === card.selected_video_version)
     ?? card.video_versions[card.video_versions.length - 1]
@@ -813,6 +857,13 @@ function openPreviewModal(card: SeedanceCard) {
   if (!preview?.public_url) return
   previewModal.url = preview.public_url
   previewModal.title = `${card.title} · 图片预览 v${preview.version}`
+}
+
+function openLatestPreviewModal(card: SeedanceCard) {
+  const preview = latestPreview(card)
+  if (!preview?.public_url) return
+  previewModal.url = preview.public_url
+  previewModal.title = `${card.title} · 最新图片预览 v${preview.version}`
 }
 
 function openViewer(cardId: string) {
@@ -1072,6 +1123,29 @@ async function saveCard(card: SeedanceCard) {
     error.value = reason instanceof Error ? reason.message : '保存视频卡片失败'
   } finally {
     savingIds.value.delete(card.id)
+  }
+}
+
+async function cancelCardTask(card: SeedanceCard) {
+  if (!card.task_id) return
+  const taskId = card.task_id
+  cancellingTaskIds.value.add(taskId)
+  error.value = ''
+  try {
+    const task = await tasksApi.cancel(taskId)
+    trackedTasks.value.delete(taskId)
+    replaceCard({
+      ...card,
+      status: 'failed',
+      task_id: task.id,
+      error: task.error || '生成任务已取消，可重新生成。',
+    })
+    message.value = `已取消「${card.title}」的生成任务。`
+    await loadData()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '取消生成任务失败'
+  } finally {
+    cancellingTaskIds.value.delete(taskId)
   }
 }
 
