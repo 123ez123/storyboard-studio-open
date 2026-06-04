@@ -1,0 +1,419 @@
+import fs from 'fs/promises'
+import path from 'path'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { config } from '../config.js'
+import { enqueueTask } from '../queue/queue.js'
+import { requireAuthUser } from '../services/authRequest.js'
+import type { AuthUser } from '../services/authDb.js'
+import { readProject, writeProject } from '../services/fileSystem.js'
+import { buildSeedanceEditingPackage } from '../services/seedanceEditingPackage.js'
+import { bindSeedanceCardAssets } from '../services/seedanceParser.js'
+import {
+  addSeedanceContinuityReference,
+  createSeedanceCard,
+  deleteSeedanceCard,
+  readSeedanceBoard,
+  removeSeedanceContinuityReference,
+  saveSeedanceReferenceFrame,
+  updateSeedanceCard,
+  writeSeedanceBoard,
+} from '../services/seedanceStore.js'
+import { broadcast } from '../services/sse.js'
+import { recordSystemLog } from '../services/systemLog.js'
+import type { GenerateImageBody, SeedanceCard, SeedanceContinuityReferenceMode } from '../types/index.js'
+
+function canOperateSeedance(user: AuthUser) {
+  return user.role === 'admin' || user.role === 'director' || user.role === 'artist' || user.role === 'asset_artist'
+}
+
+function canDeleteSeedanceCard(user: AuthUser) {
+  return user.role === 'admin' || user.role === 'director'
+}
+
+function requireSeedanceOperator(request: FastifyRequest, reply: FastifyReply) {
+  const user = requireAuthUser(request, reply)
+  if (!user) return null
+  if (!canOperateSeedance(user)) {
+    reply.code(403).send({ error: 'FORBIDDEN', message: '没有 Seedance 视频工作台操作权限' })
+    return null
+  }
+  return user
+}
+
+function contentDispositionFileName(fileName: string) {
+  return `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+}
+
+async function readBoardWithFreshBindings(projectId: string) {
+  const board = await readSeedanceBoard(projectId)
+  let changed = false
+  const cards = board.cards.map((card) => {
+    const binding = bindSeedanceCardAssets(card)
+    const before = JSON.stringify({
+      ids: card.asset_catalog_file_ids,
+      bindings: card.asset_bindings,
+    })
+    const after = JSON.stringify(binding)
+    if (before !== after) {
+      changed = true
+      return { ...card, ...binding }
+    }
+    return card
+  })
+  if (!changed) return board
+  return writeSeedanceBoard({ ...board, cards })
+}
+
+function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
+  return {
+    title: body.title,
+    description: body.description,
+    prompt: body.prompt,
+    duration: body.duration,
+    character_names: body.character_names,
+    scene_names: body.scene_names,
+    prop_names: body.prop_names,
+    asset_catalog_file_ids: body.asset_catalog_file_ids,
+    selected_preview_version: body.selected_preview_version,
+    selected_video_version: body.selected_video_version,
+    // 中文说明：默认仍是 720p，但保留接口入口，方便测试或后续单卡片改成 480p/其他规格。
+    resolution: body.resolution,
+    aspect_ratio: body.aspect_ratio,
+  }
+}
+
+function normalizeContinuityMode(value: unknown): SeedanceContinuityReferenceMode {
+  if (value === 'composition' || value === 'first_frame' || value === 'custom') return value
+  return 'lighting'
+}
+
+export async function seedanceRoutes(fastify: FastifyInstance) {
+  fastify.get<{ Params: { id: string } }>('/projects/:id/seedance', async (request, reply) => {
+    if (!requireAuthUser(request, reply)) return reply
+    try {
+      await readProject(request.params.id)
+      return readBoardWithFreshBindings(request.params.id)
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
+    }
+  })
+
+  fastify.get<{ Params: { id: string } }>('/projects/:id/seedance/failed-report', async (request, reply) => {
+    if (!requireAuthUser(request, reply)) return reply
+    try {
+      await readProject(request.params.id)
+      const reportPath = path.join(config.projectsDir, request.params.id, '_seedance', 'seedance_failed_workflow_report.md')
+      const content = await fs.readFile(reportPath, 'utf-8')
+      return reply.header('Content-Type', 'text/markdown; charset=utf-8').send(content)
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '暂无失败报告' })
+    }
+  })
+
+  fastify.post<{ Params: { id: string }; Body: { script?: string } }>('/projects/:id/seedance/extract', async (request, reply) => {
+    const user = requireSeedanceOperator(request, reply)
+    if (!user) return reply
+    const project = await readProject(request.params.id)
+    const script = request.body?.script?.trim() || project.script.trim()
+    if (!script) return reply.code(400).send({ error: 'SCRIPT_REQUIRED', message: '当前项目还没有剧本，请先在分镜页录入剧本' })
+    if (request.body?.script?.trim() && request.body.script.trim() !== project.script.trim()) {
+      // 中文说明：Seedance 可以直接使用剧本输入框里的新内容，同时同步写回项目，避免用户误以为还要单独“保存剧本”。
+      project.script = request.body.script.trim()
+      project.updated_at = new Date().toISOString()
+      await writeProject(project)
+    }
+    const task = await enqueueTask({
+      type: 'seedance.extract',
+      projectId: project.id,
+      payload: { projectId: project.id, script },
+      maxAttempts: 1,
+    })
+    recordSystemLog({
+      request,
+      user,
+      level: 'info',
+      category: 'generation',
+      action: 'enqueue_seedance_extract',
+      result: 'running',
+      project_id: project.id,
+      task_id: task.id,
+      message: 'Seedance 视频卡片拆分任务已提交',
+      cn_message: `${user.name} 开始从剧本生成 Seedance 视频卡片。`,
+    })
+    broadcast('seedance:updated', { project_id: project.id })
+    return reply.code(202).send({ taskId: task.id, status: task.status })
+  })
+
+  fastify.post<{ Params: { id: string }; Body: Partial<SeedanceCard> & { insert_after_card_id?: string } }>(
+    '/projects/:id/seedance/cards',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      await readProject(request.params.id)
+      const card = await createSeedanceCard(request.params.id, cardPatch(request.body ?? {}), {
+        insertAfterCardId: request.body?.insert_after_card_id,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: card.id })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'system',
+        action: 'create_seedance_card',
+        result: 'success',
+        project_id: request.params.id,
+        message: '新增 Seedance 视频卡片',
+        cn_message: `${user.name} 新增了 Seedance 视频卡片。`,
+        detail: { card_id: card.id },
+      })
+      return reply.code(201).send({ card })
+    }
+  )
+
+  fastify.patch<{ Params: { id: string; cardId: string }; Body: Partial<SeedanceCard> }>(
+    '/projects/:id/seedance/cards/:cardId',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const updated = await updateSeedanceCard(request.params.id, request.params.cardId, cardPatch(request.body))
+      if (!updated) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
+      const rebound = await updateSeedanceCard(request.params.id, request.params.cardId, bindSeedanceCardAssets(updated))
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return { card: rebound ?? updated }
+    }
+  )
+
+  fastify.delete<{ Params: { id: string; cardId: string } }>(
+    '/projects/:id/seedance/cards/:cardId',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      if (!canDeleteSeedanceCard(user)) {
+        return reply.code(403).send({ error: 'FORBIDDEN', message: '只有导演或管理员可以删除 Seedance 视频卡片' })
+      }
+      const result = await deleteSeedanceCard(request.params.id, request.params.cardId, { deleteFiles: true })
+      if (!result) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'system',
+        action: 'delete_seedance_card',
+        result: 'success',
+        project_id: request.params.id,
+        message: '删除 Seedance 视频卡片',
+        cn_message: `${user.name} 删除了 Seedance 视频卡片，并清理了本地文件。`,
+        detail: { card_id: request.params.cardId, title: result.deleted.title },
+      })
+      return { ok: true, board: result.board }
+    }
+  )
+
+  fastify.post<{
+    Params: { id: string; cardId: string }
+    Body: {
+      image_data_url?: string
+      source_video_version?: number
+      source_time_seconds?: number
+      width?: number
+      height?: number
+    }
+  }>(
+    '/projects/:id/seedance/cards/:cardId/reference-frames',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const imageDataUrl = request.body?.image_data_url
+      if (!imageDataUrl) return reply.code(400).send({ error: 'IMAGE_REQUIRED', message: '请先截取一帧画面' })
+      const result = await saveSeedanceReferenceFrame(request.params.id, request.params.cardId, {
+        imageDataUrl,
+        sourceVideoVersion: request.body.source_video_version,
+        sourceTimeSeconds: request.body.source_time_seconds,
+        width: request.body.width,
+        height: request.body.height,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'generation',
+        action: 'capture_seedance_reference_frame',
+        result: 'success',
+        project_id: request.params.id,
+        message: '保存 Seedance 视频参考帧',
+        cn_message: `${user.name} 从 Seedance 视频中截取了一张项目内参考帧。`,
+        detail: { card_id: request.params.cardId, frame_id: result.frame.id },
+      })
+      return reply.code(201).send(result)
+    }
+  )
+
+  fastify.post<{
+    Params: { id: string; cardId: string }
+    Body: {
+      source_card_id?: string
+      frame_id?: string
+      mode?: SeedanceContinuityReferenceMode
+      note?: string
+    }
+  }>(
+    '/projects/:id/seedance/cards/:cardId/continuity-references',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      if (!request.body?.source_card_id || !request.body?.frame_id) {
+        return reply.code(400).send({ error: 'REFERENCE_FRAME_REQUIRED', message: '请选择上一段参考帧' })
+      }
+      const result = await addSeedanceContinuityReference(request.params.id, request.params.cardId, {
+        sourceCardId: request.body.source_card_id,
+        frameId: request.body.frame_id,
+        mode: normalizeContinuityMode(request.body.mode),
+        note: request.body.note,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return reply.code(201).send(result)
+    }
+  )
+
+  fastify.delete<{ Params: { id: string; cardId: string; referenceId: string } }>(
+    '/projects/:id/seedance/cards/:cardId/continuity-references/:referenceId',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const card = await removeSeedanceContinuityReference(request.params.id, request.params.cardId, request.params.referenceId)
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return { ok: true, card }
+    }
+  )
+
+  fastify.post<{ Params: { id: string; cardId: string }; Body: GenerateImageBody }>(
+    '/projects/:id/seedance/cards/:cardId/preview',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const board = await readSeedanceBoard(request.params.id)
+      const card = board.cards.find((candidate) => candidate.id === request.params.cardId)
+      if (!card) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
+      const task = await enqueueTask({
+        type: 'seedance.preview.generate',
+        projectId: request.params.id,
+        payload: { projectId: request.params.id, cardId: request.params.cardId, body: request.body ?? {} },
+      })
+      await updateSeedanceCard(request.params.id, request.params.cardId, { status: 'preview_generating', task_id: task.id, error: undefined })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return reply.code(202).send({ taskId: task.id, status: task.status })
+    }
+  )
+
+  fastify.post<{ Params: { id: string }; Body: { card_ids?: string[] } & GenerateImageBody }>(
+    '/projects/:id/seedance/preview-batch',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const board = await readSeedanceBoard(request.params.id)
+      const ids = request.body?.card_ids?.length
+        ? Array.from(new Set(request.body.card_ids))
+        : board.cards.map((card) => card.id)
+      const targets = board.cards.filter((card) => ids.includes(card.id))
+      if (!targets.length) return reply.code(400).send({ error: 'NO_CARDS', message: '请先生成视频卡片' })
+      const tasks = []
+      for (const card of targets) {
+        const task = await enqueueTask({
+          type: 'seedance.preview.generate',
+          projectId: request.params.id,
+          payload: { projectId: request.params.id, cardId: card.id, body: request.body ?? {} },
+        })
+        await updateSeedanceCard(request.params.id, card.id, { status: 'preview_generating', task_id: task.id, error: undefined })
+        tasks.push(task)
+      }
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'generation',
+        action: 'enqueue_seedance_preview_batch',
+        result: 'running',
+        project_id: request.params.id,
+        message: 'Seedance 图片预览批量任务已提交',
+        cn_message: `${user.name} 提交了 ${tasks.length} 个 Seedance 图片预览任务。`,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id })
+      return reply.code(202).send({ tasks: tasks.map((task) => ({ taskId: task.id, status: task.status })) })
+    }
+  )
+
+  fastify.post<{ Params: { id: string; cardId: string }; Body: { seed?: number } }>(
+    '/projects/:id/seedance/cards/:cardId/video',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const board = await readSeedanceBoard(request.params.id)
+      const card = board.cards.find((candidate) => candidate.id === request.params.cardId)
+      if (!card) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
+      const task = await enqueueTask({
+        type: 'seedance.video.generate',
+        projectId: request.params.id,
+        payload: { projectId: request.params.id, cardId: request.params.cardId, seed: request.body?.seed },
+        maxAttempts: 1,
+      })
+      await updateSeedanceCard(request.params.id, request.params.cardId, { status: 'video_generating', task_id: task.id, error: undefined })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'generation',
+        action: 'enqueue_seedance_video',
+        result: 'running',
+        project_id: request.params.id,
+        task_id: task.id,
+        message: 'Seedance 视频生成任务已提交',
+        cn_message: `${user.name} 提交了 Seedance 视频生成任务。`,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return reply.code(202).send({ taskId: task.id, status: task.status })
+    }
+  )
+
+  fastify.post<{ Params: { id: string }; Body: { mode?: 'download' } }>(
+    '/projects/:id/seedance/export/editing-package',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      try {
+        const built = await buildSeedanceEditingPackage(request.params.id)
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'system',
+          action: 'export_seedance_editing_package',
+          result: 'success',
+          project_id: request.params.id,
+          message: '下载 Seedance 达芬奇剪辑包成功',
+          cn_message: `${user.name} 下载了 Seedance 达芬奇剪辑包。`,
+          detail: { ...built.summary },
+        })
+        return reply
+          .header('Content-Type', 'application/zip')
+          .header('Content-Disposition', contentDispositionFileName(built.fileName))
+          .send(built.zip)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '导出 Seedance 剪辑包失败'
+        recordSystemLog({
+          request,
+          user,
+          level: 'error',
+          category: 'system',
+          action: 'export_seedance_editing_package',
+          result: 'failed',
+          project_id: request.params.id,
+          message: '导出 Seedance 达芬奇剪辑包失败',
+          raw_error: err,
+        })
+        return reply.code(400).send({ error: 'EXPORT_SEEDANCE_EDITING_PACKAGE_FAILED', message })
+      }
+    }
+  )
+}

@@ -1,0 +1,1677 @@
+<template>
+  <div class="min-h-screen pt-11 dot-grid">
+    <AppHeader :title="pageTitle">
+      <template #actions>
+        <button
+          class="btn-secondary text-xs px-3 py-1.5"
+          :disabled="loading"
+          :title="immersiveMode ? '显示卡片信息和编辑区' : '隐藏文字信息，只看视频画面'"
+          @click="immersiveMode = !immersiveMode"
+        >
+          {{ immersiveMode ? '退出沉浸' : '沉浸看画面' }}
+        </button>
+        <button class="btn-secondary text-xs px-3 py-1.5" :disabled="loading" @click="loadData()">刷新</button>
+        <button
+          v-if="canOperateSeedance"
+          class="btn-secondary text-xs px-3 py-1.5"
+          :disabled="creatingCard || loading"
+          title="手动新增一张 Seedance 视频卡片"
+          @click="addCard()"
+        >
+          {{ creatingCard ? '新增中...' : '新增卡片' }}
+        </button>
+        <button
+          v-if="canOperateSeedance"
+          class="btn-secondary text-xs px-3 py-1.5"
+          :disabled="exportingPackage || !videoCount"
+          :title="videoCount ? '导出所有 Seedance 视频卡片到达芬奇剪辑包' : '请先生成至少一个视频，再导出剪辑包'"
+          @click="downloadEditingPackage"
+        >
+          {{ exportingPackage ? '导出中...' : '导出剪辑包' }}
+        </button>
+        <button
+          v-if="canOperateSeedance"
+          class="btn-primary text-xs px-3 py-1.5"
+          :disabled="extracting || Boolean(extractDisabledReason)"
+          :title="extractDisabledReason || '从当前剧本生成 Seedance 视频卡片'"
+          @click="extractCards"
+        >
+          {{ extracting ? '处理中...' : '生成视频卡片' }}
+        </button>
+      </template>
+    </AppHeader>
+
+    <main class="max-w-[1680px] mx-auto px-6 py-6 space-y-5">
+      <section v-if="!immersiveMode" class="card p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 class="text-lg font-semibold text-ink-primary">Seedance 视频工作台</h1>
+          <p class="mt-1 text-sm text-ink-muted">从当前剧本拆出视频卡片，自动绑定资产库图片，先看图片预览，再逐条生成视频。</p>
+          <p class="mt-2 text-xs text-ink-secondary">
+            默认参数：16:9 · 720p · RunningHub Seedance2.0 全局参考
+          </p>
+        </div>
+        <div class="flex gap-3 text-sm">
+          <div class="rounded-lg bg-bg-elevated border border-line px-4 py-2">
+            <div class="text-[11px] text-ink-muted">视频卡片</div>
+            <div class="text-lg font-semibold text-ink-primary">{{ cards.length }}</div>
+          </div>
+          <div class="rounded-lg bg-success-bg border border-success/15 px-4 py-2">
+            <div class="text-[11px] text-ink-muted">已有预览</div>
+            <div class="text-lg font-semibold text-success">{{ previewCount }}</div>
+          </div>
+          <div class="rounded-lg bg-brand-50 border border-brand-500/15 px-4 py-2">
+            <div class="text-[11px] text-ink-muted">已生成视频</div>
+            <div class="text-lg font-semibold text-brand-400">{{ videoCount }}</div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="extracting" class="card p-6 overflow-hidden relative">
+        <div class="seedance-processing-bg" />
+        <div class="relative flex flex-wrap items-center gap-5">
+          <div class="seedance-spinner">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium text-ink-primary">{{ extractStage }}</p>
+            <div class="mt-3 h-2 rounded-full bg-bg-elevated overflow-hidden">
+              <div class="h-full rounded-full bg-brand-400 transition-all duration-500" :style="{ width: `${extractProgress}%` }" />
+            </div>
+            <p class="mt-2 text-xs text-ink-muted">剧本处理需要一点时间，页面可以保持打开，任务完成后会自动刷新卡片。</p>
+          </div>
+        </div>
+      </section>
+
+      <div v-if="message" class="rounded-lg border border-success/25 bg-success-bg px-4 py-3 text-sm text-success">{{ message }}</div>
+      <div v-if="error" class="rounded-lg border border-danger/25 bg-danger-bg px-4 py-3">
+        <div class="flex items-start justify-between gap-3">
+          <p class="text-sm text-danger whitespace-pre-wrap">{{ error }}</p>
+          <button v-if="extractError" class="btn-ghost text-xs text-ink-muted shrink-0 whitespace-nowrap hover:text-brand-500" @click="viewFailedReport">
+            {{ viewingReport ? '收起报告' : '查看失败详情' }}
+          </button>
+        </div>
+        <pre v-if="viewingReport && failedReportText" class="mt-3 max-h-72 overflow-auto rounded border border-line bg-bg-page p-3 text-xs text-ink-secondary whitespace-pre-wrap">{{ failedReportText }}</pre>
+        <p v-if="viewingReport && !failedReportText" class="mt-2 text-xs text-ink-muted">加载中...</p>
+      </div>
+      <div v-if="canOperateSeedance && extractDisabledReason && !loading" class="rounded-lg border border-warning/25 bg-warning-bg px-4 py-3 text-sm text-warning">
+        {{ extractDisabledReason }}
+      </div>
+
+      <section v-if="cards.length && !immersiveMode && canOperateSeedance" class="card p-4 flex flex-wrap items-center gap-3">
+        <button class="btn-primary text-sm px-5" :disabled="batchPreviewing || !cards.length" @click="generatePreviewBatch">
+          {{ batchPreviewing ? '提交中...' : '批量生成图片预览' }}
+        </button>
+        <span class="text-sm text-ink-secondary">先看静态预览，确认画面方向后再逐条生成视频。</span>
+        <div class="ml-auto rounded-lg border border-line bg-bg-elevated px-3 py-2 text-xs text-ink-secondary">
+          图片预览：RH G-2 · 2K · 16:9
+        </div>
+      </section>
+
+      <section v-if="loading" class="card p-14 text-center text-ink-muted">读取中...</section>
+      <section v-else-if="!cards.length" class="card p-14 text-center">
+        <p class="text-lg font-medium text-ink-primary">还没有 Seedance 视频卡片</p>
+        <p class="mt-2 text-sm text-ink-muted">
+          {{ canOperateSeedance ? '点击“生成视频卡片”，系统会按当前项目剧本拆分视频段落。' : '当前项目还没有可查看的视频卡片。' }}
+        </p>
+      </section>
+
+      <section
+        v-else
+        class="grid gap-4"
+        :class="immersiveMode ? 'sm:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2 2xl:grid-cols-3'"
+      >
+        <div v-for="card in cards" :key="card.id" class="group/seedance-card relative">
+          <article
+            class="card-hover overflow-hidden"
+            :class="immersiveMode ? 'bg-black border-line/70' : ''"
+            @pointerenter="playCardVideo(card.id)"
+            @mouseenter="playCardVideo(card.id)"
+            @mouseleave="pauseCardVideo(card.id)"
+          >
+          <div class="relative bg-bg-elevated">
+            <div class="aspect-video bg-bg-panel">
+              <video
+                v-if="selectedVideo(card)"
+                :ref="(el) => setCardVideoRef(card.id, el)"
+                class="w-full h-full object-cover"
+                muted
+                loop
+                playsinline
+                autoplay
+                preload="auto"
+                :src="selectedVideo(card)?.public_url"
+                @click="openViewer(card.id)"
+                @pointerenter="playCardVideo(card.id)"
+                @mouseenter="playCardVideo(card.id)"
+              />
+              <button
+                v-else-if="selectedPreview(card)"
+                class="group relative h-full w-full"
+                type="button"
+                title="点击放大查看预览图"
+                @click="openViewer(card.id)"
+              >
+                <img
+                  class="h-full w-full object-cover"
+                  :src="selectedPreview(card)?.public_url"
+                  :alt="card.title"
+                />
+                <span class="absolute bottom-2 right-2 rounded-full bg-black/55 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
+                  放大查看
+                </span>
+              </button>
+              <div v-else class="h-full flex items-center justify-center text-sm text-ink-muted">等待图片预览</div>
+            </div>
+
+            <div v-if="isBusy(card)" class="seedance-glass-generating absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
+              <div class="seedance-spinner scale-75">
+                <span />
+                <span />
+                <span />
+              </div>
+              <span class="text-xs text-ink-secondary">{{ statusLabel(card) }}</span>
+            </div>
+
+            <div class="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1.5">
+              <span class="rounded-full bg-black/45 px-2 py-0.5 text-xs font-semibold text-white">#{{ card.index }}</span>
+              <span v-if="!immersiveMode" class="rounded-full border px-2 py-0.5 text-[11px] shadow-sm" :class="statusClass(card)">{{ statusLabel(card) }}</span>
+            </div>
+            <button
+              v-if="selectedVideo(card) || selectedPreview(card)"
+              class="absolute right-2 top-2 z-20 rounded-full bg-black/45 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity hover:bg-black/70 group-hover/seedance-card:opacity-100"
+              type="button"
+              :title="selectedVideo(card) ? '放大播放' : '放大查看'"
+              @click="openViewer(card.id)"
+            >
+              {{ selectedVideo(card) ? '播放' : '查看' }}
+            </button>
+          </div>
+
+          <div v-if="!immersiveMode" class="p-3 space-y-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <h2 class="font-semibold text-ink-primary truncate">{{ card.title }}</h2>
+                <p class="mt-1 text-xs text-ink-muted line-clamp-2">{{ card.description || '暂无描述' }}</p>
+              </div>
+              <select
+                v-if="card.video_versions.length > 1"
+                class="input h-8 w-20 text-xs"
+                :value="selectedVideo(card)?.version"
+                @change="selectVideoVersion(card, Number(($event.target as HTMLSelectElement).value))"
+              >
+                <option v-for="version in card.video_versions" :key="version.version" :value="version.version">v{{ version.version }}</option>
+              </select>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5 text-[11px] text-ink-secondary">
+              <span class="rounded-full border border-line bg-bg-elevated px-2 py-0.5">{{ card.duration }} 秒</span>
+              <span class="rounded-full border border-line bg-bg-elevated px-2 py-0.5">{{ card.aspect_ratio }}</span>
+              <span class="rounded-full border border-line bg-bg-elevated px-2 py-0.5">{{ card.resolution }}</span>
+              <span class="rounded-full border border-line bg-bg-elevated px-2 py-0.5">视频 v{{ selectedVideo(card)?.version || 0 }}</span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0 flex flex-wrap items-center gap-1.5 overflow-hidden">
+                <div class="flex -space-x-2 overflow-hidden">
+                  <img
+                    v-for="asset in visualAssetBindings(card).slice(0, 6)"
+                    :key="asset.file_id"
+                    class="w-8 h-8 rounded-full border border-bg-panel object-cover bg-bg-elevated"
+                    :src="asset.public_url"
+                    :title="`@${asset.name}`"
+                    :alt="asset.name"
+                  />
+                </div>
+                <span
+                  v-if="audioAssetBindings(card).length"
+                  class="rounded-full border border-line bg-bg-elevated px-2 py-1 text-[11px] text-ink-secondary"
+                  :title="audioAssetBindings(card).map((asset) => asset.name).join('、')"
+                >
+                  声音 {{ audioAssetBindings(card).length }}
+                </span>
+                <span v-if="!card.asset_bindings.length" class="rounded-full border border-warning/25 bg-warning-bg px-2 py-1 text-[11px] text-warning">
+                  未绑定 @资产
+                </span>
+              </div>
+              <button v-if="canOperateSeedance" class="btn-secondary text-xs px-3 py-1.5" @click="toggleEdit(card.id)">
+                {{ editingCardId === card.id ? '收起' : '编辑' }}
+              </button>
+            </div>
+            <p
+              v-if="assetReviewText(card)"
+              class="rounded-lg border border-warning/25 bg-warning-bg px-2.5 py-2 text-xs leading-5 text-warning"
+            >
+              {{ assetReviewText(card) }}
+            </p>
+
+            <div v-if="canOperateSeedance" class="flex gap-2">
+              <button class="btn-secondary text-sm flex-1" :disabled="isBusy(card)" @click="generatePreview(card)">
+                {{ card.preview_versions.length ? '重做预览' : '生成预览' }}
+              </button>
+              <button class="btn-primary text-sm flex-1" :disabled="isBusy(card) || !card.asset_bindings.length" @click="generateVideo(card)">
+                {{ card.video_versions.length ? '重做视频' : '生成视频' }}
+              </button>
+            </div>
+
+            <div v-if="editingCardId === card.id" class="rounded-lg border border-line bg-bg-elevated/40 p-3 space-y-3">
+              <div class="grid grid-cols-[1fr_5rem_5.5rem] gap-2">
+                <input v-model="card.title" class="input text-sm" placeholder="标题" />
+                <input v-model.number="card.duration" type="number" min="4" max="15" class="input text-sm" />
+                <select v-model="card.resolution" class="input text-sm">
+                  <option value="480p">480p</option>
+                  <option value="720p">720p</option>
+                </select>
+              </div>
+              <textarea v-model="card.description" class="input min-h-[58px] text-sm" placeholder="描述" />
+              <div class="relative">
+                <textarea
+                  :ref="(el) => setPromptInputRef(card.id, el)"
+                  v-model="card.prompt"
+                  class="input min-h-[170px] pr-12 text-sm leading-relaxed"
+                  placeholder="Seedance2.0 提示词。输入 @ 选择资产图片，系统会自动插入 @图片1、@图片2..."
+                  @input="handlePromptInput(card)"
+                  @keydown="handlePromptKeydown($event, card)"
+                  @blur="handlePromptBlur"
+                />
+                <button
+                  type="button"
+                  class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-bg-panel text-ink-muted transition-colors hover:border-brand-500/40 hover:text-brand-400"
+                  title="全屏编辑提示词"
+                  @click="openPromptFullscreen(card.id)"
+                >
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 3H3v5m13-5h5v5M8 21H3v-5m18 0v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/>
+                  </svg>
+                </button>
+              </div>
+              <div
+                v-if="mentionState.open && mentionState.cardId === card.id && mentionOptions.length"
+                class="fixed z-[180] max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
+                :style="{ left: `${mentionState.left}px`, top: `${mentionState.top}px` }"
+                @wheel.stop
+              >
+                <button
+                  v-for="option in mentionOptions"
+                  :key="option.file.id"
+                  type="button"
+                  class="w-full grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-bg-elevated"
+                  @mousedown.prevent="insertAssetMention(card, option)"
+                  @click.prevent="insertAssetMention(card, option)"
+                >
+                  <img :src="option.file.public_url" class="w-11 h-11 rounded-lg object-cover bg-bg-elevated border border-line" :alt="option.entity.display_name" />
+                  <div class="min-w-0">
+                    <div class="text-sm text-ink-primary truncate">{{ nextImageAlias(card, option.file.id) }} · {{ option.entity.display_name }}</div>
+                    <div class="text-xs text-ink-muted truncate">{{ typeLabel(option.entity.type) }} · {{ option.file.display_name || option.file.original_name }}</div>
+                  </div>
+                  <span
+                    v-if="card.asset_catalog_file_ids.includes(option.file.id)"
+                    class="rounded-full bg-success-bg px-2 py-0.5 text-[10px] text-success border border-success/25"
+                  >
+                    已加入
+                  </span>
+                </button>
+              </div>
+
+              <div>
+                <p class="mb-2 text-xs text-ink-muted">提示词里的 @图片 对应资产</p>
+                <div class="flex flex-wrap gap-1.5">
+                  <span
+                    v-for="(fileId, index) in card.asset_catalog_file_ids"
+                    :key="fileId"
+                    class="rounded-full border border-brand-500/20 bg-brand-50 px-2 py-1 text-xs text-brand-300"
+                  >
+                    @图片{{ index + 1 }} = {{ assetNameByFileId(fileId) }}
+                  </span>
+                  <span v-if="!card.asset_catalog_file_ids.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图，系统会自动插入 @图片编号。</span>
+                </div>
+              </div>
+
+              <details class="rounded-lg border border-line bg-bg-panel px-3 py-2">
+                <summary class="cursor-pointer text-xs text-ink-secondary">当前卡片资产卡槽</summary>
+                <div
+                  v-if="assetReviewText(card)"
+                  class="mt-2 rounded-lg border border-warning/25 bg-warning-bg px-2.5 py-2 text-[11px] leading-5 text-warning"
+                >
+                  {{ assetReviewText(card) }}
+                </div>
+                <div class="mt-3">
+                  <div class="flex gap-1 rounded-lg border border-line bg-bg-elevated/45 p-1">
+                    <button
+                      v-for="group in slotAssetGroups"
+                      :key="group.type"
+                      type="button"
+                      class="flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors"
+                      :class="activeSlotType === group.type ? 'bg-brand-500 text-white shadow-sm' : 'text-ink-secondary hover:bg-bg-panel hover:text-ink-primary'"
+                      @click="activeSlotType = group.type"
+                    >
+                      <span>{{ group.label }}</span>
+                      <span class="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
+                        {{ selectedAssetCount(card, group.type) }}/{{ group.assets.length }}
+                      </span>
+                    </button>
+                  </div>
+                  <div class="mt-2 max-h-44 overflow-y-auto rounded-lg border border-line/70 bg-bg-elevated/35 p-2">
+                    <div v-if="activeSlotGroup.assets.length" class="grid gap-2 sm:grid-cols-2">
+                    <label
+                      v-for="asset in activeSlotGroup.assets"
+                      :key="asset.file.id"
+                      class="flex min-w-0 items-center gap-2 rounded border border-transparent px-1.5 py-1 text-xs text-ink-secondary transition-colors hover:border-line hover:bg-bg-panel"
+                    >
+                      <input
+                        type="checkbox"
+                        class="accent-brand-500"
+                        :checked="card.asset_catalog_file_ids.includes(asset.file.id)"
+                        @change="toggleAsset(card, asset.file.id)"
+                      />
+                      <img
+                        v-if="asset.file.file_type === 'image'"
+                        :src="asset.file.public_url"
+                        class="w-8 h-8 rounded object-cover border border-line"
+                        :alt="asset.entity.display_name"
+                      />
+                      <span
+                        v-else
+                        class="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-line bg-bg-panel text-[10px] text-ink-muted"
+                      >
+                        声音
+                      </span>
+                      <span class="min-w-0 flex-1 truncate">@{{ asset.entity.display_name }}</span>
+                    </label>
+                    </div>
+                    <p v-else class="text-[11px] text-ink-muted">
+                      {{ activeSlotGroup.emptyText }}
+                    </p>
+                  </div>
+                </div>
+                <p class="mt-2 text-[11px] leading-5 text-ink-muted">
+                  @ 只会弹出这里已勾选的图片；声音资产会作为 Seedance 视频生成的声音参考，不参与图片预览参考图。
+                </p>
+              </details>
+
+              <div v-if="card.video_versions.length" class="rounded-lg border border-line bg-bg-panel p-2">
+                <p class="mb-2 text-xs text-ink-muted">视频版本</p>
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    v-for="version in card.video_versions"
+                    :key="version.version"
+                    class="rounded-full border px-3 py-1 text-xs"
+                    :class="version.version === selectedVideo(card)?.version ? 'border-brand-500/40 bg-brand-50 text-brand-300' : 'border-line text-ink-secondary'"
+                    @click="selectVideoVersion(card, version.version)"
+                  >
+                    v{{ version.version }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="rounded-lg border border-line bg-bg-panel p-3 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-xs font-medium text-ink-secondary">连续性参考帧</p>
+                  <span v-if="card.reference_frames.length" class="text-[11px] text-ink-muted">
+                    本卡已截取 {{ card.reference_frames.length }} 帧
+                  </span>
+                </div>
+
+                <div v-if="card.reference_frames.length" class="flex gap-2 overflow-x-auto pb-1">
+                  <img
+                    v-for="frame in card.reference_frames"
+                    :key="frame.id"
+                    :src="frame.public_url"
+                    class="h-16 w-28 shrink-0 rounded border border-line object-cover"
+                    :title="`当前卡片参考帧 ${frame.source_time_seconds?.toFixed?.(2) ?? ''}s`"
+                    :alt="`${card.title} 参考帧`"
+                  />
+                </div>
+
+                <div v-if="previousCard(card)?.reference_frames.length" class="space-y-2">
+                  <div class="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                    <select
+                      class="input text-xs"
+                      :value="continuityModeForCard(card)"
+                      @change="continuityModeByCard[card.id] = (($event.target as HTMLSelectElement).value as SeedanceContinuityReferenceMode)"
+                    >
+                      <option v-for="option in continuityModeOptions" :key="option.value" :value="option.value">
+                        {{ option.label }}
+                      </option>
+                    </select>
+                    <input
+                      v-if="continuityModeForCard(card) !== 'custom'"
+                      class="input text-xs"
+                      :value="continuityNoteForCard(card)"
+                      readonly
+                    />
+                    <input
+                      v-else
+                      v-model="continuityNoteByCard[card.id]"
+                      class="input text-xs"
+                      placeholder="自定义这张参考帧在下一段里的用途"
+                    />
+                  </div>
+                  <div class="flex gap-2 overflow-x-auto pb-1">
+                    <button
+                      v-for="frame in availableContinuityFrames(card)"
+                      :key="frame.id"
+                      type="button"
+                      class="group relative h-20 w-36 shrink-0 overflow-hidden rounded border border-line bg-bg-elevated disabled:cursor-not-allowed disabled:opacity-60"
+                      :disabled="addingContinuityCardId === card.id"
+                      @click="addContinuityReference(card, frame.id)"
+                    >
+                      <img :src="frame.public_url" class="h-full w-full object-cover" :alt="`${previousCard(card)?.title} 参考帧`" />
+                      <span class="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
+                        引用到本卡
+                      </span>
+                    </button>
+                  </div>
+                </div>
+                <p v-else class="text-[11px] leading-5 text-ink-muted">
+                  上一张卡片还没有截取参考帧。先放大上一段视频，暂停到合适画面后点击“截取当前帧”。
+                </p>
+
+                <div v-if="card.continuity_references.length" class="space-y-2">
+                  <p class="text-[11px] text-ink-muted">本卡已引用</p>
+                  <div class="grid gap-2">
+                    <div
+                      v-for="reference in card.continuity_references"
+                      :key="reference.id"
+                      class="grid grid-cols-[5rem_minmax(0,1fr)_auto] items-center gap-2 rounded border border-line bg-bg-elevated/45 p-2"
+                    >
+                      <img
+                        v-if="continuityReferenceFrame(card, reference.id)"
+                        :src="continuityReferenceFrame(card, reference.id)?.public_url"
+                        class="h-12 w-20 rounded object-cover"
+                        alt="已引用参考帧"
+                      />
+                      <div v-else class="h-12 w-20 rounded bg-bg-panel" />
+                      <p class="min-w-0 text-[11px] leading-5 text-ink-secondary">{{ reference.note }}</p>
+                      <button class="btn-ghost text-xs text-danger" @click="removeContinuityReference(card, reference.id)">
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button class="btn-secondary text-sm" :disabled="savingIds.has(card.id)" @click="saveCard(card)">
+                {{ savingIds.has(card.id) ? '保存中...' : '保存修改' }}
+              </button>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <button
+                  v-if="canOperateSeedance && isBusy(card)"
+                  class="btn-secondary text-sm border-warning/30 text-warning hover:bg-warning-bg"
+                  :disabled="!card.task_id || cancellingTaskIds.has(card.task_id)"
+                  @click="cancelCardTask(card)"
+                >
+                  {{ card.task_id && cancellingTaskIds.has(card.task_id) ? '取消中...' : '取消生成' }}
+                </button>
+                <button
+                  v-if="canDeleteCards"
+                  class="btn-secondary text-sm border-danger/30 text-danger hover:bg-danger-bg"
+                  :disabled="deletingCardId === card.id || isBusy(card)"
+                  @click="deleteCard(card)"
+                >
+                  {{ deletingCardId === card.id ? '删除中...' : '删除卡片' }}
+                </button>
+              </div>
+            </div>
+          </div>
+          </article>
+          <button
+            v-if="!immersiveMode && canOperateSeedance"
+            class="absolute -right-3 top-24 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-brand-500 bg-bg-panel text-brand-400 opacity-0 shadow-sm transition-all duration-150 hover:bg-brand-500 hover:text-white hover:shadow-glow-sm group-hover/seedance-card:opacity-100"
+            :disabled="creatingCard"
+            title="在此之后插入视频卡片"
+            @click="addCard(card.id)"
+          >
+            <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m-8-8h16"/>
+            </svg>
+          </button>
+        </div>
+      </section>
+    </main>
+    <ImagePreviewModal
+      v-if="previewModal.url"
+      :image-url="previewModal.url"
+      :title="previewModal.title"
+      @close="previewModal.url = ''"
+    />
+    <Teleport to="body">
+      <div
+        v-if="promptFullscreenCard"
+        class="fixed inset-0 z-[165] bg-black/80 p-5 backdrop-blur-sm"
+        @wheel.stop
+      >
+        <div class="mx-auto flex h-full max-w-[min(96vw,1760px)] flex-col rounded-2xl border border-line bg-bg-panel shadow-2xl" @wheel.stop>
+          <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-ink-primary truncate">{{ promptFullscreenCard.title }}</p>
+              <p class="text-xs text-ink-muted">全屏编辑 Seedance2.0 提示词，内容会同步回当前卡片。</p>
+            </div>
+            <button
+              class="flex h-9 w-9 items-center justify-center rounded-lg border border-line text-ink-muted transition-colors hover:border-brand-500/40 hover:text-brand-400"
+              title="关闭"
+              @click="closePromptFullscreen"
+            >
+              <svg class="h-4.5 w-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+          <div class="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(30rem,60%)_minmax(0,1fr)]">
+            <aside class="flex min-h-0 flex-col border-r border-line bg-bg-elevated/60">
+              <div class="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+                <p class="truncate text-xs font-medium text-ink-secondary">最新图片预览</p>
+                <span v-if="promptFullscreenPreview" class="rounded-full border border-success/25 bg-success-bg px-2 py-0.5 text-[11px] text-success">
+                  v{{ promptFullscreenPreview.version }}
+                </span>
+              </div>
+              <button
+                v-if="promptFullscreenPreview?.public_url"
+                type="button"
+                class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
+                title="放大查看图片预览"
+                @click="openLatestPreviewModal(promptFullscreenCard)"
+              >
+                <img
+                  :src="promptFullscreenPreview.public_url"
+                  :alt="`${promptFullscreenCard.title} 最新图片预览`"
+                  class="max-h-full max-w-full object-contain"
+                  draggable="false"
+                />
+              </button>
+              <div v-else class="flex min-h-[18rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-muted">
+                这张卡片还没有图片预览，先生成图片预览后再对图修改提示词。
+              </div>
+            </aside>
+            <div class="flex min-h-0 flex-col p-4">
+              <textarea
+                ref="fullscreenPromptRef"
+                v-model="promptFullscreenCard.prompt"
+                class="input min-h-0 flex-1 resize-none text-sm leading-7"
+                placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片。"
+                @input="handlePromptInput(promptFullscreenCard)"
+                @keydown="handlePromptKeydown($event, promptFullscreenCard)"
+                @blur="handlePromptBlur"
+                @wheel.stop
+              />
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                <span>@ 仍然只会选择当前卡片资产卡槽里已勾选的图片。</span>
+                <button class="btn-primary text-xs px-4 py-1.5" @click="closePromptFullscreen">完成</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+    <Teleport to="body">
+      <div
+        v-if="viewerOpen && activeViewerCard && activeViewerUrl"
+        class="fixed inset-0 z-[170] bg-black/92 backdrop-blur-sm"
+        @click.self="closeViewer"
+      >
+        <button
+          class="absolute right-5 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+          title="关闭"
+          @click="closeViewer"
+        >
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+
+        <button
+          class="absolute left-5 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full transition-colors"
+          :class="canViewerPrev ? 'bg-white/10 text-white/90 hover:bg-white/20' : 'bg-white/5 text-white/30 cursor-not-allowed'"
+          :disabled="!canViewerPrev"
+          title="上一张"
+          @click="viewerPrev"
+        >
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+          </svg>
+        </button>
+
+        <button
+          class="absolute right-5 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full transition-colors"
+          :class="canViewerNext ? 'bg-white/10 text-white/90 hover:bg-white/20' : 'bg-white/5 text-white/30 cursor-not-allowed'"
+          :disabled="!canViewerNext"
+          title="下一张"
+          @click="viewerNext"
+        >
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+          </svg>
+        </button>
+
+        <div class="absolute left-1/2 top-5 z-10 max-w-[min(90vw,760px)] -translate-x-1/2 rounded-full border border-white/10 bg-black/45 px-4 py-2 text-center text-sm text-white/90 backdrop-blur">
+          <div class="mb-0.5 font-mono text-xs text-white/55">
+            {{ String(activeViewerIndex + 1).padStart(3, '0') }} / {{ viewableCards.length }}
+            <span class="ml-2">{{ activeViewerIsVideo ? '视频' : '图片预览' }}</span>
+          </div>
+          <div class="truncate">{{ activeViewerCard.title }}</div>
+        </div>
+
+        <div
+          v-if="activeViewerIsVideo && canOperateSeedance"
+          class="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/55 px-3 py-2 text-xs text-white/85 backdrop-blur"
+        >
+          <button
+            class="rounded-full px-3 py-1.5 font-medium shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            :class="viewerVideoPaused
+              ? 'bg-brand-500 text-white shadow-brand-500/30 hover:bg-brand-400'
+              : 'bg-white/10 text-white/85 hover:bg-white/20'"
+            :disabled="capturingFrameCardId === activeViewerCard.id"
+            @click.stop="captureViewerFrame"
+          >
+            {{ capturingFrameCardId === activeViewerCard.id ? '截取中...' : '截取当前帧' }}
+          </button>
+          <span :class="viewerVideoPaused ? 'text-white/80' : 'text-white/45'">
+            {{ viewerVideoPaused ? '已暂停，可以截取当前画面' : '暂停到想要的画面后截取' }}
+          </span>
+        </div>
+
+        <div class="flex h-full w-full items-center justify-center px-16 py-20">
+          <video
+            v-if="activeViewerIsVideo"
+            ref="viewerVideoRef"
+            data-seedance-viewer-video="true"
+            :key="activeViewerCard.id"
+            class="max-h-full max-w-full rounded-xl bg-black shadow-2xl"
+            :src="activeViewerUrl"
+            crossorigin="anonymous"
+            controls
+            autoplay
+            playsinline
+            @loadedmetadata="syncViewerVideoState"
+            @pause="syncViewerVideoState"
+            @play="syncViewerVideoState"
+            @ended="syncViewerVideoState"
+          />
+          <img
+            v-else
+            class="max-h-full max-w-full select-none rounded-xl object-contain shadow-2xl"
+            :src="activeViewerUrl"
+            :alt="activeViewerCard.title"
+            draggable="false"
+          />
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import AppHeader from '@/components/layout/AppHeader.vue'
+import ImagePreviewModal from '@/components/common/ImagePreviewModal.vue'
+import { assetCatalogApi } from '@/api/assetCatalog'
+import { projectsApi } from '@/api/projects'
+import { seedanceApi } from '@/api/seedance'
+import { tasksApi } from '@/api/tasks'
+import { useAuthStore } from '@/stores/authStore'
+import type {
+  AssetCatalogEntity,
+  AssetCatalogFile,
+  Project,
+  SeedanceBoard,
+  SeedanceCard,
+  SeedanceContinuityReferenceMode,
+} from '@/types'
+
+const route = useRoute()
+const auth = useAuthStore()
+const projectId = computed(() => String(route.params.id ?? ''))
+const currentProject = ref<Project | null>(null)
+const board = ref<SeedanceBoard | null>(null)
+const catalog = ref<AssetCatalogEntity[]>([])
+const loading = ref(false)
+const extracting = ref(false)
+const batchPreviewing = ref(false)
+const creatingCard = ref(false)
+const exportingPackage = ref(false)
+const deletingCardId = ref('')
+const cancellingTaskIds = ref(new Set<string>())
+const capturingFrameCardId = ref('')
+const addingContinuityCardId = ref('')
+const extractStage = ref('正在准备')
+const extractProgress = ref(0)
+const savingIds = ref(new Set<string>())
+const trackedTasks = ref(new Map<string, string>())
+const editingCardId = ref('')
+const message = ref('')
+const error = ref('')
+const extractError = ref(false)
+const viewingReport = ref(false)
+const failedReportText = ref('')
+const previewModal = reactive({ url: '', title: '' })
+const immersiveMode = ref(false)
+const viewerOpen = ref(false)
+const activeViewerCardId = ref('')
+const promptFullscreenCardId = ref('')
+const activeSlotType = ref<SeedanceSlotType>('character')
+const promptInputRefs = new Map<string, HTMLTextAreaElement>()
+const cardVideoRefs = new Map<string, HTMLVideoElement>()
+const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
+const viewerVideoRef = ref<HTMLVideoElement | null>(null)
+const viewerVideoPaused = ref(false)
+const continuityModeByCard = reactive<Record<string, SeedanceContinuityReferenceMode>>({})
+const continuityNoteByCard = reactive<Record<string, string>>({})
+const mentionState = reactive({
+  open: false,
+  cardId: '',
+  query: '',
+  start: -1,
+  left: 0,
+  top: 0,
+})
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollingTasks = false
+let silentRefreshTimer: number | null = null
+
+const SEEDANCE_PREVIEW_OPTIONS = {
+  model: 'rh-image-g-2',
+  imageSize: '2k',
+} as const
+
+const cards = computed(() => board.value?.cards ?? [])
+const pageTitle = computed(() => currentProject.value ? `${currentProject.value.title} · Seedance 视频` : 'Seedance 视频')
+const previewCount = computed(() => cards.value.filter((card) => card.preview_versions.length).length)
+const videoCount = computed(() => cards.value.filter((card) => card.video_versions.length).length)
+const canDeleteCards = computed(() => auth.isAdmin || auth.isDirector)
+const canOperateSeedance = computed(() => (
+  auth.isAdmin
+  || auth.isDirector
+  || auth.isAssetArtist
+  || auth.user?.role === 'artist'
+))
+const continuityModeOptions: Array<{ value: SeedanceContinuityReferenceMode; label: string; note: string }> = [
+  { value: 'lighting', label: '光影参考', note: '参考上一段选定帧：只作为光影、色调和氛围参考，不要求完全复刻画面。' },
+  { value: 'composition', label: '构图连续', note: '参考上一段选定帧：保持镜头方向、空间关系、构图比例和角色站位连续。' },
+  { value: 'first_frame', label: '首帧参考', note: '参考上一段选定帧：作为本段首帧构图参考，保持角色位置、镜头方向和光影连续。' },
+  { value: 'custom', label: '自定义', note: '参考上一段选定帧：按导演补充说明保持视觉连续。' },
+]
+const viewableCards = computed(() => cards.value.filter((card) => selectedVideo(card)?.public_url || selectedPreview(card)?.public_url))
+const activeViewerIndex = computed(() => {
+  if (!activeViewerCardId.value) return -1
+  return viewableCards.value.findIndex((card) => card.id === activeViewerCardId.value)
+})
+const activeViewerCard = computed(() => activeViewerIndex.value >= 0 ? viewableCards.value[activeViewerIndex.value] : null)
+const activeViewerVideo = computed(() => activeViewerCard.value ? selectedVideo(activeViewerCard.value) : undefined)
+const activeViewerPreview = computed(() => activeViewerCard.value ? selectedPreview(activeViewerCard.value) : undefined)
+const activeViewerIsVideo = computed(() => Boolean(activeViewerVideo.value?.public_url))
+const activeViewerUrl = computed(() => activeViewerVideo.value?.public_url || activeViewerPreview.value?.public_url || '')
+const activeViewerPosterUrl = computed(() => activeViewerVideo.value?.poster_url || activeViewerPreview.value?.public_url || '')
+const canViewerPrev = computed(() => activeViewerIndex.value > 0)
+const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < viewableCards.value.length - 1)
+const promptFullscreenCard = computed(() => cards.value.find((card) => card.id === promptFullscreenCardId.value) ?? null)
+const promptFullscreenPreview = computed(() => promptFullscreenCard.value ? latestPreview(promptFullscreenCard.value) : undefined)
+const extractDisabledReason = computed(() => {
+  if (loading.value || extracting.value) return ''
+  if (!currentProject.value) return ''
+  if (!currentProject.value.script?.trim()) return '当前项目还没有剧本，请先回到故事板页录入剧本，再生成 Seedance 视频卡片。'
+  return ''
+})
+type SeedanceSlotType = 'character' | 'scene' | 'prop' | 'reference' | 'audio'
+type SeedanceSlotAsset = { entity: AssetCatalogEntity; file: AssetCatalogFile }
+
+const imageAssets = computed<SeedanceSlotAsset[]>(() => catalog.value
+  .filter((entity) => ['character', 'scene', 'prop', 'reference'].includes(entity.type))
+  .flatMap((entity) => (
+    entity.files
+      .filter((file) => (file.file_type === 'image' || file.file_type === 'reference') && file.status !== 'deprecated' && Boolean(file.public_url))
+      .slice(0, entity.type === 'reference' ? 8 : 2)
+      .map((file) => ({ entity, file: file as AssetCatalogFile }))
+  )))
+const audioAssets = computed<SeedanceSlotAsset[]>(() => catalog.value
+  .filter((entity) => entity.type === 'audio')
+  .flatMap((entity) => (
+    entity.files
+      .filter((file) => file.file_type === 'audio' && file.status !== 'deprecated' && Boolean(file.public_url))
+      .slice(0, 3)
+      .map((file) => ({ entity, file: file as AssetCatalogFile }))
+  )))
+const seedanceSlotAssets = computed<SeedanceSlotAsset[]>(() => [...imageAssets.value, ...audioAssets.value])
+const slotAssetGroups = computed(() => [
+  {
+    type: 'character' as const,
+    label: '人物',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'character'),
+    emptyText: '资产库还没有人物图片，先到全局资产库补人物资产。',
+  },
+  {
+    type: 'scene' as const,
+    label: '场景',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'scene'),
+    emptyText: '资产库还没有场景图片，先到全局资产库补场景资产。',
+  },
+  {
+    type: 'prop' as const,
+    label: '道具',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'prop'),
+    emptyText: '资产库还没有道具图片，先到全局资产库补道具资产。',
+  },
+  {
+    type: 'reference' as const,
+    label: '参考图',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'reference' || asset.file.file_type === 'reference'),
+    emptyText: '资产库还没有参考图；关键帧、风格参考、构图参考可以先上传到参考图资产。',
+  },
+  {
+    type: 'audio' as const,
+    label: '声音',
+    assets: seedanceSlotAssets.value.filter((asset) => asset.entity.type === 'audio' || asset.file.file_type === 'audio'),
+    emptyText: '资产库还没有声音资产；需要声音参考时，可以先上传音频。',
+  },
+])
+const activeSlotGroup = computed(() => slotAssetGroups.value.find((group) => group.type === activeSlotType.value) ?? slotAssetGroups.value[0])
+const mentionOptions = computed(() => {
+  const card = cards.value.find((item) => item.id === mentionState.cardId)
+  if (!card) return []
+  const query = mentionState.query.trim().toLowerCase()
+  // 中文说明：和分镜精修页一致，@ 只引用“当前卡片资产卡槽”里的图片，避免误用全局资产库。
+  const source = card.asset_catalog_file_ids
+    .map((fileId) => imageAssets.value.find((asset) => asset.file.id === fileId))
+    .filter(Boolean) as Array<{ entity: AssetCatalogEntity; file: AssetCatalogFile }>
+  return (query
+    ? source.filter((asset) => `${asset.entity.display_name} ${asset.file.display_name} ${asset.file.original_name}`.toLowerCase().includes(query))
+    : source
+  ).slice(0, 30)
+})
+
+function typeLabel(type: AssetCatalogEntity['type']) {
+  if (type === 'character') return '角色'
+  if (type === 'scene') return '场景'
+  if (type === 'prop') return '道具'
+  if (type === 'reference') return '参考图'
+  if (type === 'audio') return '声音'
+  return '资产'
+}
+
+function visualAssetBindings(card: SeedanceCard) {
+  return card.asset_bindings.filter((asset) => asset.type !== 'audio' && Boolean(asset.public_url))
+}
+
+function audioAssetBindings(card: SeedanceCard) {
+  return card.asset_bindings.filter((asset) => asset.type === 'audio' && Boolean(asset.public_url))
+}
+
+function selectedAssetCount(card: SeedanceCard, type: SeedanceSlotType) {
+  return slotAssetGroups.value
+    .find((group) => group.type === type)
+    ?.assets.filter((asset) => card.asset_catalog_file_ids.includes(asset.file.id)).length ?? 0
+}
+
+function normalizeAssetLabel(label: string) {
+  return label
+    .replace(/角色资产图|人物资产图|场景资产图|道具资产图|声音资产|音频资产|角色|人物|场景|道具|声音|参考图|资产图|资产/g, '')
+    .replace(/[《》「」“”"'：:，,。.\s]/g, '')
+    .trim()
+    .toLowerCase()
+}
+
+function namesMatch(required: string, actual: string) {
+  const left = normalizeAssetLabel(required)
+  const right = normalizeAssetLabel(actual)
+  if (!left || !right) return false
+  return left === right || left.includes(right) || right.includes(left)
+}
+
+function selectedAssetsByType(card: SeedanceCard, type: SeedanceSlotType) {
+  return card.asset_catalog_file_ids
+    .map((fileId) => seedanceSlotAssets.value.find((asset) => asset.file.id === fileId))
+    .filter((asset): asset is SeedanceSlotAsset => Boolean(asset))
+    .filter((asset) => (
+      type === 'audio'
+        ? asset.file.file_type === 'audio' || asset.entity.type === 'audio'
+        : type === 'reference'
+          ? asset.file.file_type === 'reference' || asset.entity.type === 'reference'
+          : asset.entity.type === type
+    ))
+}
+
+function missingRequiredNames(card: SeedanceCard, type: 'character' | 'scene' | 'prop') {
+  const source = type === 'character' ? card.character_names : type === 'scene' ? card.scene_names : card.prop_names
+  const required = Array.from(new Set((source ?? []).map((item) => item.trim()).filter(Boolean)))
+  if (!required.length) return []
+  const selected = selectedAssetsByType(card, type)
+  // 中文说明：Skill 会给出本卡需要的人物/场景/道具名，这里只做轻量校验，提醒用户补卡槽，不强行阻断生成。
+  return required.filter((name) => !selected.some((asset) => namesMatch(name, asset.entity.display_name)))
+}
+
+function assetReviewText(card: SeedanceCard) {
+  const parts: string[] = []
+  const missingCharacters = missingRequiredNames(card, 'character')
+  const missingScenes = missingRequiredNames(card, 'scene')
+  const missingProps = missingRequiredNames(card, 'prop')
+  if (missingCharacters.length) parts.push(`人物缺：${missingCharacters.join('、')}`)
+  if (missingScenes.length) parts.push(`场景缺：${missingScenes.join('、')}`)
+  if (missingProps.length) parts.push(`道具缺：${missingProps.join('、')}`)
+  return parts.length ? `资产提示：${parts.join('；')}` : ''
+}
+
+function setPromptInputRef(cardId: string, el: unknown) {
+  if (el instanceof HTMLTextAreaElement) promptInputRefs.set(cardId, el)
+  else promptInputRefs.delete(cardId)
+}
+
+function setCardVideoRef(cardId: string, el: unknown) {
+  if (el instanceof HTMLVideoElement) cardVideoRefs.set(cardId, el)
+  else cardVideoRefs.delete(cardId)
+}
+
+function getPromptInputElement(cardId: string) {
+  if (promptFullscreenCardId.value === cardId && fullscreenPromptRef.value) return fullscreenPromptRef.value
+  return promptInputRefs.get(cardId)
+}
+
+async function openPromptFullscreen(cardId: string) {
+  promptFullscreenCardId.value = cardId
+  mentionState.open = false
+  await nextTick()
+  fullscreenPromptRef.value?.focus()
+}
+
+function closePromptFullscreen() {
+  promptFullscreenCardId.value = ''
+  mentionState.open = false
+}
+
+function assetNameByFileId(fileId: string) {
+  const found = seedanceSlotAssets.value.find((asset) => asset.file.id === fileId)
+  return found?.entity.display_name ?? '已选资产'
+}
+
+function nextImageAlias(card: SeedanceCard, fileId?: string) {
+  const existingIndex = fileId ? card.asset_catalog_file_ids.indexOf(fileId) : -1
+  const index = existingIndex >= 0 ? existingIndex : card.asset_catalog_file_ids.length
+  return `@图片${index + 1}`
+}
+
+function selectedPreview(card: SeedanceCard) {
+  return card.preview_versions.find((version) => version.version === card.selected_preview_version)
+    ?? card.preview_versions[card.preview_versions.length - 1]
+}
+
+function latestPreview(card: SeedanceCard) {
+  return card.preview_versions[card.preview_versions.length - 1]
+}
+
+function selectedVideo(card: SeedanceCard) {
+  return card.video_versions.find((version) => version.version === card.selected_video_version)
+    ?? card.video_versions[card.video_versions.length - 1]
+}
+
+function previousCard(card: SeedanceCard) {
+  const index = cards.value.findIndex((item) => item.id === card.id)
+  return index > 0 ? cards.value[index - 1] : undefined
+}
+
+function availableContinuityFrames(card: SeedanceCard) {
+  return previousCard(card)?.reference_frames ?? []
+}
+
+function continuityModeForCard(card: SeedanceCard) {
+  return continuityModeByCard[card.id] ?? 'lighting'
+}
+
+function continuityNoteForCard(card: SeedanceCard) {
+  const mode = continuityModeForCard(card)
+  if (mode === 'custom') return continuityNoteByCard[card.id]?.trim() || continuityModeOptions.find((item) => item.value === 'custom')!.note
+  return continuityModeOptions.find((item) => item.value === mode)?.note ?? continuityModeOptions[0].note
+}
+
+function appendContinuityPrompt(prompt: string, note: string) {
+  const block = `【连续性参考】\n${note}`
+  if (prompt.includes(note)) return prompt
+  if (prompt.includes('【连续性参考】')) return `${prompt.trim()}\n${note}`
+  return `${prompt.trim()}\n\n${block}`.trim()
+}
+
+function continuityReferenceFrame(card: SeedanceCard, referenceId: string) {
+  const reference = card.continuity_references.find((item) => item.id === referenceId)
+  if (!reference) return undefined
+  return cards.value
+    .find((item) => item.id === reference.source_card_id)
+    ?.reference_frames.find((frame) => frame.id === reference.frame_id)
+}
+
+function openPreviewModal(card: SeedanceCard) {
+  const preview = selectedPreview(card)
+  if (!preview?.public_url) return
+  previewModal.url = preview.public_url
+  previewModal.title = `${card.title} · 图片预览 v${preview.version}`
+}
+
+function openLatestPreviewModal(card: SeedanceCard) {
+  const preview = latestPreview(card)
+  if (!preview?.public_url) return
+  previewModal.url = preview.public_url
+  previewModal.title = `${card.title} · 最新图片预览 v${preview.version}`
+}
+
+function openViewer(cardId: string) {
+  if (!viewableCards.value.some((card) => card.id === cardId)) return
+  pauseCardVideo(cardId)
+  activeViewerCardId.value = cardId
+  viewerVideoPaused.value = false
+  viewerOpen.value = true
+}
+
+function closeViewer() {
+  viewerOpen.value = false
+  activeViewerCardId.value = ''
+  viewerVideoPaused.value = false
+}
+
+function viewerPrev() {
+  if (!canViewerPrev.value) return
+  activeViewerCardId.value = viewableCards.value[activeViewerIndex.value - 1]?.id ?? ''
+  viewerVideoPaused.value = false
+}
+
+function viewerNext() {
+  if (!canViewerNext.value) return
+  activeViewerCardId.value = viewableCards.value[activeViewerIndex.value + 1]?.id ?? ''
+  viewerVideoPaused.value = false
+}
+
+function syncViewerVideoState() {
+  const video = viewerVideoRef.value ?? document.querySelector<HTMLVideoElement>('[data-seedance-viewer-video="true"]')
+  viewerVideoPaused.value = Boolean(video && activeViewerIsVideo.value && (video.paused || video.ended) && video.readyState >= 2)
+}
+
+function handleViewerKeydown(event: KeyboardEvent) {
+  if (!viewerOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeViewer()
+    return
+  }
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    viewerPrev()
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    viewerNext()
+  }
+}
+
+async function playCardVideo(cardId: string) {
+  const el = cardVideoRefs.get(cardId)
+  if (!el) return
+  try {
+    // 中文说明：卡片区只做静音预览，避免鼠标扫过列表时突然出声。
+    el.muted = true
+    if (el.paused) el.currentTime = 0
+    await el.play()
+  } catch {
+    // 浏览器可能拦截自动播放，失败时保留封面即可。
+  }
+}
+
+function pauseCardVideo(cardId: string) {
+  const el = cardVideoRefs.get(cardId)
+  if (!el) return
+  el.pause()
+  el.currentTime = 0
+}
+
+function isBusy(card: SeedanceCard) {
+  return card.status === 'preview_generating' || card.status === 'video_generating'
+}
+
+function statusLabel(card: SeedanceCard) {
+  if (card.status === 'preview_generating') return '预览中'
+  if (card.status === 'video_generating') return '视频中'
+  if (card.status === 'video_ready') return '视频完成'
+  if (card.status === 'preview_ready') return '可生成视频'
+  if (card.status === 'failed') return '失败'
+  return '草稿'
+}
+
+function statusClass(card: SeedanceCard) {
+  if (card.status === 'failed') return 'border-danger/30 bg-danger-bg text-danger'
+  if (card.status === 'video_ready') return 'border-brand-500/30 bg-brand-50 text-brand-400'
+  if (card.status === 'preview_ready') return 'border-success/30 bg-success-bg text-success'
+  if (isBusy(card)) return 'border-warning/30 bg-warning-bg text-warning'
+  return 'border-line bg-bg-elevated text-ink-secondary'
+}
+
+function toggleEdit(cardId: string) {
+  editingCardId.value = editingCardId.value === cardId ? '' : cardId
+}
+
+function updateMentionState(card: SeedanceCard) {
+  const el = getPromptInputElement(card.id)
+  if (!el) {
+    mentionState.open = false
+    return
+  }
+  const cursor = el.selectionStart ?? card.prompt.length
+  const beforeCursor = card.prompt.slice(0, cursor)
+  const atIndex = beforeCursor.lastIndexOf('@')
+  if (atIndex < 0) {
+    mentionState.open = false
+    return
+  }
+  const query = beforeCursor.slice(atIndex + 1)
+  if (/[\s，。；;：:、（）()[\]{}"'“”‘’]/.test(query)) {
+    mentionState.open = false
+    return
+  }
+  const rect = el.getBoundingClientRect()
+  mentionState.cardId = card.id
+  mentionState.query = query
+  mentionState.start = atIndex
+  mentionState.left = Math.max(12, Math.min(rect.left + 12, window.innerWidth - 332))
+  mentionState.top = Math.max(12, Math.min(rect.top + 36, window.innerHeight - 340))
+  mentionState.open = true
+}
+
+function handlePromptInput(card: SeedanceCard) {
+  updateMentionState(card)
+}
+
+function handlePromptKeydown(event: KeyboardEvent, card: SeedanceCard) {
+  if (!mentionState.open || mentionState.cardId !== card.id) return
+  if (event.key === 'Escape') {
+    mentionState.open = false
+    return
+  }
+  if (event.key === 'Enter' && mentionOptions.value[0]) {
+    event.preventDefault()
+    insertAssetMention(card, mentionOptions.value[0])
+  }
+}
+
+function handlePromptBlur() {
+  window.setTimeout(() => {
+    mentionState.open = false
+  }, 120)
+}
+
+function insertAssetMention(card: SeedanceCard, option: { entity: AssetCatalogEntity; file: AssetCatalogFile }) {
+  const el = getPromptInputElement(card.id)
+  const cursor = el?.selectionStart ?? card.prompt.length
+  const start = mentionState.start >= 0 ? mentionState.start : cursor
+  if (!card.asset_catalog_file_ids.includes(option.file.id)) return
+  const alias = nextImageAlias(card, option.file.id)
+  const before = card.prompt.slice(0, start)
+  const after = card.prompt.slice(cursor)
+  const separator = after.startsWith(' ') || after.startsWith('\n') || after.length === 0 ? '' : ' '
+  card.prompt = `${before}${alias}${separator}${after}`
+  mentionState.open = false
+  window.setTimeout(() => {
+    const nextCursor = before.length + alias.length + separator.length
+    const nextEl = getPromptInputElement(card.id)
+    nextEl?.focus()
+    nextEl?.setSelectionRange(nextCursor, nextCursor)
+  })
+}
+
+async function loadData(options: { silent?: boolean } = {}) {
+  if (!options.silent) {
+    loading.value = true
+    error.value = ''
+  }
+  try {
+    const [project, nextBoard, assets] = await Promise.all([
+      projectsApi.get(projectId.value),
+      seedanceApi.getBoard(projectId.value),
+      assetCatalogApi.listEntities(),
+    ])
+    currentProject.value = project
+    board.value = nextBoard
+    catalog.value = assets
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '读取 Seedance 工作台失败'
+  } finally {
+    if (!options.silent) loading.value = false
+  }
+}
+
+function scheduleSilentBoardRefresh() {
+  if (silentRefreshTimer) window.clearTimeout(silentRefreshTimer)
+  silentRefreshTimer = window.setTimeout(() => {
+    silentRefreshTimer = null
+    void loadData({ silent: true })
+  }, 500)
+}
+
+async function recoverRunningTasks() {
+  try {
+    const tasks = await tasksApi.list({ projectId: projectId.value })
+    const running = tasks.filter((task) => (
+      (task.status === 'pending' || task.status === 'running')
+      && task.type.startsWith('seedance.')
+    ))
+    for (const task of running) {
+      if (task.type === 'seedance.extract') {
+        extracting.value = true
+        trackedTasks.value.set(task.id, 'extract')
+        extractProgress.value = Math.max(extractProgress.value, Math.round(task.progress || 3))
+        const stage = (task.result as any)?.stage
+        extractStage.value = stage || '正在继续处理剧本'
+      } else {
+        const payload = task.payload as { cardId?: string }
+        if (payload.cardId) trackedTasks.value.set(task.id, payload.cardId)
+      }
+    }
+  } catch {
+    // 只影响任务状态恢复，不阻断页面读取。
+  }
+}
+
+async function extractCards() {
+  if (!currentProject.value?.script?.trim()) return
+  extracting.value = true
+  extractProgress.value = 3
+  extractStage.value = '正在提交剧本处理任务'
+  error.value = ''
+  extractError.value = false
+  viewingReport.value = false
+  failedReportText.value = ''
+  try {
+    const task = await seedanceApi.extract(projectId.value)
+    trackedTasks.value.set(task.taskId, 'extract')
+  } catch (reason) {
+    extracting.value = false
+    error.value = reason instanceof Error ? reason.message : '提交 Seedance 拆分失败'
+  }
+}
+
+async function addCard(afterCardId?: string) {
+  creatingCard.value = true
+  error.value = ''
+  try {
+    const card = await seedanceApi.createCard(projectId.value, afterCardId ? { insert_after_card_id: afterCardId } : undefined)
+    if (board.value) {
+      const index = afterCardId ? board.value.cards.findIndex((item) => item.id === afterCardId) : -1
+      if (index >= 0) board.value.cards.splice(index + 1, 0, card)
+      else board.value.cards.push(card)
+      board.value.cards = board.value.cards.map((item, itemIndex) => ({ ...item, index: itemIndex + 1 }))
+    }
+    editingCardId.value = card.id
+    message.value = '已新增一张 Seedance 视频卡片，可以在编辑里补提示词和资产。'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '新增视频卡片失败'
+  } finally {
+    creatingCard.value = false
+  }
+}
+
+async function saveCard(card: SeedanceCard) {
+  savingIds.value.add(card.id)
+  error.value = ''
+  try {
+    const updated = await seedanceApi.updateCard(projectId.value, card.id, {
+      title: card.title,
+      description: card.description,
+      prompt: card.prompt,
+      duration: card.duration,
+      resolution: card.resolution,
+      aspect_ratio: card.aspect_ratio,
+      asset_catalog_file_ids: card.asset_catalog_file_ids,
+      character_names: card.character_names,
+      scene_names: card.scene_names,
+      prop_names: card.prop_names,
+      selected_preview_version: card.selected_preview_version,
+      selected_video_version: card.selected_video_version,
+    })
+    replaceCard(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '保存视频卡片失败'
+  } finally {
+    savingIds.value.delete(card.id)
+  }
+}
+
+async function captureViewerFrame() {
+  const card = activeViewerCard.value
+  const currentVideo = activeViewerVideo.value
+  if (!card || !currentVideo) {
+    error.value = '当前打开的不是可截取的视频，请先放大查看已生成的视频。'
+    return
+  }
+  capturingFrameCardId.value = card.id
+  error.value = ''
+  message.value = ''
+  await nextTick()
+  const video = viewerVideoRef.value ?? document.querySelector<HTMLVideoElement>('[data-seedance-viewer-video="true"]')
+  if (!video) {
+    error.value = '没有找到正在预览的视频，请关闭放大预览后重新打开视频再截取。'
+    capturingFrameCardId.value = ''
+    return
+  }
+  if (!video.videoWidth || !video.videoHeight) {
+    error.value = '当前视频还没有可截取的画面，请播放或等待视频加载后再试。'
+    capturingFrameCardId.value = ''
+    return
+  }
+  try {
+    const canvas = document.createElement('canvas')
+    const scale = Math.min(1, 1280 / video.videoWidth)
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('当前浏览器无法创建截图画布')
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const imageDataUrl = canvas.toDataURL('image/jpeg', 0.9)
+    const result = await seedanceApi.captureReferenceFrame(projectId.value, card.id, {
+      image_data_url: imageDataUrl,
+      source_video_version: currentVideo.version,
+      source_time_seconds: Number(video.currentTime.toFixed(3)),
+      width: canvas.width,
+      height: canvas.height,
+    })
+    replaceCard(result.card)
+    await loadData({ silent: true })
+    message.value = `已从「${card.title}」截取当前帧，可在下一张卡片里引用。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '截取当前帧失败，请确认视频已加载完成'
+  } finally {
+    capturingFrameCardId.value = ''
+  }
+}
+
+async function addContinuityReference(card: SeedanceCard, frameId: string) {
+  const source = previousCard(card)
+  if (!source) return
+  const mode = continuityModeForCard(card)
+  const note = continuityNoteForCard(card)
+  addingContinuityCardId.value = card.id
+  error.value = ''
+  try {
+    const updated = await seedanceApi.addContinuityReference(projectId.value, card.id, {
+      source_card_id: source.id,
+      frame_id: frameId,
+      mode,
+      note,
+    })
+    const prompt = appendContinuityPrompt(updated.prompt, note)
+    const saved = prompt === updated.prompt
+      ? updated
+      : await seedanceApi.updateCard(projectId.value, updated.id, { prompt })
+    replaceCard(saved)
+    message.value = `已把「${source.title}」的选定帧引用到「${card.title}」。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '引用上一段参考帧失败'
+  } finally {
+    addingContinuityCardId.value = ''
+  }
+}
+
+async function removeContinuityReference(card: SeedanceCard, referenceId: string) {
+  error.value = ''
+  try {
+    const updated = await seedanceApi.removeContinuityReference(projectId.value, card.id, referenceId)
+    replaceCard(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '取消引用参考帧失败'
+  }
+}
+
+async function cancelCardTask(card: SeedanceCard) {
+  if (!card.task_id) return
+  const taskId = card.task_id
+  cancellingTaskIds.value.add(taskId)
+  error.value = ''
+  try {
+    const task = await tasksApi.cancel(taskId)
+    trackedTasks.value.delete(taskId)
+    replaceCard({
+      ...card,
+      status: 'failed',
+      task_id: task.id,
+      error: task.error || '生成任务已取消，可重新生成。',
+    })
+    message.value = `已取消「${card.title}」的生成任务。`
+    scheduleSilentBoardRefresh()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '取消生成任务失败'
+  } finally {
+    cancellingTaskIds.value.delete(taskId)
+  }
+}
+
+async function deleteCard(card: SeedanceCard) {
+  const confirmed = window.confirm(`确认删除「${card.title}」吗？\n\n会同时删除这张卡片本地文件夹里的预览图和视频文件，此操作不可恢复。`)
+  if (!confirmed) return
+  deletingCardId.value = card.id
+  error.value = ''
+  try {
+    const result = await seedanceApi.deleteCard(projectId.value, card.id)
+    if (board.value) board.value = result.board
+    if (editingCardId.value === card.id) editingCardId.value = ''
+    message.value = '视频卡片已删除，本地预览图和视频文件也已清理。'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '删除视频卡片失败'
+  } finally {
+    deletingCardId.value = ''
+  }
+}
+
+async function selectVideoVersion(card: SeedanceCard, version: number) {
+  card.selected_video_version = version
+  await saveCard(card)
+}
+
+function replaceCard(updated: SeedanceCard) {
+  if (!board.value) return
+  const index = board.value.cards.findIndex((card) => card.id === updated.id)
+  if (index >= 0) board.value.cards[index] = updated
+}
+
+async function generatePreview(card: SeedanceCard) {
+  await saveCard(card)
+  const task = await seedanceApi.generatePreview(projectId.value, card.id, SEEDANCE_PREVIEW_OPTIONS)
+  trackedTasks.value.set(task.taskId, card.id)
+  replaceCard({ ...card, status: 'preview_generating', task_id: task.taskId })
+}
+
+async function generatePreviewBatch() {
+  if (!cards.value.length) return
+  batchPreviewing.value = true
+  error.value = ''
+  try {
+    for (const card of cards.value) await saveCard(card)
+    const result = await seedanceApi.generatePreviewBatch(projectId.value, cards.value.map((card) => card.id), SEEDANCE_PREVIEW_OPTIONS)
+    result.tasks.forEach((task, index) => {
+      trackedTasks.value.set(task.taskId, cards.value[index]?.id ?? '')
+    })
+    message.value = `已提交 ${result.tasks.length} 张图片预览任务。`
+    scheduleSilentBoardRefresh()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '批量生成图片预览失败'
+  } finally {
+    batchPreviewing.value = false
+  }
+}
+
+async function generateVideo(card: SeedanceCard) {
+  await saveCard(card)
+  const task = await seedanceApi.generateVideo(projectId.value, card.id)
+  trackedTasks.value.set(task.taskId, card.id)
+  replaceCard({ ...card, status: 'video_generating', task_id: task.taskId })
+}
+
+async function downloadEditingPackage() {
+  exportingPackage.value = true
+  error.value = ''
+  try {
+    const fileName = await seedanceApi.downloadEditingPackage(projectId.value)
+    message.value = `已导出 Seedance 达芬奇剪辑包：${fileName}`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '导出 Seedance 剪辑包失败'
+  } finally {
+    exportingPackage.value = false
+  }
+}
+
+function toggleAsset(card: SeedanceCard, fileId: string) {
+  const ids = new Set(card.asset_catalog_file_ids)
+  if (ids.has(fileId)) ids.delete(fileId)
+  else ids.add(fileId)
+  card.asset_catalog_file_ids = Array.from(ids)
+}
+
+async function viewFailedReport() {
+  if (viewingReport.value) {
+    viewingReport.value = false
+    return
+  }
+  viewingReport.value = true
+  failedReportText.value = ''
+  try {
+    failedReportText.value = await seedanceApi.getFailedReport(projectId.value)
+  } catch {
+    failedReportText.value = '无法加载失败报告，可能已被清除。'
+  }
+}
+
+async function pollTasks() {
+  if (!trackedTasks.value.size) return
+  if (pollingTasks) return
+  pollingTasks = true
+  for (const [taskId, target] of [...trackedTasks.value.entries()]) {
+    try {
+      const task = await tasksApi.get(taskId)
+      if (target === 'extract') {
+        extractProgress.value = Math.max(extractProgress.value, Math.round(task.progress || 0))
+        const stage = (task.result as any)?.stage
+        if (stage) extractStage.value = stage
+      }
+      if (task.status === 'done') {
+        trackedTasks.value.delete(taskId)
+        if (target === 'extract') {
+          extracting.value = false
+          message.value = 'Seedance 视频卡片已生成，可以先批量生成图片预览。'
+        }
+        scheduleSilentBoardRefresh()
+      } else if (task.status === 'failed' || task.status === 'cancelled') {
+        trackedTasks.value.delete(taskId)
+        if (target === 'extract') {
+          extracting.value = false
+          extractError.value = true
+        }
+        error.value = task.error || '任务失败'
+        scheduleSilentBoardRefresh()
+      }
+    } catch {
+      trackedTasks.value.delete(taskId)
+    }
+  }
+  pollingTasks = false
+}
+
+watch(viewerOpen, (open) => {
+  // 中文说明：只在全屏查看时接管方向键，避免影响编辑提示词里的光标移动。
+  if (open) window.addEventListener('keydown', handleViewerKeydown)
+  else window.removeEventListener('keydown', handleViewerKeydown)
+})
+
+watch(viewableCards, (nextCards) => {
+  if (!viewerOpen.value) return
+  if (!nextCards.length) {
+    closeViewer()
+    return
+  }
+  if (!nextCards.some((card) => card.id === activeViewerCardId.value)) {
+    activeViewerCardId.value = nextCards[0]?.id ?? ''
+  }
+})
+
+onMounted(async () => {
+  await loadData()
+  await recoverRunningTasks()
+  pollTimer = setInterval(pollTasks, 1800)
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) clearInterval(pollTimer)
+  if (silentRefreshTimer) window.clearTimeout(silentRefreshTimer)
+  window.removeEventListener('keydown', handleViewerKeydown)
+})
+</script>
+
+<style scoped>
+.seedance-processing-bg {
+  @apply absolute inset-0 bg-brand-50/40;
+  animation: seedance-sweep 2.4s ease-in-out infinite;
+}
+
+.seedance-glass-generating {
+  overflow: hidden;
+  border: 1px solid rgba(143, 115, 255, 0.22);
+  background: rgba(10, 12, 18, 0.44);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+
+.seedance-glass-generating::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(115deg, transparent 14%, rgba(255, 255, 255, 0.18) 38%, transparent 62%),
+    radial-gradient(circle at 30% 20%, rgba(167, 139, 250, 0.18), transparent 36%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent);
+  transform: translateX(-120%);
+  animation: seedance-glass-sweep 1.8s ease-in-out infinite;
+}
+
+.seedance-glass-generating > * {
+  position: relative;
+  z-index: 1;
+}
+
+.seedance-spinner {
+  @apply flex h-14 w-14 items-center justify-center gap-1 rounded-xl border border-brand-500/20 bg-bg-panel;
+}
+
+.seedance-spinner span {
+  @apply block h-7 w-1.5 rounded-full bg-brand-400;
+  animation: seedance-bars 0.9s ease-in-out infinite;
+}
+
+.seedance-spinner span:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.seedance-spinner span:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+@keyframes seedance-bars {
+  0%, 100% {
+    transform: scaleY(0.45);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes seedance-sweep {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes seedance-glass-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  62%, 100% {
+    transform: translateX(120%);
+  }
+}
+</style>
