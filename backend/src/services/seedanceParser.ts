@@ -899,6 +899,8 @@ export async function analyzeSeedanceScript(
       status: 'draft',
       preview_versions: [],
       video_versions: [],
+      reference_frames: [],
+      continuity_references: [],
       created_at: now,
       updated_at: now,
     }

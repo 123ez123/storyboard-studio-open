@@ -268,6 +268,28 @@ export interface SeedanceVideoVersion {
   height?: number
 }
 
+export type SeedanceContinuityReferenceMode = 'lighting' | 'composition' | 'first_frame' | 'custom'
+
+export interface SeedanceReferenceFrame {
+  id: string
+  filename: string
+  public_url: string
+  captured_at: string
+  source_video_version?: number
+  source_time_seconds?: number
+  width?: number
+  height?: number
+}
+
+export interface SeedanceContinuityReference {
+  id: string
+  source_card_id: string
+  frame_id: string
+  mode: SeedanceContinuityReferenceMode
+  note: string
+  added_at: string
+}
+
 export interface SeedanceAssetBinding {
   file_id: string
   entity_id: string
@@ -297,6 +319,8 @@ export interface SeedanceCard {
   video_versions: SeedanceVideoVersion[]
   selected_preview_version?: number
   selected_video_version?: number
+  reference_frames: SeedanceReferenceFrame[]
+  continuity_references: SeedanceContinuityReference[]
   created_at: string
   updated_at: string
 }

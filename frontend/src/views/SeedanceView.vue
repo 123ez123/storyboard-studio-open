@@ -396,6 +396,93 @@
                 </div>
               </div>
 
+              <div class="rounded-lg border border-line bg-bg-panel p-3 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-xs font-medium text-ink-secondary">连续性参考帧</p>
+                  <span v-if="card.reference_frames.length" class="text-[11px] text-ink-muted">
+                    本卡已截取 {{ card.reference_frames.length }} 帧
+                  </span>
+                </div>
+
+                <div v-if="card.reference_frames.length" class="flex gap-2 overflow-x-auto pb-1">
+                  <img
+                    v-for="frame in card.reference_frames"
+                    :key="frame.id"
+                    :src="frame.public_url"
+                    class="h-16 w-28 shrink-0 rounded border border-line object-cover"
+                    :title="`当前卡片参考帧 ${frame.source_time_seconds?.toFixed?.(2) ?? ''}s`"
+                    :alt="`${card.title} 参考帧`"
+                  />
+                </div>
+
+                <div v-if="previousCard(card)?.reference_frames.length" class="space-y-2">
+                  <div class="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                    <select
+                      class="input text-xs"
+                      :value="continuityModeForCard(card)"
+                      @change="continuityModeByCard[card.id] = (($event.target as HTMLSelectElement).value as SeedanceContinuityReferenceMode)"
+                    >
+                      <option v-for="option in continuityModeOptions" :key="option.value" :value="option.value">
+                        {{ option.label }}
+                      </option>
+                    </select>
+                    <input
+                      v-if="continuityModeForCard(card) !== 'custom'"
+                      class="input text-xs"
+                      :value="continuityNoteForCard(card)"
+                      readonly
+                    />
+                    <input
+                      v-else
+                      v-model="continuityNoteByCard[card.id]"
+                      class="input text-xs"
+                      placeholder="自定义这张参考帧在下一段里的用途"
+                    />
+                  </div>
+                  <div class="flex gap-2 overflow-x-auto pb-1">
+                    <button
+                      v-for="frame in availableContinuityFrames(card)"
+                      :key="frame.id"
+                      type="button"
+                      class="group relative h-20 w-36 shrink-0 overflow-hidden rounded border border-line bg-bg-elevated disabled:cursor-not-allowed disabled:opacity-60"
+                      :disabled="addingContinuityCardId === card.id"
+                      @click="addContinuityReference(card, frame.id)"
+                    >
+                      <img :src="frame.public_url" class="h-full w-full object-cover" :alt="`${previousCard(card)?.title} 参考帧`" />
+                      <span class="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
+                        引用到本卡
+                      </span>
+                    </button>
+                  </div>
+                </div>
+                <p v-else class="text-[11px] leading-5 text-ink-muted">
+                  上一张卡片还没有截取参考帧。先放大上一段视频，暂停到合适画面后点击“截取当前帧”。
+                </p>
+
+                <div v-if="card.continuity_references.length" class="space-y-2">
+                  <p class="text-[11px] text-ink-muted">本卡已引用</p>
+                  <div class="grid gap-2">
+                    <div
+                      v-for="reference in card.continuity_references"
+                      :key="reference.id"
+                      class="grid grid-cols-[5rem_minmax(0,1fr)_auto] items-center gap-2 rounded border border-line bg-bg-elevated/45 p-2"
+                    >
+                      <img
+                        v-if="continuityReferenceFrame(card, reference.id)"
+                        :src="continuityReferenceFrame(card, reference.id)?.public_url"
+                        class="h-12 w-20 rounded object-cover"
+                        alt="已引用参考帧"
+                      />
+                      <div v-else class="h-12 w-20 rounded bg-bg-panel" />
+                      <p class="min-w-0 text-[11px] leading-5 text-ink-secondary">{{ reference.note }}</p>
+                      <button class="btn-ghost text-xs text-danger" @click="removeContinuityReference(card, reference.id)">
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <button class="btn-secondary text-sm" :disabled="savingIds.has(card.id)" @click="saveCard(card)">
                 {{ savingIds.has(card.id) ? '保存中...' : '保存修改' }}
               </button>
@@ -556,15 +643,41 @@
           <div class="truncate">{{ activeViewerCard.title }}</div>
         </div>
 
+        <div
+          v-if="activeViewerIsVideo && canOperateSeedance"
+          class="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/55 px-3 py-2 text-xs text-white/85 backdrop-blur"
+        >
+          <button
+            class="rounded-full px-3 py-1.5 font-medium shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            :class="viewerVideoPaused
+              ? 'bg-brand-500 text-white shadow-brand-500/30 hover:bg-brand-400'
+              : 'bg-white/10 text-white/85 hover:bg-white/20'"
+            :disabled="capturingFrameCardId === activeViewerCard.id"
+            @click.stop="captureViewerFrame"
+          >
+            {{ capturingFrameCardId === activeViewerCard.id ? '截取中...' : '截取当前帧' }}
+          </button>
+          <span :class="viewerVideoPaused ? 'text-white/80' : 'text-white/45'">
+            {{ viewerVideoPaused ? '已暂停，可以截取当前画面' : '暂停到想要的画面后截取' }}
+          </span>
+        </div>
+
         <div class="flex h-full w-full items-center justify-center px-16 py-20">
           <video
             v-if="activeViewerIsVideo"
+            ref="viewerVideoRef"
+            data-seedance-viewer-video="true"
             :key="activeViewerCard.id"
             class="max-h-full max-w-full rounded-xl bg-black shadow-2xl"
             :src="activeViewerUrl"
+            crossorigin="anonymous"
             controls
             autoplay
             playsinline
+            @loadedmetadata="syncViewerVideoState"
+            @pause="syncViewerVideoState"
+            @play="syncViewerVideoState"
+            @ended="syncViewerVideoState"
           />
           <img
             v-else
@@ -589,7 +702,14 @@ import { projectsApi } from '@/api/projects'
 import { seedanceApi } from '@/api/seedance'
 import { tasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/authStore'
-import type { AssetCatalogEntity, AssetCatalogFile, Project, SeedanceBoard, SeedanceCard } from '@/types'
+import type {
+  AssetCatalogEntity,
+  AssetCatalogFile,
+  Project,
+  SeedanceBoard,
+  SeedanceCard,
+  SeedanceContinuityReferenceMode,
+} from '@/types'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -604,6 +724,8 @@ const creatingCard = ref(false)
 const exportingPackage = ref(false)
 const deletingCardId = ref('')
 const cancellingTaskIds = ref(new Set<string>())
+const capturingFrameCardId = ref('')
+const addingContinuityCardId = ref('')
 const extractStage = ref('正在准备')
 const extractProgress = ref(0)
 const savingIds = ref(new Set<string>())
@@ -623,6 +745,10 @@ const activeSlotType = ref<SeedanceSlotType>('character')
 const promptInputRefs = new Map<string, HTMLTextAreaElement>()
 const cardVideoRefs = new Map<string, HTMLVideoElement>()
 const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
+const viewerVideoRef = ref<HTMLVideoElement | null>(null)
+const viewerVideoPaused = ref(false)
+const continuityModeByCard = reactive<Record<string, SeedanceContinuityReferenceMode>>({})
+const continuityNoteByCard = reactive<Record<string, string>>({})
 const mentionState = reactive({
   open: false,
   cardId: '',
@@ -649,6 +775,12 @@ const canOperateSeedance = computed(() => (
   || auth.isAssetArtist
   || auth.user?.role === 'artist'
 ))
+const continuityModeOptions: Array<{ value: SeedanceContinuityReferenceMode; label: string; note: string }> = [
+  { value: 'lighting', label: '光影参考', note: '参考上一段选定帧：只作为光影、色调和氛围参考，不要求完全复刻画面。' },
+  { value: 'composition', label: '构图连续', note: '参考上一段选定帧：保持镜头方向、空间关系、构图比例和角色站位连续。' },
+  { value: 'first_frame', label: '首帧参考', note: '参考上一段选定帧：作为本段首帧构图参考，保持角色位置、镜头方向和光影连续。' },
+  { value: 'custom', label: '自定义', note: '参考上一段选定帧：按导演补充说明保持视觉连续。' },
+]
 const viewableCards = computed(() => cards.value.filter((card) => selectedVideo(card)?.public_url || selectedPreview(card)?.public_url))
 const activeViewerIndex = computed(() => {
   if (!activeViewerCardId.value) return -1
@@ -852,6 +984,40 @@ function selectedVideo(card: SeedanceCard) {
     ?? card.video_versions[card.video_versions.length - 1]
 }
 
+function previousCard(card: SeedanceCard) {
+  const index = cards.value.findIndex((item) => item.id === card.id)
+  return index > 0 ? cards.value[index - 1] : undefined
+}
+
+function availableContinuityFrames(card: SeedanceCard) {
+  return previousCard(card)?.reference_frames ?? []
+}
+
+function continuityModeForCard(card: SeedanceCard) {
+  return continuityModeByCard[card.id] ?? 'lighting'
+}
+
+function continuityNoteForCard(card: SeedanceCard) {
+  const mode = continuityModeForCard(card)
+  if (mode === 'custom') return continuityNoteByCard[card.id]?.trim() || continuityModeOptions.find((item) => item.value === 'custom')!.note
+  return continuityModeOptions.find((item) => item.value === mode)?.note ?? continuityModeOptions[0].note
+}
+
+function appendContinuityPrompt(prompt: string, note: string) {
+  const block = `【连续性参考】\n${note}`
+  if (prompt.includes(note)) return prompt
+  if (prompt.includes('【连续性参考】')) return `${prompt.trim()}\n${note}`
+  return `${prompt.trim()}\n\n${block}`.trim()
+}
+
+function continuityReferenceFrame(card: SeedanceCard, referenceId: string) {
+  const reference = card.continuity_references.find((item) => item.id === referenceId)
+  if (!reference) return undefined
+  return cards.value
+    .find((item) => item.id === reference.source_card_id)
+    ?.reference_frames.find((frame) => frame.id === reference.frame_id)
+}
+
 function openPreviewModal(card: SeedanceCard) {
   const preview = selectedPreview(card)
   if (!preview?.public_url) return
@@ -870,22 +1036,31 @@ function openViewer(cardId: string) {
   if (!viewableCards.value.some((card) => card.id === cardId)) return
   pauseCardVideo(cardId)
   activeViewerCardId.value = cardId
+  viewerVideoPaused.value = false
   viewerOpen.value = true
 }
 
 function closeViewer() {
   viewerOpen.value = false
   activeViewerCardId.value = ''
+  viewerVideoPaused.value = false
 }
 
 function viewerPrev() {
   if (!canViewerPrev.value) return
   activeViewerCardId.value = viewableCards.value[activeViewerIndex.value - 1]?.id ?? ''
+  viewerVideoPaused.value = false
 }
 
 function viewerNext() {
   if (!canViewerNext.value) return
   activeViewerCardId.value = viewableCards.value[activeViewerIndex.value + 1]?.id ?? ''
+  viewerVideoPaused.value = false
+}
+
+function syncViewerVideoState() {
+  const video = viewerVideoRef.value ?? document.querySelector<HTMLVideoElement>('[data-seedance-viewer-video="true"]')
+  viewerVideoPaused.value = Boolean(video && activeViewerIsVideo.value && (video.paused || video.ended) && video.readyState >= 2)
 }
 
 function handleViewerKeydown(event: KeyboardEvent) {
@@ -1123,6 +1298,91 @@ async function saveCard(card: SeedanceCard) {
     error.value = reason instanceof Error ? reason.message : '保存视频卡片失败'
   } finally {
     savingIds.value.delete(card.id)
+  }
+}
+
+async function captureViewerFrame() {
+  const card = activeViewerCard.value
+  const currentVideo = activeViewerVideo.value
+  if (!card || !currentVideo) {
+    error.value = '当前打开的不是可截取的视频，请先放大查看已生成的视频。'
+    return
+  }
+  capturingFrameCardId.value = card.id
+  error.value = ''
+  message.value = ''
+  await nextTick()
+  const video = viewerVideoRef.value ?? document.querySelector<HTMLVideoElement>('[data-seedance-viewer-video="true"]')
+  if (!video) {
+    error.value = '没有找到正在预览的视频，请关闭放大预览后重新打开视频再截取。'
+    capturingFrameCardId.value = ''
+    return
+  }
+  if (!video.videoWidth || !video.videoHeight) {
+    error.value = '当前视频还没有可截取的画面，请播放或等待视频加载后再试。'
+    capturingFrameCardId.value = ''
+    return
+  }
+  try {
+    const canvas = document.createElement('canvas')
+    const scale = Math.min(1, 1280 / video.videoWidth)
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('当前浏览器无法创建截图画布')
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const imageDataUrl = canvas.toDataURL('image/jpeg', 0.9)
+    const result = await seedanceApi.captureReferenceFrame(projectId.value, card.id, {
+      image_data_url: imageDataUrl,
+      source_video_version: currentVideo.version,
+      source_time_seconds: Number(video.currentTime.toFixed(3)),
+      width: canvas.width,
+      height: canvas.height,
+    })
+    replaceCard(result.card)
+    await loadData()
+    message.value = `已从「${card.title}」截取当前帧，可在下一张卡片里引用。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '截取当前帧失败，请确认视频已加载完成'
+  } finally {
+    capturingFrameCardId.value = ''
+  }
+}
+
+async function addContinuityReference(card: SeedanceCard, frameId: string) {
+  const source = previousCard(card)
+  if (!source) return
+  const mode = continuityModeForCard(card)
+  const note = continuityNoteForCard(card)
+  addingContinuityCardId.value = card.id
+  error.value = ''
+  try {
+    const updated = await seedanceApi.addContinuityReference(projectId.value, card.id, {
+      source_card_id: source.id,
+      frame_id: frameId,
+      mode,
+      note,
+    })
+    const prompt = appendContinuityPrompt(updated.prompt, note)
+    const saved = prompt === updated.prompt
+      ? updated
+      : await seedanceApi.updateCard(projectId.value, updated.id, { prompt })
+    replaceCard(saved)
+    message.value = `已把「${source.title}」的选定帧引用到「${card.title}」。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '引用上一段参考帧失败'
+  } finally {
+    addingContinuityCardId.value = ''
+  }
+}
+
+async function removeContinuityReference(card: SeedanceCard, referenceId: string) {
+  error.value = ''
+  try {
+    const updated = await seedanceApi.removeContinuityReference(projectId.value, card.id, referenceId)
+    replaceCard(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '取消引用参考帧失败'
   }
 }
 

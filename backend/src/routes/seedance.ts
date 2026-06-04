@@ -8,10 +8,19 @@ import type { AuthUser } from '../services/authDb.js'
 import { readProject, writeProject } from '../services/fileSystem.js'
 import { buildSeedanceEditingPackage } from '../services/seedanceEditingPackage.js'
 import { bindSeedanceCardAssets } from '../services/seedanceParser.js'
-import { createSeedanceCard, deleteSeedanceCard, readSeedanceBoard, updateSeedanceCard, writeSeedanceBoard } from '../services/seedanceStore.js'
+import {
+  addSeedanceContinuityReference,
+  createSeedanceCard,
+  deleteSeedanceCard,
+  readSeedanceBoard,
+  removeSeedanceContinuityReference,
+  saveSeedanceReferenceFrame,
+  updateSeedanceCard,
+  writeSeedanceBoard,
+} from '../services/seedanceStore.js'
 import { broadcast } from '../services/sse.js'
 import { recordSystemLog } from '../services/systemLog.js'
-import type { GenerateImageBody, SeedanceCard } from '../types/index.js'
+import type { GenerateImageBody, SeedanceCard, SeedanceContinuityReferenceMode } from '../types/index.js'
 
 function canOperateSeedance(user: AuthUser) {
   return user.role === 'admin' || user.role === 'director' || user.role === 'artist' || user.role === 'asset_artist'
@@ -71,6 +80,11 @@ function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
     resolution: body.resolution,
     aspect_ratio: body.aspect_ratio,
   }
+}
+
+function normalizeContinuityMode(value: unknown): SeedanceContinuityReferenceMode {
+  if (value === 'composition' || value === 'first_frame' || value === 'custom') return value
+  return 'lighting'
 }
 
 export async function seedanceRoutes(fastify: FastifyInstance) {
@@ -193,6 +207,84 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
         detail: { card_id: request.params.cardId, title: result.deleted.title },
       })
       return { ok: true, board: result.board }
+    }
+  )
+
+  fastify.post<{
+    Params: { id: string; cardId: string }
+    Body: {
+      image_data_url?: string
+      source_video_version?: number
+      source_time_seconds?: number
+      width?: number
+      height?: number
+    }
+  }>(
+    '/projects/:id/seedance/cards/:cardId/reference-frames',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const imageDataUrl = request.body?.image_data_url
+      if (!imageDataUrl) return reply.code(400).send({ error: 'IMAGE_REQUIRED', message: '请先截取一帧画面' })
+      const result = await saveSeedanceReferenceFrame(request.params.id, request.params.cardId, {
+        imageDataUrl,
+        sourceVideoVersion: request.body.source_video_version,
+        sourceTimeSeconds: request.body.source_time_seconds,
+        width: request.body.width,
+        height: request.body.height,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'generation',
+        action: 'capture_seedance_reference_frame',
+        result: 'success',
+        project_id: request.params.id,
+        message: '保存 Seedance 视频参考帧',
+        cn_message: `${user.name} 从 Seedance 视频中截取了一张项目内参考帧。`,
+        detail: { card_id: request.params.cardId, frame_id: result.frame.id },
+      })
+      return reply.code(201).send(result)
+    }
+  )
+
+  fastify.post<{
+    Params: { id: string; cardId: string }
+    Body: {
+      source_card_id?: string
+      frame_id?: string
+      mode?: SeedanceContinuityReferenceMode
+      note?: string
+    }
+  }>(
+    '/projects/:id/seedance/cards/:cardId/continuity-references',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      if (!request.body?.source_card_id || !request.body?.frame_id) {
+        return reply.code(400).send({ error: 'REFERENCE_FRAME_REQUIRED', message: '请选择上一段参考帧' })
+      }
+      const result = await addSeedanceContinuityReference(request.params.id, request.params.cardId, {
+        sourceCardId: request.body.source_card_id,
+        frameId: request.body.frame_id,
+        mode: normalizeContinuityMode(request.body.mode),
+        note: request.body.note,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return reply.code(201).send(result)
+    }
+  )
+
+  fastify.delete<{ Params: { id: string; cardId: string; referenceId: string } }>(
+    '/projects/:id/seedance/cards/:cardId/continuity-references/:referenceId',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const card = await removeSeedanceContinuityReference(request.params.id, request.params.cardId, request.params.referenceId)
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return { ok: true, card }
     }
   )
 

@@ -8,6 +8,7 @@ import { readProject } from '../../services/fileSystem.js'
 import { analyzeSeedanceScript, bindSeedanceCardAssets, buildSeedanceReferencePrompt } from '../../services/seedanceParser.js'
 import {
   readSeedanceBoard,
+  loadSeedanceContinuityReferenceImages,
   saveSeedancePreview,
   saveSeedanceVideo,
   updateSeedanceCard,
@@ -97,6 +98,24 @@ async function loadAssetImage(fileId: string): Promise<GenerateReferenceImage> {
     buffer: normalized.buffer,
     data_url: `data:${normalized.mime};base64,${normalized.buffer.toString('base64')}`,
   }
+}
+
+async function loadContinuityReferenceImages(projectId: string, card: SeedanceCard): Promise<GenerateReferenceImage[]> {
+  const frames = await loadSeedanceContinuityReferenceImages(projectId, card)
+  const images: GenerateReferenceImage[] = []
+  for (const item of frames) {
+    const normalized = await normalizeImage(item.buffer, item.mime, item.filename)
+    images.push({
+      id: item.reference.id,
+      name: `${item.sourceCard.title} 选定参考帧`,
+      type: 'inline',
+      mime: normalized.mime,
+      filename: normalized.filename,
+      buffer: normalized.buffer,
+      data_url: `data:${normalized.mime};base64,${normalized.buffer.toString('base64')}`,
+    })
+  }
+  return images
 }
 
 async function loadAssetAudio(fileId: string) {
@@ -213,6 +232,18 @@ async function uploadSeedanceAudioReferences(
   return uploaded
 }
 
+function buildContinuityPrompt(card: SeedanceCard, existingPrompt = '') {
+  if (!card.continuity_references.length) return ''
+  const lines = card.continuity_references
+    // 中文说明：前端引用参考帧时已经会把说明写进卡片提示词，这里只补充缺失的说明，避免提交给模型时重复强调。
+    .map((reference) => reference.note)
+    .filter((note) => !existingPrompt.includes(note))
+    .map((note, index) => `${index + 1}. ${note}`)
+    .filter(Boolean)
+  if (!lines.length) return ''
+  return ['【连续性参考】', ...lines].join('\n')
+}
+
 async function generateSeedanceGlobalVideo(
   card: SeedanceCard,
   references: GenerateReferenceImage[],
@@ -224,7 +255,9 @@ async function generateSeedanceGlobalVideo(
   const uploadedAudio = await uploadSeedanceAudioReferences(audioFileIds, signal, reportProgress)
   const imageUrls = uploaded.map((item) => item.downloadUrl)
   const audioUrls = uploadedAudio.map((item) => item.downloadUrl)
-  const prompt = buildSeedanceReferencePrompt(card)
+  const basePrompt = buildSeedanceReferencePrompt(card)
+  const continuityPrompt = buildContinuityPrompt(card, basePrompt)
+  const prompt = [basePrompt, continuityPrompt].filter(Boolean).join('\n\n')
   await reportProgress(45, { stage: '正在提交 Seedance2.0 视频任务' })
   const submitted = await submitRunningHubTask(SEEDANCE_GLOBAL_ENDPOINT, {
     prompt,
@@ -327,9 +360,11 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
   try {
     let card = await selectedCard(payload.projectId, payload.cardId)
     card = await refreshCardBindings(payload.projectId, card) ?? card
-    const imageFileIds = selectedImageFileIds(card)
+    const continuityImages = await loadContinuityReferenceImages(payload.projectId, card)
+    const imageFileIds = selectedImageFileIds(card).slice(0, Math.max(0, 9 - continuityImages.length))
     const audioFileIds = selectedAudioFileIds(card)
-    const references = await Promise.all(imageFileIds.map(loadAssetImage))
+    const assetReferences = await Promise.all(imageFileIds.map(loadAssetImage))
+    const references = [...continuityImages, ...assetReferences].slice(0, 9)
     if (!references.length) throw new Error('请至少绑定一张资产库图片作为全局参考')
     await reportProgress(18, { stage: `准备上传 ${references.length} 张全局参考图${audioFileIds.length ? `和 ${audioFileIds.length} 个声音参考` : ''}` })
     if (signal.aborted) throw new Error('TASK_CANCELLED')

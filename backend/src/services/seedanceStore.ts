@@ -3,10 +3,13 @@ import path from 'path'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
 import { readProject } from './fileSystem.js'
+import { withWriteLock } from './writeQueue.js'
 import type {
   SeedanceBoard,
   SeedanceCard,
+  SeedanceContinuityReference,
   SeedancePreviewVersion,
+  SeedanceReferenceFrame,
   SeedanceVideoVersion,
 } from '../types/index.js'
 
@@ -32,11 +35,37 @@ async function ensureDir(dir: string) {
   await fs.mkdir(dir, { recursive: true })
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function isWindowsRenameBusy(error: unknown) {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+}
+
 async function writeJsonAtomic(filePath: string, data: unknown) {
   await ensureDir(path.dirname(filePath))
   const tmpPath = `${filePath}.${nanoid(6)}.tmp`
-  await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8')
-  await fs.rename(tmpPath, filePath)
+  try {
+    await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8')
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        await fs.rename(tmpPath, filePath)
+        return
+      } catch (error) {
+        if (!isWindowsRenameBusy(error) || attempt === 7) throw error
+        await sleep(50 * (attempt + 1))
+      }
+    }
+  } catch (error) {
+    try { await fs.rm(tmpPath, { force: true }) } catch {}
+    throw error
+  }
+}
+
+function boardLockKey(projectId: string) {
+  return `seedance-board:${projectId}`
 }
 
 function detectImageExtension(buffer: Buffer) {
@@ -51,6 +80,12 @@ function detectVideoExtension(mime: string) {
   return 'mp4'
 }
 
+function detectFrameExtension(mime: string) {
+  if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg'
+  if (mime.includes('webp')) return 'webp'
+  return 'png'
+}
+
 function sanitizeFileName(value: string, fallback: string) {
   const cleaned = value
     .trim()
@@ -60,6 +95,38 @@ function sanitizeFileName(value: string, fallback: string) {
     .replace(/^_+|_+$/g, '')
     .slice(0, 80)
   return cleaned || fallback
+}
+
+function normalizeReferenceFrames(frames: unknown): SeedanceReferenceFrame[] {
+  if (!Array.isArray(frames)) return []
+  return frames
+    .map((item) => item && typeof item === 'object' ? item as Partial<SeedanceReferenceFrame> : null)
+    .filter((item): item is Partial<SeedanceReferenceFrame> => Boolean(item?.id && item.filename && item.public_url))
+    .map((item) => ({
+      id: String(item.id),
+      filename: String(item.filename),
+      public_url: String(item.public_url),
+      captured_at: item.captured_at ?? nowIso(),
+      source_video_version: Number.isFinite(Number(item.source_video_version)) ? Number(item.source_video_version) : undefined,
+      source_time_seconds: Number.isFinite(Number(item.source_time_seconds)) ? Number(item.source_time_seconds) : undefined,
+      width: Number.isFinite(Number(item.width)) ? Number(item.width) : undefined,
+      height: Number.isFinite(Number(item.height)) ? Number(item.height) : undefined,
+    }))
+}
+
+function normalizeContinuityReferences(references: unknown): SeedanceContinuityReference[] {
+  if (!Array.isArray(references)) return []
+  return references
+    .map((item) => item && typeof item === 'object' ? item as Partial<SeedanceContinuityReference> : null)
+    .filter((item): item is Partial<SeedanceContinuityReference> => Boolean(item?.id && item.source_card_id && item.frame_id))
+    .map((item) => ({
+      id: String(item.id),
+      source_card_id: String(item.source_card_id),
+      frame_id: String(item.frame_id),
+      mode: item.mode === 'composition' || item.mode === 'first_frame' || item.mode === 'custom' ? item.mode : 'lighting',
+      note: String(item.note ?? ''),
+      added_at: item.added_at ?? nowIso(),
+    }))
 }
 
 async function videoBaseName(projectId: string, card: SeedanceCard, versionNumber: number) {
@@ -100,6 +167,8 @@ function normalizeCard(card: Partial<SeedanceCard>, index: number): SeedanceCard
     video_versions: Array.isArray(card.video_versions) ? card.video_versions : [],
     selected_preview_version: card.selected_preview_version,
     selected_video_version: card.selected_video_version,
+    reference_frames: normalizeReferenceFrames(card.reference_frames),
+    continuity_references: normalizeContinuityReferences(card.continuity_references),
     created_at: card.created_at ?? timestamp,
     updated_at: card.updated_at ?? timestamp,
   }
@@ -136,10 +205,14 @@ export async function readSeedanceBoard(projectId: string) {
   }
 }
 
-export async function writeSeedanceBoard(board: SeedanceBoard) {
+async function writeSeedanceBoardUnlocked(board: SeedanceBoard) {
   const next = normalizeSeedanceBoard({ ...board, updated_at: nowIso() }, board.project_id)
   await writeJsonAtomic(boardPath(next.project_id), next)
   return next
+}
+
+export async function writeSeedanceBoard(board: SeedanceBoard) {
+  return withWriteLock(boardLockKey(board.project_id), () => writeSeedanceBoardUnlocked(board))
 }
 
 function markdownFence(value: unknown, language = 'json') {
@@ -249,59 +322,210 @@ export async function writeSeedanceWorkflowReport(board: SeedanceBoard) {
 }
 
 export async function updateSeedanceCard(projectId: string, cardId: string, patch: Partial<SeedanceCard>) {
-  const board = await readSeedanceBoard(projectId)
-  const index = board.cards.findIndex((card) => card.id === cardId)
-  if (index < 0) return null
-  board.cards[index] = normalizeCard({
-    ...board.cards[index],
-    ...patch,
-    updated_at: nowIso(),
-  }, board.cards[index].index)
-  await writeSeedanceBoard(board)
-  return board.cards[index]
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((card) => card.id === cardId)
+    if (index < 0) return null
+    board.cards[index] = normalizeCard({
+      ...board.cards[index],
+      ...patch,
+      updated_at: nowIso(),
+    }, board.cards[index].index)
+    await writeSeedanceBoardUnlocked(board)
+    return board.cards[index]
+  })
 }
 
 export async function createSeedanceCard(projectId: string, patch: Partial<SeedanceCard> = {}, options: { insertAfterCardId?: string } = {}) {
-  const board = await readSeedanceBoard(projectId)
-  const insertAfterIndex = options.insertAfterCardId
-    ? board.cards.findIndex((candidate) => candidate.id === options.insertAfterCardId)
-    : -1
-  const insertIndex = insertAfterIndex >= 0 ? insertAfterIndex + 1 : board.cards.length
-  const index = insertIndex + 1
-  const sequenceId = `SEQ${String(index).padStart(2, '0')}`
-  const card = normalizeCard({
-    id: `seedance_${nanoid(10)}`,
-    title: sequenceId,
-    description: '导演新增的视频片段',
-    duration: 8,
-    aspect_ratio: '16:9',
-    resolution: '720p',
-    status: 'draft',
-    // 中文说明：新增卡片先给一个完整的 Seedance 六段式骨架，导演只需要补镜头内容。
-    prompt: '【视觉风格】\n- 类型：三维动画风格，国产少儿奇幻冒险动画质感，明亮梦幻，魔法少女卡牌精灵冒险氛围。\n\n【资产引用】\n- @图片1 = 当前卡片资产卡槽中的主参考图\n\n【镜头列表】（共 1 个镜头，总时长 8 秒）\n镜头1（0–8秒） 中景 平视·固定镜头 — 参考 @图片1，描述主体动作、表情、运镜和场景连续性。\n        音效：环境音自然延续。\n\n【声音总设计】\n无背景音乐，以环境音、动作音、轻微魔法音效为主。\n\n【禁止项】\n禁止非剧情需要的文字、字幕、水印、Logo、角标；画面不新增剧情、不改变角色关系。\n\n【强制声明】\n无背景音乐，仅保留环境音与人声；画面仅包含剧情所需内容。',
-    ...patch,
-  }, index)
-  const cards = [...board.cards]
-  cards.splice(insertIndex, 0, card)
-  const next = await writeSeedanceBoard({ ...board, cards })
-  return next.cards.find((candidate) => candidate.id === card.id) ?? next.cards[insertIndex]
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const insertAfterIndex = options.insertAfterCardId
+      ? board.cards.findIndex((candidate) => candidate.id === options.insertAfterCardId)
+      : -1
+    const insertIndex = insertAfterIndex >= 0 ? insertAfterIndex + 1 : board.cards.length
+    const index = insertIndex + 1
+    const sequenceId = `SEQ${String(index).padStart(2, '0')}`
+    const card = normalizeCard({
+      id: `seedance_${nanoid(10)}`,
+      title: sequenceId,
+      description: '导演新增的视频片段',
+      duration: 8,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      status: 'draft',
+      // 中文说明：新增卡片先给一个完整的 Seedance 六段式骨架，导演只需要补镜头内容。
+      prompt: '【视觉风格】\n- 类型：三维动画风格，国产少儿奇幻冒险动画质感，明亮梦幻，魔法少女卡牌精灵冒险氛围。\n\n【资产引用】\n- @图片1 = 当前卡片资产卡槽中的主参考图\n\n【镜头列表】（共 1 个镜头，总时长 8 秒）\n镜头1（0–8秒） 中景 平视·固定镜头 — 参考 @图片1，描述主体动作、表情、运镜和场景连续性。\n        音效：环境音自然延续。\n\n【声音总设计】\n无背景音乐，以环境音、动作音、轻微魔法音效为主。\n\n【禁止项】\n禁止非剧情需要的文字、字幕、水印、Logo、角标；画面不新增剧情、不改变角色关系。\n\n【强制声明】\n无背景音乐，仅保留环境音与人声；画面仅包含剧情所需内容。',
+      ...patch,
+    }, index)
+    const cards = [...board.cards]
+    cards.splice(insertIndex, 0, card)
+    const next = await writeSeedanceBoardUnlocked({ ...board, cards })
+    return next.cards.find((candidate) => candidate.id === card.id) ?? next.cards[insertIndex]
+  })
 }
 
 export async function deleteSeedanceCard(projectId: string, cardId: string, options: { deleteFiles?: boolean } = {}) {
-  const board = await readSeedanceBoard(projectId)
-  const card = board.cards.find((candidate) => candidate.id === cardId)
-  if (!card) return null
-  const nextCards = board.cards.filter((candidate) => candidate.id !== cardId)
-  const next = await writeSeedanceBoard({ ...board, cards: nextCards })
+  const result = await withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const card = board.cards.find((candidate) => candidate.id === cardId)
+    if (!card) return null
+    const nextCards = board.cards.filter((candidate) => candidate.id !== cardId)
+    const next = await writeSeedanceBoardUnlocked({ ...board, cards: nextCards })
+    return { deleted: card, board: next }
+  })
+  if (!result) return null
   if (options.deleteFiles ?? true) {
     // 中文说明：用户删除视频卡片时，同步清理该卡片的本地预览图和视频文件夹，避免磁盘里留下孤儿文件。
     await fs.rm(cardDir(projectId, cardId), { recursive: true, force: true })
   }
-  return { deleted: card, board: next }
+  return result
 }
 
 export function getSeedanceCardDir(projectId: string, cardId: string) {
   return cardDir(projectId, cardId)
+}
+
+function parseDataUrlImage(dataUrl: string) {
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/)
+  if (!match) throw new Error('INVALID_REFERENCE_FRAME_IMAGE')
+  return {
+    mime: match[1] === 'image/jpg' ? 'image/jpeg' : match[1],
+    buffer: Buffer.from(match[2], 'base64'),
+  }
+}
+
+function continuityNote(mode: SeedanceContinuityReference['mode'], customNote?: string) {
+  if (mode === 'first_frame') return customNote?.trim() || '参考上一段选定帧：作为本段首帧构图参考，保持角色位置、镜头方向和光影连续。'
+  if (mode === 'composition') return customNote?.trim() || '参考上一段选定帧：保持镜头方向、空间关系、构图比例和角色站位连续。'
+  if (mode === 'custom') return customNote?.trim() || '参考上一段选定帧：按导演补充说明保持视觉连续。'
+  return customNote?.trim() || '参考上一段选定帧：只作为光影、色调和氛围参考，不要求完全复刻画面。'
+}
+
+export async function saveSeedanceReferenceFrame(
+  projectId: string,
+  cardId: string,
+  input: {
+    imageDataUrl: string
+    sourceVideoVersion?: number
+    sourceTimeSeconds?: number
+    width?: number
+    height?: number
+  }
+) {
+  const parsed = parseDataUrlImage(input.imageDataUrl)
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((candidate) => candidate.id === cardId)
+    if (index < 0) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    const card = board.cards[index]
+    const versionNumber = (card.reference_frames[card.reference_frames.length - 1]?.filename.match(/frame_v(\d+)/)?.[1]
+      ? Number(card.reference_frames[card.reference_frames.length - 1].filename.match(/frame_v(\d+)/)?.[1])
+      : card.reference_frames.length) + 1
+    const frameId = `frame_${nanoid(10)}`
+    const ext = detectFrameExtension(parsed.mime)
+    const frameDir = path.join(cardDir(projectId, cardId), 'frames')
+    await ensureDir(frameDir)
+    const filename = `frames/frame_v${versionNumber}.${ext}`
+    await fs.writeFile(path.join(cardDir(projectId, cardId), filename), parsed.buffer)
+    const frame: SeedanceReferenceFrame = {
+      id: frameId,
+      filename,
+      public_url: `/images/${projectId}/_seedance/${cardId}/${filename}`,
+      captured_at: nowIso(),
+      source_video_version: input.sourceVideoVersion,
+      source_time_seconds: input.sourceTimeSeconds,
+      width: input.width,
+      height: input.height,
+    }
+    board.cards[index] = normalizeCard({
+      ...card,
+      reference_frames: [...card.reference_frames, frame],
+      updated_at: nowIso(),
+    }, card.index)
+    const next = await writeSeedanceBoardUnlocked(board)
+    return { frame, card: next.cards[index] ?? board.cards[index] }
+  })
+}
+
+export async function addSeedanceContinuityReference(
+  projectId: string,
+  cardId: string,
+  input: {
+    sourceCardId: string
+    frameId: string
+    mode: SeedanceContinuityReference['mode']
+    note?: string
+  }
+) {
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const targetIndex = board.cards.findIndex((candidate) => candidate.id === cardId)
+    const target = board.cards[targetIndex]
+    const source = board.cards.find((candidate) => candidate.id === input.sourceCardId)
+    if (!target || !source) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    if (!source.reference_frames.some((frame) => frame.id === input.frameId)) throw new Error('SEEDANCE_REFERENCE_FRAME_NOT_FOUND')
+    const existing = target.continuity_references.filter((item) => !(item.source_card_id === input.sourceCardId && item.frame_id === input.frameId))
+    const reference: SeedanceContinuityReference = {
+      id: `continuity_${nanoid(10)}`,
+      source_card_id: input.sourceCardId,
+      frame_id: input.frameId,
+      mode: input.mode,
+      note: continuityNote(input.mode, input.note),
+      added_at: nowIso(),
+    }
+    board.cards[targetIndex] = normalizeCard({
+      ...target,
+      continuity_references: [...existing, reference],
+      updated_at: nowIso(),
+    }, target.index)
+    const next = await writeSeedanceBoardUnlocked(board)
+    return { reference, card: next.cards[targetIndex] ?? board.cards[targetIndex] }
+  })
+}
+
+export async function removeSeedanceContinuityReference(projectId: string, cardId: string, referenceId: string) {
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((candidate) => candidate.id === cardId)
+    const card = board.cards[index]
+    if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    const nextReferences = card.continuity_references.filter((item) => item.id !== referenceId)
+    board.cards[index] = normalizeCard({
+      ...card,
+      continuity_references: nextReferences,
+      updated_at: nowIso(),
+    }, card.index)
+    const next = await writeSeedanceBoardUnlocked(board)
+    return next.cards[index] ?? board.cards[index]
+  })
+}
+
+export async function loadSeedanceContinuityReferenceImages(projectId: string, card: SeedanceCard) {
+  const board = await readSeedanceBoard(projectId)
+  const loaded = []
+  for (const reference of card.continuity_references) {
+    const source = board.cards.find((candidate) => candidate.id === reference.source_card_id)
+    const frame = source?.reference_frames.find((candidate) => candidate.id === reference.frame_id)
+    if (!source || !frame) continue
+    const filePath = path.join(cardDir(projectId, source.id), frame.filename)
+    const buffer = await fs.readFile(filePath)
+    loaded.push({
+      reference,
+      frame,
+      sourceCard: source,
+      buffer,
+      mime: imageMimeByFrameFile(frame.filename),
+      filename: path.basename(frame.filename),
+    })
+  }
+  return loaded
+}
+
+function imageMimeByFrameFile(filename: string) {
+  const ext = path.extname(filename).toLowerCase()
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg'
+  if (ext === '.webp') return 'image/webp'
+  return 'image/png'
 }
 
 export async function saveSeedancePreview(
@@ -310,30 +534,36 @@ export async function saveSeedancePreview(
   buffer: Buffer,
   meta: Pick<SeedancePreviewVersion, 'prompt' | 'width' | 'height'>
 ) {
-  const board = await readSeedanceBoard(projectId)
-  const card = board.cards.find((candidate) => candidate.id === cardId)
-  if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
-  await ensureDir(cardDir(projectId, cardId))
-  const versionNumber = (card.preview_versions[card.preview_versions.length - 1]?.version ?? 0) + 1
-  const ext = detectImageExtension(buffer)
-  const filename = `preview_v${versionNumber}.${ext}`
-  await fs.writeFile(path.join(cardDir(projectId, cardId), filename), buffer)
-  const version: SeedancePreviewVersion = {
-    version: versionNumber,
-    filename,
-    public_url: `/images/${projectId}/_seedance/${cardId}/${filename}`,
-    generated_at: nowIso(),
-    prompt: meta.prompt,
-    width: meta.width,
-    height: meta.height,
-  }
-  await updateSeedanceCard(projectId, cardId, {
-    status: 'preview_ready',
-    error: undefined,
-    preview_versions: [...card.preview_versions, version],
-    selected_preview_version: version.version,
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((candidate) => candidate.id === cardId)
+    const card = board.cards[index]
+    if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    await ensureDir(cardDir(projectId, cardId))
+    const versionNumber = (card.preview_versions[card.preview_versions.length - 1]?.version ?? 0) + 1
+    const ext = detectImageExtension(buffer)
+    const filename = `preview_v${versionNumber}.${ext}`
+    await fs.writeFile(path.join(cardDir(projectId, cardId), filename), buffer)
+    const version: SeedancePreviewVersion = {
+      version: versionNumber,
+      filename,
+      public_url: `/images/${projectId}/_seedance/${cardId}/${filename}`,
+      generated_at: nowIso(),
+      prompt: meta.prompt,
+      width: meta.width,
+      height: meta.height,
+    }
+    board.cards[index] = normalizeCard({
+      ...card,
+      status: 'preview_ready',
+      error: undefined,
+      preview_versions: [...card.preview_versions, version],
+      selected_preview_version: version.version,
+      updated_at: nowIso(),
+    }, card.index)
+    await writeSeedanceBoardUnlocked(board)
+    return version
   })
-  return version
 }
 
 export async function saveSeedanceVideo(
@@ -345,37 +575,43 @@ export async function saveSeedanceVideo(
     posterBuffer?: Buffer
   }
 ) {
-  const board = await readSeedanceBoard(projectId)
-  const card = board.cards.find((candidate) => candidate.id === cardId)
-  if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
-  await ensureDir(cardDir(projectId, cardId))
-  const versionNumber = (card.video_versions[card.video_versions.length - 1]?.version ?? 0) + 1
-  const baseName = await videoBaseName(projectId, card, versionNumber)
-  const filename = `${baseName}.${detectVideoExtension(meta.mime)}`
-  await fs.writeFile(path.join(cardDir(projectId, cardId), filename), buffer)
-  let posterUrl: string | undefined
-  if (meta.posterBuffer) {
-    const posterFilename = `${baseName}_poster.${detectImageExtension(meta.posterBuffer)}`
-    await fs.writeFile(path.join(cardDir(projectId, cardId), posterFilename), meta.posterBuffer)
-    posterUrl = `/images/${projectId}/_seedance/${cardId}/${posterFilename}`
-  }
-  const version: SeedanceVideoVersion = {
-    version: versionNumber,
-    filename,
-    public_url: `/images/${projectId}/_seedance/${cardId}/${filename}`,
-    poster_url: posterUrl,
-    generated_at: nowIso(),
-    prompt: meta.prompt,
-    provider_job_id: meta.provider_job_id,
-    duration_ms: meta.duration_ms,
-    width: meta.width,
-    height: meta.height,
-  }
-  await updateSeedanceCard(projectId, cardId, {
-    status: 'video_ready',
-    error: undefined,
-    video_versions: [...card.video_versions, version],
-    selected_video_version: version.version,
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((candidate) => candidate.id === cardId)
+    const card = board.cards[index]
+    if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    await ensureDir(cardDir(projectId, cardId))
+    const versionNumber = (card.video_versions[card.video_versions.length - 1]?.version ?? 0) + 1
+    const baseName = await videoBaseName(projectId, card, versionNumber)
+    const filename = `${baseName}.${detectVideoExtension(meta.mime)}`
+    await fs.writeFile(path.join(cardDir(projectId, cardId), filename), buffer)
+    let posterUrl: string | undefined
+    if (meta.posterBuffer) {
+      const posterFilename = `${baseName}_poster.${detectImageExtension(meta.posterBuffer)}`
+      await fs.writeFile(path.join(cardDir(projectId, cardId), posterFilename), meta.posterBuffer)
+      posterUrl = `/images/${projectId}/_seedance/${cardId}/${posterFilename}`
+    }
+    const version: SeedanceVideoVersion = {
+      version: versionNumber,
+      filename,
+      public_url: `/images/${projectId}/_seedance/${cardId}/${filename}`,
+      poster_url: posterUrl,
+      generated_at: nowIso(),
+      prompt: meta.prompt,
+      provider_job_id: meta.provider_job_id,
+      duration_ms: meta.duration_ms,
+      width: meta.width,
+      height: meta.height,
+    }
+    board.cards[index] = normalizeCard({
+      ...card,
+      status: 'video_ready',
+      error: undefined,
+      video_versions: [...card.video_versions, version],
+      selected_video_version: version.version,
+      updated_at: nowIso(),
+    }, card.index)
+    await writeSeedanceBoardUnlocked(board)
+    return version
   })
-  return version
 }

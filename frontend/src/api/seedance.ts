@@ -1,5 +1,5 @@
 import client from './client'
-import type { SeedanceBoard, SeedanceCard } from '@/types'
+import type { SeedanceBoard, SeedanceCard, SeedanceContinuityReferenceMode, SeedanceReferenceFrame } from '@/types'
 
 type GenerateImageOptions = {
   model?: string
@@ -51,6 +51,29 @@ export const seedanceApi = {
 
   generateVideo: (projectId: string, cardId: string) =>
     client.post<{ taskId: string; status: string }>(`/projects/${projectId}/seedance/cards/${cardId}/video`, {}).then((response) => response.data),
+
+  captureReferenceFrame: (projectId: string, cardId: string, body: {
+    image_data_url: string
+    source_video_version?: number
+    source_time_seconds?: number
+    width?: number
+    height?: number
+  }) =>
+    client.post<{ frame: SeedanceReferenceFrame; card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/reference-frames`, body)
+      .then((response) => response.data),
+
+  addContinuityReference: (projectId: string, cardId: string, body: {
+    source_card_id: string
+    frame_id: string
+    mode: SeedanceContinuityReferenceMode
+    note?: string
+  }) =>
+    client.post<{ card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/continuity-references`, body)
+      .then((response) => response.data.card),
+
+  removeContinuityReference: (projectId: string, cardId: string, referenceId: string) =>
+    client.delete<{ ok: boolean; card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/continuity-references/${referenceId}`)
+      .then((response) => response.data.card),
 
   downloadEditingPackage: async (projectId: string) => {
     const res = await client.post<Blob>(
