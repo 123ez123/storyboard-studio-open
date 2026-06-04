@@ -139,8 +139,7 @@
                 muted
                 loop
                 playsinline
-                autoplay
-                preload="auto"
+                preload="metadata"
                 :src="selectedVideo(card)?.public_url"
                 @click="openViewer(card.id)"
                 @pointerenter="playCardVideo(card.id)"
@@ -255,7 +254,73 @@
               </button>
             </div>
 
-            <div v-if="editingCardId === card.id" class="rounded-lg border border-line bg-bg-elevated/40 p-3 space-y-3">
+            <div
+              v-if="editingCardId === card.id"
+              class="fixed inset-0 z-[160] bg-black/80 p-5 backdrop-blur-sm"
+              @wheel.stop
+            >
+              <div class="mx-auto flex h-full max-w-[min(96vw,1760px)] flex-col rounded-2xl border border-line bg-bg-panel shadow-2xl" @wheel.stop>
+                <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-medium text-ink-primary">{{ card.title }}</p>
+                    <p class="text-xs text-ink-muted">左侧参考当前画面，右侧编辑卡片内容、提示词、资产和连续性参考帧。</p>
+                  </div>
+                  <button
+                    class="flex h-9 w-9 items-center justify-center rounded-lg border border-line text-ink-muted transition-colors hover:border-brand-500/40 hover:text-brand-400"
+                    title="关闭编辑"
+                    @click="toggleEdit(card.id)"
+                  >
+                    <svg class="h-4.5 w-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                  </button>
+                </div>
+                <div class="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(28rem,52%)_minmax(0,1fr)]">
+                  <aside class="flex min-h-0 flex-col border-r border-line bg-bg-elevated/60">
+                    <div class="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+                      <p class="truncate text-xs font-medium text-ink-secondary">当前画面</p>
+                      <span class="rounded-full border px-2 py-0.5 text-[11px]" :class="statusClass(card)">
+                        {{ statusLabel(card) }}
+                      </span>
+                    </div>
+                    <button
+                      v-if="selectedVideo(card)"
+                      type="button"
+                      class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
+                      title="放大播放视频"
+                      @click="openViewer(card.id)"
+                    >
+                      <video
+                        class="max-h-full max-w-full object-contain"
+                        muted
+                        loop
+                        playsinline
+                        preload="metadata"
+                        :src="selectedVideo(card)?.public_url"
+                      />
+                    </button>
+                    <button
+                      v-else-if="selectedPreview(card)"
+                      type="button"
+                      class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
+                      title="放大查看预览图"
+                      @click="openViewer(card.id)"
+                    >
+                      <img
+                        class="max-h-full max-w-full object-contain"
+                        :src="selectedPreview(card)?.public_url"
+                        :alt="card.title"
+                        draggable="false"
+                      />
+                    </button>
+                    <div v-else class="flex min-h-[18rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-muted">
+                      这张卡片还没有图片预览，先生成图片预览后再对图修改。
+                    </div>
+                    <div class="border-t border-line px-4 py-3">
+                      <p class="line-clamp-3 text-xs leading-5 text-ink-secondary">{{ card.description || '暂无描述' }}</p>
+                    </div>
+                  </aside>
+                  <div class="min-h-0 overflow-y-auto p-4 space-y-3" @wheel.stop>
               <div class="grid grid-cols-[1fr_5rem_5.5rem] gap-2">
                 <input v-model="card.title" class="input text-sm" placeholder="标题" />
                 <input v-model.number="card.duration" type="number" min="4" max="15" class="input text-sm" />
@@ -269,7 +334,7 @@
                 <textarea
                   :ref="(el) => setPromptInputRef(card.id, el)"
                   v-model="card.prompt"
-                  class="input min-h-[170px] pr-12 text-sm leading-relaxed"
+                  class="input min-h-[360px] pr-12 text-sm leading-relaxed"
                   placeholder="Seedance2.0 提示词。输入 @ 选择资产图片，系统会自动插入 @图片1、@图片2..."
                   @input="handlePromptInput(card)"
                   @keydown="handlePromptKeydown($event, card)"
@@ -512,6 +577,9 @@
                 >
                   {{ deletingCardId === card.id ? '删除中...' : '删除卡片' }}
                 </button>
+              </div>
+            </div>
+                </div>
               </div>
             </div>
           </div>
