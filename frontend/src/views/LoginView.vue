@@ -5,7 +5,7 @@
         <div class="w-10 h-10 rounded-xl bg-brand-gradient flex items-center justify-center mb-3">
           <span class="text-white font-bold text-sm">星</span>
         </div>
-        <h1 class="text-xl font-semibold text-ink-primary">登录星卡分镜台</h1>
+        <h1 class="text-xl font-semibold text-ink-primary">星卡梦AICG协作平台</h1>
         <p class="text-sm text-ink-muted mt-1">输入管理员分配的账号和密码</p>
       </div>
 

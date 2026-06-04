@@ -9,7 +9,7 @@
             <h2 class="font-semibold text-ink-primary">人员账号</h2>
             <p class="text-sm text-ink-muted mt-1">管理员维护账号、角色和启用状态。测试阶段后端默认免登录。</p>
           </div>
-          <button class="btn-primary text-sm" @click="showCreate = true">新增用户</button>
+          <button type="button" class="btn-primary text-sm" @click="openCreateDialog">新增用户</button>
         </div>
 
         <div v-if="loading" class="py-12 flex justify-center">
@@ -59,20 +59,20 @@
         class="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
         @click.self="closeDialog"
       >
-        <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-md p-6">
+        <div class="bg-bg-panel border border-line rounded-card shadow-card w-full max-w-md p-6" @click.stop>
           <h3 class="font-semibold text-ink-primary mb-4">{{ editing ? '编辑用户' : '新增用户' }}</h3>
           <div class="space-y-3">
             <div>
               <label class="label">姓名</label>
-              <input v-model="form.name" class="input" placeholder="张三" />
+              <input v-model="form.name" class="input" placeholder="张三" autocomplete="name" />
             </div>
             <div>
               <label class="label">账号</label>
-              <input v-model="form.username" class="input" placeholder="zhangsan" />
+              <input v-model="form.username" class="input" placeholder="zhangsan" autocomplete="username" />
             </div>
             <div>
               <label class="label">{{ editing ? '重置密码（不填则不改）' : '密码' }}</label>
-              <input v-model="form.password" type="password" class="input" placeholder="至少 6 位更稳妥" />
+              <input v-model="form.password" type="password" class="input" placeholder="至少 6 位更稳妥" autocomplete="new-password" />
             </div>
             <div>
               <label class="label">角色</label>
@@ -94,8 +94,8 @@
           <div v-if="dialogError" class="mt-3 text-xs text-danger">{{ dialogError }}</div>
 
           <div class="flex justify-end gap-3 mt-5">
-            <button class="btn-secondary" @click="closeDialog">取消</button>
-            <button class="btn-primary" :disabled="saving" @click="saveUser">
+            <button type="button" class="btn-secondary" @click="closeDialog">取消</button>
+            <button type="button" class="btn-primary" :disabled="saving" @click="saveUser">
               {{ saving ? '保存中...' : '保存' }}
             </button>
           </div>
@@ -150,6 +150,12 @@ function resetForm() {
   form.role = 'artist'
   form.active = true
   dialogError.value = ''
+}
+
+function openCreateDialog() {
+  editing.value = null
+  resetForm()
+  showCreate.value = true
 }
 
 async function loadUsers() {
