@@ -47,7 +47,7 @@
           <h1 class="text-lg font-semibold text-ink-primary">Seedance 视频工作台</h1>
           <p class="mt-1 text-sm text-ink-muted">从当前剧本拆出视频卡片，自动绑定资产库图片，先看图片预览，再逐条生成视频。</p>
           <p class="mt-2 text-xs text-ink-secondary">
-            默认参数：16:9 · 720p · RunningHub Seedance2.0 全局参考
+            默认参数：16:9 · 480p · RunningHub Seedance2.0 全局参考
           </p>
         </div>
         <div class="flex gap-3 text-sm">

@@ -28,6 +28,40 @@ const COMMUNICATION_CARD_WORLD_RULES = [
   '5. 通讯卡画面应像魔法卡片与轻量 UI 的结合：卡片悬浮、边缘有微弱灵光，可以有抽象光点、流光、符号化能量反应，但不允许出现对话泡泡、文字框、字幕或任何文字内容。',
 ].join('\n')
 
+const PROJECT_SEEDANCE_WORKFLOW_RULES = [
+  '【项目内置 Seedance 2.0 工作流规则】',
+  '1. 每条 seedance_prompt 必须按六模块输出：【视觉风格】、【资产引用】、【镜头列表】、【声音总设计】、【禁止项】、【强制声明】。',
+  '2. 镜头设计先服务剧情情绪，再选择景别；不要把所有镜头写成中景、平视、固定和中心构图。',
+  '3. 景别选择规则：建立空间用远景/全景；动作推进用中景/中近景；犹豫、紧张、震惊、决心、伤心等情绪节点优先使用近景、特写、眼睛大特写、嘴角/指尖/呼吸细节特写；道具特写只用于推进动作，不展示可读文字。',
+  '4. 构图和机位要有变化：可使用三分构图、前景遮挡、过肩视角、低角度、高角度、侧逆光轮廓、慢推到眼神、轻微环绕、跟拍后稳定停住。不要平均分布机位，不要所有主体都居中站定。',
+  '5. 场景稳定规则：同一 Sequence 内背景空间结构必须锁定，门窗、柜台、花架、道路、光源和主要陈设的位置不改变；角色只在同一场景前中景内表演，不把背景变成另一个地点。',
+  '6. 资产引用规则：@图片 角色只作为角色外观、服装、比例和身份参考；@图片 场景只作为空间布局、背景光影和陈设参考；@图片 道具只作为外形比例参考。不得因为资产图重新设计剧情、背景或角色关系。',
+  '7. 所有对白、旁白 OS、音效必须进入【镜头列表】对应时间段和【声音总设计】；对白写“角色对白（口型同步）”，内心信息或通讯消息写“旁白OS（不要求角色张嘴）”。',
+  '8. 剧本中任何屏幕文字、输入栏文字、收到的消息内容，因为画面禁止可读文字，必须完整转写为旁白OS或画外音VO，不能省略、概括或吞掉。画面只表现角色看到消息后的表情和动作。',
+  '',
+  COMMUNICATION_CARD_WORLD_RULES,
+].join('\n')
+
+const CINEMATIC_EMOTION_SHOT_RULES = [
+  '【情绪驱动镜头语言规则】',
+  '1. 每条 Sequence 必须至少包含一个服务情绪的近景/特写/大特写，除非该段只有纯场景空镜；特写优先给角色眼神、嘴角、指尖、呼吸、身体僵住、冰碴冒出等表演细节，不要只给通讯卡道具。',
+  '2. 情绪和景别匹配：犹豫=眼神游移/嘴角抿住/指尖停顿特写；紧张=指尖颤抖/呼吸停顿/浅景深近景；崩溃=压迫近景/轻微手持感跟摇/冰碴快速增多；下定决心=慢推到眼神/呼吸稳定；震惊=瞳孔放大大特写/环境声瞬间变空；害羞=脸颊泛红近景/眼神躲闪。',
+  '3. 构图必须服务情绪：不要所有主体都居中；可以使用前景花枝遮挡、过肩、侧脸、低角度、俯拍指尖、逆光轮廓、慢推、突然停住、跟随绕飞后定格。',
+  '4. 同一 Sequence 内如果有 3 个镜头，避免“中景-中景-中景”；应形成节奏，例如 建立/近景/特写，或 中景动作/大特写反应/过肩揭示。',
+].join('\n')
+
+const SEEDANCE_FINAL_PROMPT_GUARD = [
+  '【Seedance2.0 最终生成守门规则】',
+  '1. 镜头语言要根据情绪自然变化：中景不能占满全部镜头；关键情绪节点优先用近景、脸部特写、眼睛大特写、指尖动作特写或浅景深反应镜头。',
+  '2. 构图避免机械中心构图，可使用三分构图、前景遮挡、过肩视角、低/高角度、侧逆光轮廓、慢推、跟拍、轻微环绕，但同一镜头内运镜不要互相矛盾。',
+  '3. 背景空间必须稳定：沿用场景参考图的空间布局和光源方向，门窗、柜台、花架、道路、主要陈设不要漂移、变老、换地点或变成无关背景。',
+  '4. 通讯卡必须悬浮在角色单手前方约 10-20cm，尺寸等于角色单只手掌大小；角色用指尖闪电状灵力输入，不手持、不双手捧、不贴胸、不像手机或平板操作。',
+  '5. 通讯卡表面只能有抽象光纹、流光、能量反应和微弱灵光；画面中禁止任何可读文字、输入框、对话框、消息泡泡、字幕、Logo 或水印。',
+  '6. 通讯消息内容只通过旁白OS念出，画面拍阅读者的表情、眼神停顿、呼吸变化、身体姿态和灵力反应；原剧本里出现的消息文字、输入栏文字、收到的消息内容一句都不能漏。',
+  '',
+  CINEMATIC_EMOTION_SHOT_RULES,
+].join('\n')
+
 interface SeedanceAnalysisCard {
   title: string
   description: string
@@ -40,6 +74,14 @@ interface SeedanceAnalysisCard {
 
 interface SeedanceAnalysis {
   cards: SeedanceAnalysisCard[]
+}
+
+interface ScriptCue {
+  id: string
+  type: 'dialogue' | 'os' | 'vo' | 'message'
+  speaker?: string
+  text: string
+  index: number
 }
 
 interface SeedanceWorkflowShot {
@@ -93,6 +135,12 @@ interface SeedanceWorkflowResult {
   actual_total_duration_seconds?: number
   duration_check_result?: string
   cards?: SeedanceAnalysisCard[]
+  workflow_steps?: Record<string, unknown>
+  coverage_audit?: {
+    total_cues: number
+    missing_before_patch: ScriptCue[]
+    patched_count: number
+  }
 }
 
 function normalizeName(value: string | undefined) {
@@ -100,6 +148,166 @@ function normalizeName(value: string | undefined) {
     .toLowerCase()
     .replace(/[\s"'“”‘’【】[\]{}()（）:：,，.。_\-—/\\|]+/g, '')
     .trim()
+}
+
+function normalizeCueText(value: string | undefined) {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/[「」"“”'‘’（）()【】\[\]\s:：,，.。!！?？;；、\-—…·]/g, '')
+    .trim()
+}
+
+function isSpeakerLine(line: string) {
+  if (!line || line.startsWith('△')) return false
+  if (/^(人物|地点|时间|场景|切|片头|第.+集|\d+\s*)[:：]?/.test(line)) return false
+  return /^([\p{L}\p{N}·]{1,12})(?:（([^）]+)）)?\s*[:：]?$/u.test(line)
+}
+
+function extractSpeaker(line: string) {
+  const match = line.match(/^([\p{L}\p{N}·]{1,12})(?:（([^）]+)）)?\s*[:：]?$/u)
+  if (!match) return undefined
+  const note = match[2] ?? ''
+  return {
+    name: match[1],
+    mode: note.includes('OS') ? 'os' as const : note.includes('VO') ? 'vo' as const : 'dialogue' as const,
+  }
+}
+
+function addCue(cues: ScriptCue[], cue: Omit<ScriptCue, 'id'>) {
+  const text = cue.text
+    .replace(/^（?OS）?/i, '')
+    .replace(/^（?VO）?/i, '')
+    .replace(/^（[^）]+）/, '')
+    .replace(/[。；;]+$/g, '')
+    .trim()
+  if (!text || normalizeCueText(text).length < 2) return
+  if (cues.some((item) => normalizeCueText(item.text) === normalizeCueText(text) && item.speaker === cue.speaker)) return
+  cues.push({ ...cue, text, id: `cue_${cues.length + 1}` })
+}
+
+function extractMessageCue(line: string) {
+  const patterns = [
+    /只剩(?:两个字|[^：:]*?)[:：]\s*(.+)$/u,
+    /慢慢打出(?:了)?(?:一行字)?[:：]\s*(.+)$/u,
+    /内容[:：]\s*(.+)$/u,
+    /输入栏里?[^：:]*?[:：]\s*(.+)$/u,
+  ]
+  for (const pattern of patterns) {
+    const match = line.match(pattern)
+    if (match?.[1]) return match[1].trim()
+  }
+  return undefined
+}
+
+export function extractScriptCues(script: string): ScriptCue[] {
+  const cues: ScriptCue[] = []
+  const lines = script.split(/\r?\n/)
+  let offset = 0
+  let currentSpeaker: { name: string; mode: ScriptCue['type'] } | undefined
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    const index = offset
+    offset += rawLine.length + 1
+    if (!line) continue
+    if (/^(?:\d+|[０-９]|人物[:：]|切$)/u.test(line)) {
+      currentSpeaker = undefined
+      continue
+    }
+
+    const screenMessage = extractMessageCue(line)
+    if (screenMessage) {
+      addCue(cues, { type: 'message', speaker: currentSpeaker?.name, text: screenMessage, index })
+    }
+
+    const inlineOs = line.match(/^（OS）\s*(.+)$/u)
+    const inlineVo = line.match(/^（VO）\s*(.+)$/u)
+    if (inlineOs?.[1]) {
+      addCue(cues, { type: 'os', speaker: currentSpeaker?.name, text: inlineOs[1], index })
+      continue
+    }
+    if (inlineVo?.[1]) {
+      addCue(cues, { type: 'vo', speaker: currentSpeaker?.name, text: inlineVo[1], index })
+      continue
+    }
+
+    if (isSpeakerLine(line)) {
+      currentSpeaker = extractSpeaker(line)
+      continue
+    }
+    if (line.startsWith('△')) continue
+    if (!currentSpeaker) continue
+    if (/^（[^）]+）$/.test(line)) continue
+    addCue(cues, { type: currentSpeaker.mode, speaker: currentSpeaker.name, text: line, index })
+  }
+  return cues
+}
+
+function cardPromptText(card: SeedanceAnalysisCard) {
+  return normalizeCueText([card.title, card.description, card.prompt].join('\n'))
+}
+
+function cueCovered(cue: ScriptCue, cards: SeedanceAnalysisCard[]) {
+  const needle = normalizeCueText(cue.text)
+  if (!needle) return true
+  return cards.some((card) => cardPromptText(card).includes(needle))
+}
+
+function cueAudioLine(cue: ScriptCue) {
+  const speaker = cue.speaker ? `${cue.speaker}` : ''
+  if (cue.type === 'dialogue') return `角色对白（口型同步）：${speaker}「${cue.text}」`
+  if (cue.type === 'vo') return `画外音VO（不要求角色张嘴）：${speaker}「${cue.text}」`
+  return `旁白OS（画外音，不要求角色张嘴）：${speaker}「${cue.text}」`
+}
+
+function chooseCueCardIndex(cue: ScriptCue, scriptLength: number, cards: SeedanceAnalysisCard[]) {
+  const needle = normalizeCueText(cue.text)
+  const baseNeedle = normalizeCueText(cue.text.replace(/[（(].*$/, ''))
+  if (baseNeedle.length >= 2 && baseNeedle.length <= 8) {
+    const found = cards.findIndex((card) => cardPromptText(card).includes(baseNeedle))
+    if (found >= 0) return found
+  }
+  const cardCount = cards.length
+  if (cardCount <= 1 || scriptLength <= 0) return 0
+  const ratio = Math.min(0.999, Math.max(0, cue.index / scriptLength))
+  return Math.min(cardCount - 1, Math.max(0, Math.floor(ratio * cardCount)))
+}
+
+export function applyCueCoveragePatch(script: string, analysis: SeedanceAnalysis) {
+  const cues = extractScriptCues(script)
+  const cards = analysis.cards.map((card) => ({
+    ...card,
+    prompt: cleanSeedanceVisiblePrompt(card.prompt),
+  }))
+  const missing = cues.filter((cue) => !cueCovered(cue, cards))
+  if (!missing.length) {
+    return {
+      analysis: { cards },
+      audit: { total_cues: cues.length, missing_before_patch: [], patched_count: 0 },
+    }
+  }
+
+  const byCard = new Map<number, ScriptCue[]>()
+  for (const cue of missing) {
+    const index = chooseCueCardIndex(cue, script.length, cards)
+    byCard.set(index, [...(byCard.get(index) ?? []), cue])
+  }
+  for (const [index, cardCues] of byCard.entries()) {
+    const lines = [
+      '',
+      '【剧情信息补充】',
+      '以下内容来自剧本原文，因为画面禁止出现可读文字，必须通过声音完整保留：',
+      ...cardCues.map((cue) => `- ${cueAudioLine(cue)}`),
+    ]
+    cards[index].prompt = cleanSeedanceVisiblePrompt([cards[index].prompt, ...lines].join('\n'))
+  }
+  return {
+    analysis: { cards },
+    audit: {
+      total_cues: cues.length,
+      missing_before_patch: missing,
+      patched_count: missing.length,
+    },
+  }
 }
 
 function entityNames(entity: AssetEntityDetail) {
@@ -169,6 +377,101 @@ function bindingForEntity(entity: AssetEntityDetail): SeedanceAssetBinding | und
   }
 }
 
+function hasCommunicationCard(prompt: string) {
+  return /通讯卡|通讯器|卡片|消息|输入|发送|阅读|OS/.test(prompt)
+}
+
+function buildAssetReferenceLine(binding: SeedanceAssetBinding, index: number) {
+  if (binding.type === 'character') {
+    return `@Image ${index + 1} 作为“${binding.name}”的人物形象参考：锁定角色身份、发型、服装、身体比例、外轮廓轻微灵力发光，不改变角色设计。`
+  }
+  if (binding.type === 'scene') {
+    return `@Image ${index + 1} 作为“${binding.name}”的场景空间参考：锁定空间布局、主要陈设、背景光影和光源方向，生成视频时背景不得漂移、变老、换地点。`
+  }
+  if (binding.type === 'reference') {
+    return `@Image ${index + 1} 作为“${binding.name}”的参考图/关键帧：只参考画面连续性、构图、光影或首帧关系，不新增无关背景。`
+  }
+  const cardRule = binding.name.includes('通讯卡')
+    ? '；生成时必须表现为悬浮在角色单手前方的手掌大小魔法卡片，不手持、不双手捧、不贴胸、不显示任何文字'
+    : ''
+  return `@Image ${index + 1} 作为“${binding.name}”的道具外观参考：锁定外形、比例和材质，不改变用途${cardRule}。`
+}
+
+function normalizeCommunicationCardPrompt(prompt: string) {
+  if (!hasCommunicationCard(prompt)) return prompt
+  return prompt
+    .replace(/(?:双手|两手)?捧着(?:参考\s*)?(@(?:Image|图片)\s*\d+\s*的)?通讯卡/g, '让通讯卡悬浮在单手前方')
+    .replace(/(?:手里)?拿着(?:参考\s*)?(@(?:Image|图片)\s*\d+\s*的)?通讯卡/g, '让通讯卡悬浮在单手前方')
+    .replace(/把通讯卡(?:（[^）]*）)?贴在胸前/g, '让通讯卡悬浮在胸前与单手之间')
+    .replace(/把通讯卡[^。\n]*?拉近到胸前约?\d+\s*cm处?/g, '让通讯卡悬浮在单手前方约15cm处')
+    .replace(/通讯卡悬浮在([^，。\n]*?)胸前/g, '通讯卡悬浮在$1单手前方约15cm处')
+    .replace(/悬浮在冰麒麟胸前/g, '悬浮在冰麒麟单手前方约15cm处')
+    .replace(/通讯卡在冰麒麟怀里震动/g, '通讯卡悬浮在冰麒麟胸前与单手之间震动')
+    .replace(/把通讯卡捂进怀里/g, '让通讯卡贴近胸前悬浮')
+    .replace(/通讯卡[^，。\n]*与单手之间/g, '通讯卡悬浮在单手前方约15cm处')
+    .replace(/从胸前一点点挪开/g, '在指尖灵力牵引下从身体前方缓缓移到单手前方约15cm处')
+    .replace(/盯着通讯卡屏幕/g, '望向面前悬浮通讯卡的抽象光纹')
+    .replace(/通讯卡屏幕/g, '悬浮通讯卡表面')
+    .replace(/屏幕显示[^。\n]*(?:。|$)/g, '卡片表面泛起抽象光纹，不出现任何文字。')
+    .replace(/对话框显示[^。\n]*(?:。|$)/g, '卡片边缘泛起轻微灵光，不出现对话框或文字。')
+    .replace(/输入栏里?[^。\n]*(?:。|$)/g, '卡片表面只有流光和能量反应，不出现输入栏或文字。')
+    .replace(/慢慢打出一行字[「“][^」”]+[」”]/g, '用指尖灵力完成最后一条邀请消息')
+    .replace(/(?:屏幕|卡片|通讯卡)[^。\n]{0,24}[「“][^」”]+[」”]/g, '悬浮通讯卡表面只有抽象光纹，具体消息内容通过旁白OS念出')
+    .replace(/(?:屏幕|卡片表面)?亮着，一条新消息静静躺在对话框里[^。\n]*(?:。|$)/g, '悬浮通讯卡表面泛起梅花形灵光，表示收到新消息，但不出现对话框或文字。')
+    .replace(/发送人[:：][^。；;\n]+/g, '发送者身份用梅花形灵光暗示')
+    .replace(/文字清晰可读/g, '没有任何可读文字')
+    .replace(/发送按钮/g, '悬浮卡片的灵力光点')
+    .replace(/触摸屏幕|按键|打字/g, '用指尖闪电状灵力输入')
+}
+
+function normalizeAudioCuePrompt(prompt: string) {
+  return prompt
+    .replace(/通讯消息旁白OS\s*([A-Za-z0-9_-]+)?（画外音念出风铃草说的话）：/g, '角色对白（口型同步）：风铃草')
+    .replace(/通讯消息旁白OS\s*([A-Za-z0-9_-]+)?（画外音念出[^）]*说的话）：/g, '角色对白（口型同步）：')
+    .replace(/通讯消息旁白OS\s*([A-Za-z0-9_-]+)?（画外音[^）]*）：/g, '旁白OS（画外音，不要求角色张嘴）：')
+    .replace(/角色对白（口型同步）：([^「\n]+?)（OS）/g, '旁白OS（画外音，不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）：([^「\n]+?)（VO）/g, '画外音VO（不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）([^「\n]+?)（OS）：/g, '旁白OS（画外音，不要求角色张嘴）：$1：')
+    .replace(/角色对白（口型同步）([^「\n]+?)（VO）：/g, '画外音VO（不要求角色张嘴）：$1：')
+    .replace(/角色对白（口型同步）([^「\n]+?)（OS）/g, '旁白OS（画外音，不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）([^「\n]+?)（VO）/g, '画外音VO（不要求角色张嘴）：$1')
+    .replace(/角色对白\s*([^「\n]+?)（OS，不要求角色张嘴）/g, '旁白OS（画外音，不要求角色张嘴）：$1')
+    .replace(/角色对白\s*([^「\n]+?)（VO，不要求角色张嘴）/g, '画外音VO（不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）：([^「\n]+?)（画外音）/g, '画外音VO（不要求角色张嘴）：$1')
+}
+
+export function stripSeedancePromptGuards(prompt: string) {
+  return prompt
+    .replace(/\n*【Seedance2\.0 最终生成守门规则】[\s\S]*$/u, '')
+    .replace(/\n*【星卡梦少女基础世界观补充】[\s\S]*$/u, '')
+    .replace(/\n*【通讯卡专项执行】[\s\S]*$/u, '')
+    .trim()
+}
+
+export function cleanSeedanceVisiblePrompt(prompt: string) {
+  return normalizeAudioCuePrompt(normalizeCommunicationCardPrompt(stripSeedancePromptGuards(prompt)))
+}
+
+export function strengthenSeedancePrompt(prompt: string) {
+  const normalizedPrompt = cleanSeedanceVisiblePrompt(prompt)
+  const sections = [normalizedPrompt]
+  if (!normalizedPrompt.includes('【Seedance2.0 最终生成守门规则】')) {
+    sections.push(SEEDANCE_FINAL_PROMPT_GUARD)
+  }
+  if (!normalizedPrompt.includes('【星卡梦少女基础世界观补充】')) {
+    sections.push(COMMUNICATION_CARD_WORLD_RULES)
+  }
+  if (hasCommunicationCard(normalizedPrompt) && !normalizedPrompt.includes('【通讯卡专项执行】')) {
+    sections.push([
+      '【通讯卡专项执行】',
+      '凡是镜头中出现通讯卡：通讯卡始终悬浮在角色单手前方约 10-20cm，大小等于角色单只手掌；角色用指尖闪电状灵力连接卡片输入或发送消息。',
+      '禁止写成拿着、捧着、贴在胸前、低头玩手机、触摸屏幕、按键、输入框、对话框、屏幕文字、字幕或任何可读文字。',
+      '消息内容只在声音里用旁白OS表达，画面只展示角色面部表情、眼神停顿、呼吸、手指动作和灵力反应。',
+    ].join('\n'))
+  }
+  return sections.filter(Boolean).join('\n\n')
+}
+
 export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, 'asset_catalog_file_ids' | 'asset_bindings'> {
   const catalog = listAssetEntities({ includeArchived: false })
   const context = contextText(card)
@@ -223,13 +526,10 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
 }
 
 export function buildSeedanceReferencePrompt(card: SeedanceCard) {
-  if (!card.asset_bindings.length) return card.prompt
+  if (!card.asset_bindings.length) return strengthenSeedancePrompt(card.prompt)
   const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
   const audioBindings = card.asset_bindings.filter((binding) => binding.type === 'audio')
-  const lines = imageBindings.map((binding, index) => {
-    const role = binding.type === 'character' ? '人物形象' : binding.type === 'scene' ? '场景空间' : binding.type === 'reference' ? '参考图/关键帧' : '道具外观'
-    return `@Image ${index + 1} 作为“${binding.name}”的${role}参考`
-  })
+  const lines = imageBindings.map(buildAssetReferenceLine)
   const audioLines = audioBindings.map((binding, index) => {
     const label = `@音频${index + 1}`
     return `${label} 作为“${binding.name}”的声音参考；当镜头中出现“${binding.name}”的角色对白时，优先参考 ${label} 的音色、语气和情绪质感。`
@@ -241,7 +541,7 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
     convertedPrompt = convertedPrompt.replace(new RegExp(`@${escaped}(?=$|[\\s，,。；;、：:\\n])`, 'g'), `@Image ${index + 1}`)
   }
   convertedPrompt = convertedPrompt.replace(/@图片(\d+)/g, (_match, numberText: string) => `@Image ${numberText}`)
-  return [
+  return strengthenSeedancePrompt([
     '全局参考素材：',
     ...lines,
     ...audioLines,
@@ -249,16 +549,20 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
     convertedPrompt,
     '',
     '请保持所有参考素材的身份、造型、场景和道具一致，不出现水印、LOGO。',
-  ].join('\n') + '\n\n' + COMMUNICATION_CARD_WORLD_RULES
+  ].join('\n'))
 }
 
 function seedanceSystemPrompt() {
   const mainSkill = fs.existsSync(MAIN_SKILL_PATH)
     ? fs.readFileSync(MAIN_SKILL_PATH, 'utf-8')
-    : ''
+    : PROJECT_SEEDANCE_WORKFLOW_RULES
   const seedanceSkill = fs.existsSync(SEEDANCE_SKILL_PATH)
     ? fs.readFileSync(SEEDANCE_SKILL_PATH, 'utf-8')
-    : ''
+    : [
+      'Seedance 2.0 提示词应清晰描述主体、动作、场景、镜头语言、光线、节奏和声音。',
+      '视频提示词要按时间顺序写动作链，避免一整段泛泛描述；每个镜头只安排可在对应秒数内完成的动作。',
+      '参考图只用于身份、外观、场景和道具一致性，不用于新增剧情。',
+    ].join('\n')
   return [
     '你是 Seedance 2.0 分镜工作流引擎。严格按下附 Skill 执行，不跳步、不自创规则。',
     '',
@@ -270,6 +574,7 @@ function seedanceSystemPrompt() {
     '',
     '【执行约束】',
     '- 资产引用统一使用 @图片 编号体系。',
+    '- 必须遵守项目内置规则里的景别、构图、背景稳定、通讯卡和声音表达要求。',
     '- 只输出合法 JSON，不输出解释或 markdown。',
   ].join('\n')
 }
@@ -726,6 +1031,7 @@ export async function analyzeSeedanceScript(
           '2. 时长参考：单动作/单表情 ≈ 5s，连贯动作组 ≈ 8s，含镜头转换叙事 ≈ 10s，完整叙事 ≤ 15s。',
           '3. 节拍计算：一个物理动作 = 1 拍；一次镜头运动 = 1 拍；一句短台词(≤10字) = 1 拍；同时发生的事合并为 1 拍。',
           '4. 拆分后自问：节拍内是否包含两个独立叙事目的？（是→拆）相邻节拍是否服务同一目的？（是→合并）当前总节拍数×平均时长是否覆盖剧本内容？（否→继续拆）',
+          '5. 必须输出 source_cues：逐条列出剧本中的所有角色对白、OS、VO、通讯卡输入文字、收到的消息文字和关键音效；每条包含 cue_id、speaker、type、text、source_order。后续镜头和 Sequence 必须引用这些 cue_id。',
           '',
           '不要生成最终 Seedance Prompt 或视频卡片。',
         ].join('\n'),
@@ -743,6 +1049,7 @@ export async function analyzeSeedanceScript(
           '2. 每条 Sequence ≤ 15s（Seedance 2.0 硬上限）。普通 8-15s；强情绪/闪回/图鉴卡独立 5-8s；连续动作链 12-15s。',
           '3. 需要 > 15s 的内容必须拆成 2 段。',
           '4. 不为凑时长把无关镜头硬塞进同一 Sequence。',
+          '5. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 因包含太多 cue 导致信息拥挤，拆成更多 Sequence。',
           '',
           'duration_check_result 必须验证：① sequence_count × 12 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。',
         ].join('\n'),
@@ -757,7 +1064,12 @@ export async function analyzeSeedanceScript(
           '',
           '【镜头改写规则】',
           '每个镜头用导演叙述式段落写（≥3 句话），涵盖：表情与微表情的具体变化、身体语言的细节动作、情绪外化的环境反应、光影与氛围的互动变化、动作链的连续推进。精灵角色默认悬浮/漂浮/绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
-          '涉及精灵通讯卡时，通讯卡必须保持精灵单只手掌大小，同一角色前后比例一致，禁止画成手机、平板、大屏或比脸还大的面板；画面不允许出现对话泡泡、悬浮文字框、字幕或任何可读文字；消息内容只通过阅读者面部表情表演和旁白 OS 表达。',
+          '镜头景别必须根据情绪和动作自然变化：建立空间可用全景/远景，动作推进可用中景/中近景，犹豫、紧张、震惊、下定决心、难过等情绪节点优先考虑近景、脸部特写、眼睛大特写、嘴角/指尖/呼吸细节特写；不要机械平均，不要所有镜头都是中景、平视、固定、中心构图。',
+          CINEMATIC_EMOTION_SHOT_RULES,
+          '涉及精灵通讯卡时，通讯卡必须悬浮在角色单手前方约 10-20cm，保持精灵单只手掌大小，同一角色前后比例一致；角色用指尖闪电状灵力连接悬浮通讯卡输入信息。禁止写“拿着、捧着、贴在胸前、触摸屏幕、按键、屏幕显示文字、输入框、对话框、字幕、消息泡泡、文字清晰可读”；消息内容只通过阅读者面部表情表演和旁白 OS 表达。',
+          '同一 Sequence 内场景背景必须稳定，沿用场景资产的空间布局、光源方向和主要陈设；不要让背景变老、漂移、换地点或变成无关空间。',
+          '【声音和信息保留规则】剧本中的每一句角色对白、OS、VO、屏幕/输入栏/收到消息文字都必须进入对应镜头，不能漏句、合并丢信息或只写成动作。角色真正开口说的话写“角色对白（口型同步）”；OS、VO、通讯卡消息、屏幕文字转述写“旁白OS/画外音VO（不要求角色张嘴）”；现场可见角色说话不能写成通讯消息旁白。',
+          '每条 seedance_prompt 必须包含 cue_coverage 字段或等效说明，列出本 Sequence 覆盖了哪些 cue_id；如果通讯卡画面不能显示文字，必须把该文字完整放入旁白OS。',
           '',
           '【15s 硬上限】',
           '【镜头列表】声明的总时长必须 ≤ 15s。超过则回到 step2 拆成 2 段。',
@@ -777,8 +1089,14 @@ export async function analyzeSeedanceScript(
           '【脑内预演 — 每条 seedance_prompt 自检】',
           '1. 动作链是否按时间顺序描述？运镜是否有矛盾（如"固定"+"环绕"）？',
           '2. 每个时间段动作量是否在给定秒数内可完成（1拍≈2.5s）？',
-          '3. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
-          '4. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
+          '3. 景别是否服务情绪，有没有全部变成中景/平视/固定/中心构图？情绪节点是否合理使用近景、特写或眼睛/指尖细节？',
+          '4. 每条 Sequence 是否至少有一个服务情绪的近景/特写/大特写？特写是否给角色表演而不只是道具？',
+          '5. 通讯卡是否始终悬浮在单手前方且没有任何文字/对话框/字幕？如果出现“拿着、捧着、贴胸、屏幕文字、输入框、文字清晰可读”，必须改掉。',
+          '6. 背景空间是否沿用场景资产且不漂移、不换地点？',
+          '7. 剧本中的每一句对白、OS、VO、通讯消息和输入内容是否都保留？OS/VO 是否错误写成口型同步？如有错误必须修正。',
+          '8. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
+          '9. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
+          '10. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
           '',
           '执行 Skill 第 11 步的完整质量门检查（17 项）和第 11.1 步的剪辑连续性检查（8 项）。',
           '输出最终完整 JSON，保留前面步骤的核心字段。不要为迎合固定段数或时长改写 Skill 规则。',
@@ -792,6 +1110,7 @@ export async function analyzeSeedanceScript(
         ...step3,
         ...step4,
         sequences: (step4.sequences ?? step3.sequences) as SeedanceWorkflowSequence[] | undefined,
+        workflow_steps: { step1, step2, step3, step4 },
       })
 
       // 结构校验 + 段数不足时自动重试（最多 2 次）
@@ -828,6 +1147,7 @@ export async function analyzeSeedanceScript(
             `1. Sequence 总数 ≥ ${minRequired} 段（${estimatedTotal}s ÷ 12s/段）`,
             '2. 每条 Sequence ≤ 15s。超过则拆成 2 段。',
             '3. 强情绪/闪回/图鉴卡独立 5-8s；不合并不同场景的镜头。',
+            '4. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 信息太拥挤，继续拆分。',
             '',
             'duration_check_result 必须验证段数底线和单条时长。',
           ].join('\n'),
@@ -842,7 +1162,12 @@ export async function analyzeSeedanceScript(
             '',
             '【镜头改写规则】',
             '每个镜头用导演叙述式段落写（≥3 句话），涵盖：表情与微表情的具体变化、身体语言的细节动作、情绪外化的环境反应、光影与氛围的互动变化、动作链的连续推进。精灵角色默认悬浮/漂浮/绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
-            '涉及精灵通讯卡时，通讯卡必须保持精灵单只手掌大小，同一角色前后比例一致，禁止画成手机、平板、大屏或比脸还大的面板；画面不允许出现对话泡泡、悬浮文字框、字幕或任何可读文字；消息内容只通过阅读者面部表情表演和旁白 OS 表达。',
+            '镜头景别必须根据情绪和动作自然变化：建立空间可用全景/远景，动作推进可用中景/中近景，犹豫、紧张、震惊、下定决心、难过等情绪节点优先考虑近景、脸部特写、眼睛大特写、嘴角/指尖/呼吸细节特写；不要机械平均，不要所有镜头都是中景、平视、固定、中心构图。',
+            CINEMATIC_EMOTION_SHOT_RULES,
+            '涉及精灵通讯卡时，通讯卡必须悬浮在角色单手前方约 10-20cm，保持精灵单只手掌大小，同一角色前后比例一致；角色用指尖闪电状灵力连接悬浮通讯卡输入信息。禁止写“拿着、捧着、贴在胸前、触摸屏幕、按键、屏幕显示文字、输入框、对话框、字幕、消息泡泡、文字清晰可读”；消息内容只通过阅读者面部表情表演和旁白 OS 表达。',
+            '同一 Sequence 内场景背景必须稳定，沿用场景资产的空间布局、光源方向和主要陈设；不要让背景变老、漂移、换地点或变成无关空间。',
+            '【声音和信息保留规则】剧本中的每一句角色对白、OS、VO、屏幕/输入栏/收到消息文字都必须进入对应镜头，不能漏句、合并丢信息或只写成动作。角色真正开口说的话写“角色对白（口型同步）”；OS、VO、通讯卡消息、屏幕文字转述写“旁白OS/画外音VO（不要求角色张嘴）”；现场可见角色说话不能写成通讯消息旁白。',
+            '每条 seedance_prompt 必须包含 cue_coverage 字段或等效说明，列出本 Sequence 覆盖了哪些 cue_id；如果通讯卡画面不能显示文字，必须把该文字完整放入旁白OS。',
             '',
             '每条 seedance_prompt 必须包含六模块格式。输出字段详见 Skill 定义。',
           ].join('\n'),
@@ -858,9 +1183,15 @@ export async function analyzeSeedanceScript(
             '',
             '【脑内预演】',
             '1. 动作链时间顺序是否正确？有无运镜矛盾？动作量是否在秒数内可完成（1拍≈2.5s）？',
-            '2. 否定句改正向描述。表演细节 ≥3 句。',
-            `3. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
-            '4. 发现问题 → 直接给出修正后的 prompt。',
+            '2. 景别是否服务情绪，有没有全部变成中景/平视/固定/中心构图？情绪节点是否合理使用近景、特写或眼睛/指尖细节？',
+            '3. 每条 Sequence 是否至少有一个服务情绪的近景/特写/大特写？特写是否给角色表演而不只是道具？',
+            '4. 通讯卡是否始终悬浮在单手前方且没有任何文字/对话框/字幕？如果出现“拿着、捧着、贴胸、屏幕文字、输入框、文字清晰可读”，必须改掉。',
+            '5. 背景空间是否沿用场景资产且不漂移、不换地点？',
+            '6. 剧本中的每一句对白、OS、VO、通讯消息和输入内容是否都保留？OS/VO 是否错误写成口型同步？如有错误必须修正。',
+            '7. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
+            '8. 否定句改正向描述。表演细节 ≥3 句。',
+            `9. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
+            '10. 发现问题 → 直接给出修正后的 prompt。',
             '',
             '执行完整质量门检查（17 项）和剪辑连续性检查（8 项）。输出最终完整 JSON。',
           ].join('\n'),
@@ -873,6 +1204,16 @@ export async function analyzeSeedanceScript(
           ...retryStep3,
           ...retryStep4,
           sequences: (retryStep4.sequences ?? retryStep3.sequences) as SeedanceWorkflowSequence[] | undefined,
+          workflow_steps: {
+            step1,
+            step2,
+            step3,
+            step4,
+            retry,
+            retryStep2,
+            retryStep3,
+            retryStep4,
+          },
         })
       }
 
@@ -883,6 +1224,9 @@ export async function analyzeSeedanceScript(
         throw new Error(`Seedance Skill 输出结构不完整：${finalIssues.join('；')}`)
       }
       analysis = analysisFromWorkflow(workflowResult, catalog.map((entity) => entity.display_name))
+      const coverage = applyCueCoveragePatch(script, analysis)
+      analysis = coverage.analysis
+      workflowResult.coverage_audit = coverage.audit
     } catch (error) {
       console.error('Seedance 剧本拆分失败：', error)
       throw error instanceof Error
@@ -898,10 +1242,10 @@ export async function analyzeSeedanceScript(
       index: index + 1,
       title: String(item.title ?? `视频片段 ${index + 1}`).trim() || `视频片段 ${index + 1}`,
       description: String(item.description ?? '').trim(),
-      prompt: String(item.prompt ?? '').trim(),
+      prompt: cleanSeedanceVisiblePrompt(String(item.prompt ?? '').trim()),
       duration: Math.min(15, Math.max(4, Math.round(Number(item.duration ?? 5)))),
       aspect_ratio: '16:9',
-      resolution: '720p',
+      resolution: '480p',
       character_names: Array.isArray(item.character_names) ? item.character_names.map(String).filter(Boolean) : [],
       scene_names: Array.isArray(item.scene_names) ? item.scene_names.map(String).filter(Boolean) : [],
       prop_names: Array.isArray(item.prop_names) ? item.prop_names.map(String).filter(Boolean) : [],

@@ -268,7 +268,7 @@ async function generateSeedanceGlobalVideo(
     videoUrls: [],
     audioUrls,
     resolution: card.resolution,
-    ratio: 'adaptive',
+    ratio: card.aspect_ratio || '16:9',
     duration: String(card.duration),
     realPersonMode: config.runningHub.videoRealPersonMode,
     conversionSlots: ['all'],

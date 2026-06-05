@@ -45,7 +45,7 @@ export const config = {
     imageModel: process.env.RUNNINGHUB_IMAGE_MODEL ?? 'rh-image-x-official',
     pollIntervalMs: readNumber(process.env.RUNNINGHUB_POLL_INTERVAL_MS, 5000),
     resolveTimeoutMs: readNumber(process.env.RUNNINGHUB_RESOLVE_TIMEOUT_MS, 600000),
-    videoResolution: process.env.RUNNINGHUB_VIDEO_RESOLUTION ?? '720p',
+    videoResolution: process.env.RUNNINGHUB_VIDEO_RESOLUTION ?? '480p',
     videoGenerateAudio: process.env.RUNNINGHUB_VIDEO_GENERATE_AUDIO === 'true',
     videoRealPersonMode: process.env.RUNNINGHUB_VIDEO_REAL_PERSON_MODE === 'true',
   },

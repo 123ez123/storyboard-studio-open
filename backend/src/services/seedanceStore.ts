@@ -97,6 +97,21 @@ function sanitizeFileName(value: string, fallback: string) {
   return cleaned || fallback
 }
 
+function cleanVisibleSeedancePrompt(prompt: string) {
+  const withoutGuards = String(prompt ?? '')
+    .replace(/\n*【Seedance2\.0 最终生成守门规则】[\s\S]*$/u, '')
+    .replace(/\n*【星卡梦少女基础世界观补充】[\s\S]*$/u, '')
+    .replace(/\n*【通讯卡专项执行】[\s\S]*$/u, '')
+    .trim()
+  return withoutGuards
+    .replace(/角色对白（口型同步）：([^「\n]+?)（OS）/g, '旁白OS（画外音，不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）：([^「\n]+?)（VO）/g, '画外音VO（不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）([^「\n]+?)（OS）：/g, '旁白OS（画外音，不要求角色张嘴）：$1：')
+    .replace(/角色对白（口型同步）([^「\n]+?)（VO）：/g, '画外音VO（不要求角色张嘴）：$1：')
+    .replace(/角色对白（口型同步）([^「\n]+?)（OS）/g, '旁白OS（画外音，不要求角色张嘴）：$1')
+    .replace(/角色对白（口型同步）([^「\n]+?)（VO）/g, '画外音VO（不要求角色张嘴）：$1')
+}
+
 function normalizeReferenceFrames(frames: unknown): SeedanceReferenceFrame[] {
   if (!Array.isArray(frames)) return []
   return frames
@@ -140,7 +155,7 @@ function normalizeCard(card: Partial<SeedanceCard>, index: number): SeedanceCard
   const timestamp = nowIso()
   const resolution = card.resolution === '480p' || card.resolution === '720p' || card.resolution === '1080p' || card.resolution === '4k'
     ? card.resolution
-    : '720p'
+    : '480p'
   const aspectRatio = card.aspect_ratio === '16:9' || card.aspect_ratio === '9:16' || card.aspect_ratio === '1:1'
     ? card.aspect_ratio
     : '16:9'
@@ -149,7 +164,7 @@ function normalizeCard(card: Partial<SeedanceCard>, index: number): SeedanceCard
     index,
     title: String(card.title ?? `视频片段 ${index}`).trim() || `视频片段 ${index}`,
     description: String(card.description ?? '').trim(),
-    prompt: String(card.prompt ?? '').trim(),
+    prompt: cleanVisibleSeedancePrompt(String(card.prompt ?? '').trim()),
     duration: Math.min(15, Math.max(4, Math.round(Number(card.duration ?? 5)))),
     aspect_ratio: aspectRatio,
     resolution,
@@ -351,7 +366,7 @@ export async function createSeedanceCard(projectId: string, patch: Partial<Seeda
       description: '导演新增的视频片段',
       duration: 8,
       aspect_ratio: '16:9',
-      resolution: '720p',
+      resolution: '480p',
       status: 'draft',
       // 中文说明：新增卡片先给一个完整的 Seedance 六段式骨架，导演只需要补镜头内容。
       prompt: '【视觉风格】\n- 类型：三维动画风格，国产少儿奇幻冒险动画质感，明亮梦幻，魔法少女卡牌精灵冒险氛围。\n\n【资产引用】\n- @图片1 = 当前卡片资产卡槽中的主参考图\n\n【镜头列表】（共 1 个镜头，总时长 8 秒）\n镜头1（0–8秒） 中景 平视·固定镜头 — 参考 @图片1，描述主体动作、表情、运镜和场景连续性。\n        音效：环境音自然延续。\n\n【声音总设计】\n无背景音乐，以环境音、动作音、轻微魔法音效为主。\n\n【禁止项】\n禁止非剧情需要的文字、字幕、水印、Logo、角标；画面不新增剧情、不改变角色关系。\n\n【强制声明】\n无背景音乐，仅保留环境音与人声；画面仅包含剧情所需内容。',
