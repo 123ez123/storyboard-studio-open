@@ -44,6 +44,14 @@ interface SeedanceVideoPayload {
   seed?: number
 }
 
+interface ContinuityReferenceImage extends GenerateReferenceImage {
+  continuityAlias: string
+  continuityMode: string
+  continuityNote: string
+  sourceTitle: string
+  sourceTimeSeconds?: number
+}
+
 function imageMimeByExt(filename: string) {
   const ext = path.extname(filename).toLowerCase()
   if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg'
@@ -100,10 +108,14 @@ async function loadAssetImage(fileId: string): Promise<GenerateReferenceImage> {
   }
 }
 
-async function loadContinuityReferenceImages(projectId: string, card: SeedanceCard): Promise<GenerateReferenceImage[]> {
+function continuityAlias(mode: string, index: number) {
+  return mode === 'first_frame' ? `@首帧参考${index + 1}` : `@参考帧${index + 1}`
+}
+
+async function loadContinuityReferenceImages(projectId: string, card: SeedanceCard): Promise<ContinuityReferenceImage[]> {
   const frames = await loadSeedanceContinuityReferenceImages(projectId, card)
-  const images: GenerateReferenceImage[] = []
-  for (const item of frames) {
+  const images: ContinuityReferenceImage[] = []
+  for (const [index, item] of frames.entries()) {
     const normalized = await normalizeImage(item.buffer, item.mime, item.filename)
     images.push({
       id: item.reference.id,
@@ -113,6 +125,11 @@ async function loadContinuityReferenceImages(projectId: string, card: SeedanceCa
       filename: normalized.filename,
       buffer: normalized.buffer,
       data_url: `data:${normalized.mime};base64,${normalized.buffer.toString('base64')}`,
+      continuityAlias: continuityAlias(item.reference.mode, index),
+      continuityMode: item.reference.mode,
+      continuityNote: item.reference.note,
+      sourceTitle: item.sourceCard.title,
+      sourceTimeSeconds: item.frame.source_time_seconds,
     })
   }
   return images
@@ -247,20 +264,76 @@ function buildContinuityPrompt(card: SeedanceCard, existingPrompt = '') {
   return ['【连续性参考帧】', ...lines].join('\n')
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function shiftImageAliases(prompt: string, offset: number) {
+  if (offset <= 0) return prompt
+  return prompt.replace(/@Image\s*(\d+)/g, (_match, numberText: string) => `@Image ${Number(numberText) + offset}`)
+}
+
+function replaceContinuityAliases(prompt: string, aliasToImage: Map<string, number>) {
+  let next = prompt
+  for (const [alias, imageIndex] of aliasToImage.entries()) {
+    next = next.replace(new RegExp(escapeRegExp(alias), 'g'), `@Image ${imageIndex}`)
+  }
+  return next
+}
+
+function continuityReferenceLines(images: ContinuityReferenceImage[], aliasToImage: Map<string, number>) {
+  return images
+    .map((image) => {
+      const imageIndex = aliasToImage.get(image.continuityAlias)
+      if (!imageIndex) return ''
+      const timeText = image.sourceTimeSeconds === undefined ? '' : `，截取时间 ${image.sourceTimeSeconds.toFixed(2)}s`
+      if (image.continuityMode === 'first_frame') {
+        return `@Image ${imageIndex} = ${image.continuityAlias.replace('@', '')}，来自“${image.sourceTitle}”选定截图${timeText}；这是本段首帧参考图，视频第一帧必须严格贴近该图的构图、角色位置、镜头方向、光影和背景空间。`
+      }
+      return `@Image ${imageIndex} = ${image.continuityAlias.replace('@', '')}，来自“${image.sourceTitle}”选定截图${timeText}；用于保持${image.continuityMode === 'composition' ? '构图和空间关系' : '光影、色调和氛围'}连续。`
+    })
+    .filter(Boolean)
+}
+
+function orderSeedanceReferenceImages(
+  assetReferences: GenerateReferenceImage[],
+  continuityImages: ContinuityReferenceImage[]
+) {
+  const firstFrameImages = continuityImages.filter((image) => image.continuityMode === 'first_frame')
+  const otherContinuityImages = continuityImages.filter((image) => image.continuityMode !== 'first_frame')
+  return [...firstFrameImages, ...assetReferences, ...otherContinuityImages].slice(0, 9)
+}
+
+function isContinuityReferenceImage(image: GenerateReferenceImage | ContinuityReferenceImage): image is ContinuityReferenceImage {
+  return 'continuityAlias' in image
+}
+
 async function generateSeedanceGlobalVideo(
   card: SeedanceCard,
-  references: GenerateReferenceImage[],
+  assetReferences: GenerateReferenceImage[],
+  continuityImages: ContinuityReferenceImage[],
   audioFileIds: string[],
   signal: AbortSignal,
   reportProgress: TaskWorkerHandlerContext['reportProgress']
 ) {
+  const references = orderSeedanceReferenceImages(assetReferences, continuityImages)
+  const firstFrameOffset = references.filter((image) => 'continuityMode' in image && image.continuityMode === 'first_frame').length
+  const aliasToImage = new Map<string, number>()
+  for (const [index, image] of references.entries()) {
+    if (isContinuityReferenceImage(image)) aliasToImage.set(image.continuityAlias, index + 1)
+  }
   const uploaded = await uploadSeedanceReferences(references, signal, reportProgress)
   const uploadedAudio = await uploadSeedanceAudioReferences(audioFileIds, signal, reportProgress)
   const imageUrls = uploaded.map((item) => item.downloadUrl)
   const audioUrls = uploadedAudio.map((item) => item.downloadUrl)
-  const basePrompt = buildSeedanceReferencePrompt(card)
+  const basePrompt = shiftImageAliases(buildSeedanceReferencePrompt(card), firstFrameOffset)
+  const continuityLines = continuityReferenceLines(continuityImages, aliasToImage)
   const continuityPrompt = buildContinuityPrompt(card, basePrompt)
-  const prompt = [basePrompt, continuityPrompt].filter(Boolean).join('\n\n')
+  const prompt = replaceContinuityAliases([
+    continuityLines.length ? ['【连续性参考图】', ...continuityLines].join('\n') : '',
+    basePrompt,
+    continuityPrompt,
+  ].filter(Boolean).join('\n\n'), aliasToImage)
   await reportProgress(45, { stage: '正在提交 Seedance2.0 视频任务' })
   const submitted = await submitRunningHubTask(SEEDANCE_GLOBAL_ENDPOINT, {
     prompt,
@@ -363,13 +436,13 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
     const assetReferences = await Promise.all(selectedImageFileIds(card).map(loadAssetImage))
     const continuityImages = await loadContinuityReferenceImages(payload.projectId, card)
     const audioFileIds = selectedAudioFileIds(card)
-    const references = [...assetReferences, ...continuityImages].slice(0, 9)
+    const references = orderSeedanceReferenceImages(assetReferences, continuityImages)
     if (!assetReferences.length) throw new Error('请至少绑定一张资产库图片作为全局参考')
     await reportProgress(18, {
       stage: `准备上传 ${references.length} 张全局参考图${audioFileIds.length ? `和 ${audioFileIds.length} 个声音参考` : ''}`,
     })
     if (signal.aborted) throw new Error('TASK_CANCELLED')
-    const result = await generateSeedanceGlobalVideo(card, references, audioFileIds, signal, reportProgress)
+    const result = await generateSeedanceGlobalVideo(card, assetReferences, continuityImages, audioFileIds, signal, reportProgress)
     await reportProgress(82, { stage: '正在保存视频结果' })
     const size = inferVideoSize()
     const version = await saveSeedanceVideo(payload.projectId, payload.cardId, result.buffer, {

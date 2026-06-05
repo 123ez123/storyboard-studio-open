@@ -335,7 +335,7 @@
                   :ref="(el) => setPromptInputRef(card.id, el)"
                   v-model="card.prompt"
                   class="input min-h-[360px] pr-12 text-sm leading-relaxed"
-                  placeholder="Seedance2.0 提示词。输入 @ 选择资产图片，系统会自动插入 @图片1、@图片2..."
+                  placeholder="Seedance2.0 提示词。输入 @ 选择资产图片或已引用参考帧。"
                   @input="handlePromptInput(card)"
                   @keydown="handlePromptKeydown($event, card)"
                   @blur="handlePromptBlur"
@@ -359,19 +359,19 @@
               >
                 <button
                   v-for="option in mentionOptions"
-                  :key="option.file.id"
+                  :key="option.id"
                   type="button"
                   class="w-full grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-bg-elevated"
-                  @mousedown.prevent="insertAssetMention(card, option)"
-                  @click.prevent="insertAssetMention(card, option)"
+                  @mousedown.prevent="insertMention(card, option)"
+                  @click.prevent="insertMention(card, option)"
                 >
-                  <img :src="option.file.public_url" class="w-11 h-11 rounded-lg object-cover bg-bg-elevated border border-line" :alt="option.entity.display_name" />
+                  <img :src="option.public_url" class="w-11 h-11 rounded-lg object-cover bg-bg-elevated border border-line" :alt="option.title" />
                   <div class="min-w-0">
-                    <div class="text-sm text-ink-primary truncate">{{ nextImageAlias(card, option.file.id) }} · {{ option.entity.display_name }}</div>
-                    <div class="text-xs text-ink-muted truncate">{{ typeLabel(option.entity.type) }} · {{ option.file.display_name || option.file.original_name }}</div>
+                    <div class="text-sm text-ink-primary truncate">{{ option.alias }} · {{ option.title }}</div>
+                    <div class="text-xs text-ink-muted truncate">{{ option.subtitle }}</div>
                   </div>
                   <span
-                    v-if="card.asset_catalog_file_ids.includes(option.file.id)"
+                    v-if="option.kind === 'asset'"
                     class="rounded-full bg-success-bg px-2 py-0.5 text-[10px] text-success border border-success/25"
                   >
                     已加入
@@ -380,7 +380,7 @@
               </div>
 
               <div>
-                <p class="mb-2 text-xs text-ink-muted">提示词里的 @图片 对应资产</p>
+                <p class="mb-2 text-xs text-ink-muted">提示词里的 @图片 / @参考帧 对应关系</p>
                 <div class="flex flex-wrap gap-1.5">
                   <span
                     v-for="(fileId, index) in card.asset_catalog_file_ids"
@@ -389,7 +389,14 @@
                   >
                     @图片{{ index + 1 }} = {{ assetNameByFileId(fileId) }}
                   </span>
-                  <span v-if="!card.asset_catalog_file_ids.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图，系统会自动插入 @图片编号。</span>
+                  <span
+                    v-for="(reference, index) in card.continuity_references"
+                    :key="`continuity-map-${reference.id}`"
+                    class="rounded-full border border-warning/25 bg-warning-bg px-2 py-1 text-xs text-warning"
+                  >
+                    {{ continuityAlias(reference.mode, index) }} = {{ continuityReferenceSourceLabel(card, reference.id) }}
+                  </span>
+                  <span v-if="!card.asset_catalog_file_ids.length && !card.continuity_references.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
                 </div>
               </div>
 
@@ -657,14 +664,14 @@
                 ref="fullscreenPromptRef"
                 v-model="promptFullscreenCard.prompt"
                 class="input min-h-0 flex-1 resize-none text-sm leading-7"
-                placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片。"
+                placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片或已引用参考帧。"
                 @input="handlePromptInput(promptFullscreenCard)"
                 @keydown="handlePromptKeydown($event, promptFullscreenCard)"
                 @blur="handlePromptBlur"
                 @wheel.stop
               />
               <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                <span>@ 仍然只会选择当前卡片资产卡槽里已勾选的图片。</span>
+                <span>@ 会选择当前卡片已勾选的资产图片，以及本卡已引用的参考帧。</span>
                 <button class="btn-primary text-xs px-4 py-1.5" @click="closePromptFullscreen">完成</button>
               </div>
             </div>
@@ -883,6 +890,16 @@ const extractDisabledReason = computed(() => {
 })
 type SeedanceSlotType = 'character' | 'scene' | 'prop' | 'reference' | 'audio'
 type SeedanceSlotAsset = { entity: AssetCatalogEntity; file: AssetCatalogFile }
+type MentionOption = {
+  id: string
+  kind: 'asset' | 'continuity'
+  alias: string
+  title: string
+  subtitle: string
+  public_url: string
+  file?: AssetCatalogFile
+  entity?: AssetCatalogEntity
+}
 
 const imageAssets = computed<SeedanceSlotAsset[]>(() => catalog.value
   .filter((entity) => ['character', 'scene', 'prop', 'reference'].includes(entity.type))
@@ -938,12 +955,42 @@ const mentionOptions = computed(() => {
   const card = cards.value.find((item) => item.id === mentionState.cardId)
   if (!card) return []
   const query = mentionState.query.trim().toLowerCase()
-  // 中文说明：和分镜精修页一致，@ 只引用“当前卡片资产卡槽”里的图片，避免误用全局资产库。
-  const source = card.asset_catalog_file_ids
+  // 中文说明：@ 候选包含当前卡片已勾选资产，以及本卡已经引用的连续性截图。
+  const assetOptions: MentionOption[] = card.asset_catalog_file_ids
     .map((fileId) => imageAssets.value.find((asset) => asset.file.id === fileId))
-    .filter(Boolean) as Array<{ entity: AssetCatalogEntity; file: AssetCatalogFile }>
+    .filter(Boolean)
+    .map((asset) => {
+      const item = asset as SeedanceSlotAsset
+      return {
+        id: `asset:${item.file.id}`,
+        kind: 'asset',
+        alias: nextImageAlias(card, item.file.id),
+        title: item.entity.display_name,
+        subtitle: `${typeLabel(item.entity.type)} · ${item.file.display_name || item.file.original_name}`,
+        public_url: item.file.public_url ?? '',
+        file: item.file,
+        entity: item.entity,
+      }
+    })
+  const continuityOptions = card.continuity_references
+    .map((reference, index) => {
+      const frame = continuityReferenceFrame(card, reference.id)
+      const source = cards.value.find((item) => item.id === reference.source_card_id)
+      if (!frame?.public_url) return null
+      const alias = continuityAlias(reference.mode, index)
+      return {
+        id: `continuity:${reference.id}`,
+        kind: 'continuity' as const,
+        alias,
+        title: alias.replace('@', ''),
+        subtitle: `${source?.title ?? '上一段'} · ${reference.mode === 'first_frame' ? '首帧参考' : '连续性参考'}${frame.source_time_seconds !== undefined ? ` · ${frame.source_time_seconds.toFixed(2)}s` : ''}`,
+        public_url: frame.public_url,
+      }
+    })
+    .filter(Boolean) as MentionOption[]
+  const source = [...continuityOptions, ...assetOptions]
   return (query
-    ? source.filter((asset) => `${asset.entity.display_name} ${asset.file.display_name} ${asset.file.original_name}`.toLowerCase().includes(query))
+    ? source.filter((option) => `${option.alias} ${option.title} ${option.subtitle}`.toLowerCase().includes(query))
     : source
   ).slice(0, 30)
 })
@@ -1055,6 +1102,19 @@ function nextImageAlias(card: SeedanceCard, fileId?: string) {
   const existingIndex = fileId ? card.asset_catalog_file_ids.indexOf(fileId) : -1
   const index = existingIndex >= 0 ? existingIndex : card.asset_catalog_file_ids.length
   return `@图片${index + 1}`
+}
+
+function continuityAlias(mode: SeedanceContinuityReferenceMode, index: number) {
+  return mode === 'first_frame' ? `@首帧参考${index + 1}` : `@参考帧${index + 1}`
+}
+
+function continuityReferenceSourceLabel(card: SeedanceCard, referenceId: string) {
+  const reference = card.continuity_references.find((item) => item.id === referenceId)
+  if (!reference) return '参考帧'
+  const source = cards.value.find((item) => item.id === reference.source_card_id)
+  const frame = source?.reference_frames.find((item) => item.id === reference.frame_id)
+  const timeText = frame?.source_time_seconds === undefined ? '' : ` ${frame.source_time_seconds.toFixed(2)}s`
+  return `${source?.title ?? '上一段'}${timeText}`
 }
 
 function selectedPreview(card: SeedanceCard) {
@@ -1252,7 +1312,7 @@ function handlePromptKeydown(event: KeyboardEvent, card: SeedanceCard) {
   }
   if (event.key === 'Enter' && mentionOptions.value[0]) {
     event.preventDefault()
-    insertAssetMention(card, mentionOptions.value[0])
+    insertMention(card, mentionOptions.value[0])
   }
 }
 
@@ -1262,12 +1322,12 @@ function handlePromptBlur() {
   }, 120)
 }
 
-function insertAssetMention(card: SeedanceCard, option: { entity: AssetCatalogEntity; file: AssetCatalogFile }) {
+function insertMention(card: SeedanceCard, option: MentionOption) {
   const el = getPromptInputElement(card.id)
   const cursor = el?.selectionStart ?? card.prompt.length
   const start = mentionState.start >= 0 ? mentionState.start : cursor
-  if (!card.asset_catalog_file_ids.includes(option.file.id)) return
-  const alias = nextImageAlias(card, option.file.id)
+  if (option.kind === 'asset' && (!option.file || !card.asset_catalog_file_ids.includes(option.file.id))) return
+  const alias = option.alias
   const before = card.prompt.slice(0, start)
   const after = card.prompt.slice(cursor)
   const separator = after.startsWith(' ') || after.startsWith('\n') || after.length === 0 ? '' : ' '

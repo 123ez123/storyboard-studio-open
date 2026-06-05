@@ -3,7 +3,7 @@ import path from 'path'
 import OpenAI from 'openai'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
-import { listAssetEntities, type AssetEntityDetail } from './assetCatalogDb.js'
+import { getAssetEntity, getAssetFile, listAssetEntities, type AssetEntityDetail } from './assetCatalogDb.js'
 import type { SeedanceAssetBinding, SeedanceBoard, SeedanceCard } from '../types/index.js'
 
 const client = new OpenAI({
@@ -455,20 +455,45 @@ function hasCommunicationCard(prompt: string) {
   return /通讯卡|通讯器|卡片|消息|输入|发送|阅读|OS/.test(prompt)
 }
 
+function extractSeedanceReferenceRule(text: string | undefined) {
+  const value = text?.trim()
+  if (!value) return ''
+  const markerMatch = value.match(/【Seedance参考规则】([\s\S]*?)(?=\n【|$)/u)
+  if (!markerMatch?.[1]) return ''
+  return markerMatch[1]
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/^[-*•\d.、\s]+/u, '').trim())
+    .filter(Boolean)
+    .join('；')
+}
+
+function assetReferenceRule(binding: SeedanceAssetBinding) {
+  const entity = getAssetEntity(binding.entity_id)
+  const file = getAssetFile(binding.file_id)
+  const explicitRule = [
+    extractSeedanceReferenceRule(entity?.description),
+    extractSeedanceReferenceRule(file?.note),
+  ].filter(Boolean).join('；')
+  if (explicitRule) return explicitRule
+  return ''
+}
+
 function buildAssetReferenceLine(binding: SeedanceAssetBinding, index: number) {
+  const rule = assetReferenceRule(binding)
+  const ruleText = rule ? ` 资产参考规则：${rule}` : ''
   if (binding.type === 'character') {
-    return `@Image ${index + 1} 作为“${binding.name}”的人物形象参考：锁定角色身份、发型、服装、身体比例、外轮廓轻微灵力发光，不改变角色设计。`
+    return `@Image ${index + 1} 作为“${binding.name}”的人物形象参考：锁定角色身份、发型、服装、身体比例、外轮廓轻微灵力发光，不改变角色设计。${ruleText}`
   }
   if (binding.type === 'scene') {
-    return `@Image ${index + 1} 作为“${binding.name}”的场景空间参考：锁定空间布局、主要陈设、背景光影和光源方向，生成视频时背景不得漂移、变老、换地点。`
+    return `@Image ${index + 1} 作为“${binding.name}”的场景空间参考：锁定空间布局、主要陈设、背景光影和光源方向，生成视频时背景不得漂移、变老、换地点。${ruleText}`
   }
   if (binding.type === 'reference') {
-    return `@Image ${index + 1} 作为“${binding.name}”的参考图/关键帧：只参考画面连续性、构图、光影或首帧关系，不新增无关背景。`
+    return `@Image ${index + 1} 作为“${binding.name}”的参考图/关键帧：只参考画面连续性、构图、光影或首帧关系，不新增无关背景。${ruleText}`
   }
   const cardRule = binding.name.includes('通讯卡')
     ? '；生成时必须表现为悬浮在角色单手前方的手掌大小魔法卡片，不手持、不双手捧、不贴胸、不显示任何文字'
     : ''
-  return `@Image ${index + 1} 作为“${binding.name}”的道具外观参考：锁定外形、比例和材质，不改变用途${cardRule}。`
+  return `@Image ${index + 1} 作为“${binding.name}”的道具外观参考：锁定外形、比例和材质，不改变用途${cardRule}。${ruleText}`
 }
 
 function normalizeCommunicationCardPrompt(prompt: string) {

@@ -87,6 +87,26 @@
           </div>
 
           <div v-else class="space-y-5">
+            <div class="rounded-lg border border-line p-4">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <h4 class="font-medium text-ink-primary">{{ selectedEntity.display_name }}</h4>
+                  <p class="mt-1 text-xs text-ink-muted">{{ typeLabel(selectedEntity.type) }}</p>
+                </div>
+                <button class="btn-secondary text-xs px-3 py-1.5 shrink-0" @click="openEditEntity(selectedEntity)">编辑资料</button>
+              </div>
+              <div class="mt-3 space-y-3 text-sm">
+                <div>
+                  <div class="text-xs text-ink-muted mb-1">资产描述</div>
+                  <p class="text-ink-secondary whitespace-pre-wrap">{{ selectedBaseDescription || '暂无描述' }}</p>
+                </div>
+                <div>
+                  <div class="text-xs text-ink-muted mb-1">Seedance参考规则</div>
+                  <p class="text-ink-secondary whitespace-pre-wrap">{{ selectedSeedanceRule || '未填写，生成时不会额外追加场景布局说明。' }}</p>
+                </div>
+              </div>
+            </div>
+
             <!-- 美术查看资产时最先关心图片/文件是否正确，所以文件版本放在详情顶部。 -->
             <div
               class="rounded-lg border p-4 transition-colors"
@@ -210,7 +230,20 @@
             </div>
             <div>
               <label class="label">描述</label>
-              <textarea v-model="entityForm.description" class="input min-h-[88px]" placeholder="简单说明资产用途、状态或注意事项" />
+              <textarea
+                v-model="entityForm.description"
+                class="input min-h-[88px]"
+                placeholder="简单说明资产用途、状态或注意事项。"
+              />
+            </div>
+            <div>
+              <label class="label">Seedance参考规则</label>
+              <textarea
+                v-model="entityForm.seedance_reference_rule"
+                class="input min-h-[92px]"
+                placeholder="例如：上图是鸟瞰布局，只看整体空间；下图是表演区域。或：左图是全景空间，右图是角色表演区。"
+              />
+              <p class="mt-1 text-xs text-ink-muted">生成 Seedance 预览/视频时会自动追加到对应资产的参考说明里。</p>
             </div>
           </div>
           <div v-if="dialogError" class="mt-3 text-xs text-danger">{{ dialogError }}</div>
@@ -342,7 +375,11 @@
             </div>
             <div>
               <label class="label">备注</label>
-              <textarea v-model="uploadForm.note" class="input min-h-[76px]" placeholder="例如：正面参考图 / 破坏后版本 / 第一次提交" />
+              <textarea
+                v-model="uploadForm.note"
+                class="input min-h-[76px]"
+                placeholder="例如：正面参考图 / 破坏后版本 / 局部细节。"
+              />
             </div>
           </div>
           <div v-if="dialogError" class="mt-3 text-xs text-danger">{{ dialogError }}</div>
@@ -414,6 +451,7 @@ const entityForm = reactive({
   type: 'character' as AssetCatalogType,
   display_name: '',
   description: '',
+  seedance_reference_rule: '',
 })
 
 const aliasForm = reactive({
@@ -435,6 +473,9 @@ const uploadForm = reactive({
 })
 
 const selectedEntity = computed(() => entities.value.find((entity) => entity.id === selectedEntityId.value) ?? entities.value[0] ?? null)
+const selectedDescriptionParts = computed(() => splitSeedanceReferenceRule(selectedEntity.value?.description ?? ''))
+const selectedBaseDescription = computed(() => selectedDescriptionParts.value.description)
+const selectedSeedanceRule = computed(() => selectedDescriptionParts.value.seedance_reference_rule)
 
 watch(selectedType, async () => {
   selectedEntityId.value = ''
@@ -444,6 +485,22 @@ watch(selectedType, async () => {
 watch(selectedEntity, (entity) => {
   if (entity && selectedEntityId.value !== entity.id) selectedEntityId.value = entity.id
 })
+
+function splitSeedanceReferenceRule(value: string) {
+  const markerPattern = /(?:\n\s*)?【Seedance参考规则】([\s\S]*?)(?=\n【|$)/u
+  const match = value.match(markerPattern)
+  return {
+    description: value.replace(markerPattern, '').trim(),
+    seedance_reference_rule: match?.[1]?.trim() ?? '',
+  }
+}
+
+function joinSeedanceReferenceRule(description: string, rule: string) {
+  const base = description.trim()
+  const normalizedRule = rule.trim()
+  if (!normalizedRule) return base
+  return [base, `【Seedance参考规则】${normalizedRule}`].filter(Boolean).join('\n')
+}
 
 function typeLabel(type: AssetCatalogType) {
   return assetTypes.find((item) => item.value === type)?.label ?? type
@@ -489,6 +546,7 @@ function openCreateEntity() {
   entityForm.type = selectedType.value
   entityForm.display_name = ''
   entityForm.description = ''
+  entityForm.seedance_reference_rule = ''
   dialogError.value = ''
   entityDialogOpen.value = true
 }
@@ -499,7 +557,9 @@ function openEditEntity(entity = selectedEntity.value) {
   editingEntity.value = entity
   entityForm.type = entity.type
   entityForm.display_name = entity.display_name
-  entityForm.description = entity.description
+  const descriptionParts = splitSeedanceReferenceRule(entity.description)
+  entityForm.description = descriptionParts.description
+  entityForm.seedance_reference_rule = descriptionParts.seedance_reference_rule
   dialogError.value = ''
   entityDialogOpen.value = true
 }
@@ -522,12 +582,12 @@ async function saveEntity() {
       ? await assetCatalogApi.updateEntity(editingEntity.value.id, {
           type: entityForm.type,
           display_name: entityForm.display_name.trim(),
-          description: entityForm.description.trim(),
+          description: joinSeedanceReferenceRule(entityForm.description, entityForm.seedance_reference_rule),
         })
       : await assetCatalogApi.createEntity({
           type: entityForm.type,
           display_name: entityForm.display_name.trim(),
-          description: entityForm.description.trim(),
+          description: joinSeedanceReferenceRule(entityForm.description, entityForm.seedance_reference_rule),
         })
     selectedType.value = saved.type
     await loadEntities()
