@@ -144,6 +144,24 @@ function normalizeContinuityReferences(references: unknown): SeedanceContinuityR
     }))
 }
 
+function seedanceCardDraftFromSource(source: SeedanceCard | undefined): Partial<SeedanceCard> {
+  if (!source) return {}
+  return {
+    title: `${source.title || `SEQ${String(source.index).padStart(2, '0')}`} 复制`,
+    description: source.description,
+    duration: source.duration,
+    aspect_ratio: source.aspect_ratio,
+    resolution: source.resolution,
+    prompt: source.prompt,
+    character_names: [...source.character_names],
+    scene_names: [...source.scene_names],
+    prop_names: [...source.prop_names],
+    asset_catalog_file_ids: [...source.asset_catalog_file_ids],
+    asset_bindings: source.asset_bindings.map((binding) => ({ ...binding })),
+    continuity_references: source.continuity_references.map((reference) => ({ ...reference })),
+  }
+}
+
 async function videoBaseName(projectId: string, card: SeedanceCard, versionNumber: number) {
   const project = await readProject(projectId).catch(() => null)
   const projectName = sanitizeFileName(project?.title ?? projectId, projectId)
@@ -360,6 +378,9 @@ export async function createSeedanceCard(projectId: string, patch: Partial<Seeda
     const insertIndex = insertAfterIndex >= 0 ? insertAfterIndex + 1 : board.cards.length
     const index = insertIndex + 1
     const sequenceId = `SEQ${String(index).padStart(2, '0')}`
+    const sourceCard = insertAfterIndex >= 0
+      ? board.cards[insertAfterIndex]
+      : board.cards[board.cards.length - 1]
     const card = normalizeCard({
       id: `seedance_${nanoid(10)}`,
       title: sequenceId,
@@ -367,10 +388,19 @@ export async function createSeedanceCard(projectId: string, patch: Partial<Seeda
       duration: 8,
       aspect_ratio: '16:9',
       resolution: '480p',
-      status: 'draft',
       // 中文说明：新增卡片先给一个完整的 Seedance 六段式骨架，导演只需要补镜头内容。
       prompt: '【视觉风格】\n- 类型：三维动画风格，国产少儿奇幻冒险动画质感，明亮梦幻，魔法少女卡牌精灵冒险氛围。\n\n【资产引用】\n- @图片1 = 当前卡片资产卡槽中的主参考图\n\n【镜头列表】（共 1 个镜头，总时长 8 秒）\n镜头1（0–8秒） 中景 平视·固定镜头 — 参考 @图片1，描述主体动作、表情、运镜和场景连续性。\n        音效：环境音自然延续。\n\n【声音总设计】\n无背景音乐，以环境音、动作音、轻微魔法音效为主。\n\n【禁止项】\n禁止非剧情需要的文字、字幕、水印、Logo、角标；画面不新增剧情、不改变角色关系。\n\n【强制声明】\n无背景音乐，仅保留环境音与人声；画面仅包含剧情所需内容。',
+      // 中文说明：导演插入新卡片时优先复制左侧卡片的生产参数和资产绑定，只清空生成结果，方便在连续镜头上微调。
+      ...seedanceCardDraftFromSource(sourceCard),
       ...patch,
+      status: 'draft',
+      task_id: undefined,
+      error: undefined,
+      preview_versions: [],
+      video_versions: [],
+      selected_preview_version: undefined,
+      selected_video_version: undefined,
+      reference_frames: [],
     }, index)
     const cards = [...board.cards]
     cards.splice(insertIndex, 0, card)

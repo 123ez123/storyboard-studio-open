@@ -13,6 +13,9 @@
           <button class="btn-secondary text-sm" :disabled="extracting || !project?.script?.trim()" @click="extractBoard">
             {{ extracting ? '拆分中...' : '生成九宫格草稿' }}
           </button>
+          <button class="btn-secondary text-sm" :disabled="derivingFromSeedance" @click="extractFromSeedance">
+            {{ derivingFromSeedance ? '转换中...' : '从 Seedance 生成九宫格草稿' }}
+          </button>
           <button class="btn-primary text-sm" :disabled="batchGenerating || !board.groups.length" @click="generateBatch">
             {{ batchGenerating ? '提交中...' : '批量生成九宫格' }}
           </button>
@@ -194,6 +197,7 @@ const board = ref<NineGridBoard>({
 })
 const loading = ref(false)
 const extracting = ref(false)
+const derivingFromSeedance = ref(false)
 const batchGenerating = ref(false)
 const error = ref('')
 const previewImage = ref<{ url: string; title: string } | null>(null)
@@ -268,6 +272,18 @@ async function extractBoard() {
     error.value = err instanceof Error ? err.message : '生成九宫格草稿失败'
   } finally {
     extracting.value = false
+  }
+}
+
+async function extractFromSeedance() {
+  derivingFromSeedance.value = true
+  error.value = ''
+  try {
+    board.value = await nineGridApi.fromSeedance(props.id)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '从 Seedance 生成九宫格草稿失败'
+  } finally {
+    derivingFromSeedance.value = false
   }
 }
 

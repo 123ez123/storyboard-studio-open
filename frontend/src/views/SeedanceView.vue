@@ -15,10 +15,10 @@
           v-if="canOperateSeedance"
           class="btn-secondary text-xs px-3 py-1.5"
           :disabled="creatingCard || loading"
-          title="手动新增一张 Seedance 视频卡片"
+          title="复制最后一张 Seedance 视频卡片并追加"
           @click="addCard()"
         >
-          {{ creatingCard ? '新增中...' : '新增卡片' }}
+          {{ creatingCard ? '复制中...' : '复制新增卡片' }}
         </button>
         <button
           v-if="canOperateSeedance"
@@ -595,7 +595,7 @@
             v-if="!immersiveMode && canOperateSeedance"
             class="absolute -right-3 top-24 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-brand-500 bg-bg-panel text-brand-400 opacity-0 shadow-sm transition-all duration-150 hover:bg-brand-500 hover:text-white hover:shadow-glow-sm group-hover/seedance-card:opacity-100"
             :disabled="creatingCard"
-            title="在此之后插入视频卡片"
+            title="复制当前卡片并插入到后面"
             @click="addCard(card.id)"
           >
             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1424,7 +1424,9 @@ async function addCard(afterCardId?: string) {
       board.value.cards = board.value.cards.map((item, itemIndex) => ({ ...item, index: itemIndex + 1 }))
     }
     editingCardId.value = card.id
-    message.value = '已新增一张 Seedance 视频卡片，可以在编辑里补提示词和资产。'
+    message.value = afterCardId
+      ? '已复制当前 Seedance 视频卡片，可以直接微调新卡片。'
+      : '已复制最后一张 Seedance 视频卡片，可以直接微调新卡片。'
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '新增视频卡片失败'
   } finally {

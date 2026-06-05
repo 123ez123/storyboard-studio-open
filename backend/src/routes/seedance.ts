@@ -65,7 +65,7 @@ async function readBoardWithFreshBindings(projectId: string) {
 }
 
 function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
-  return {
+  const patch: Partial<SeedanceCard> = {
     title: body.title,
     description: body.description,
     prompt: body.prompt,
@@ -80,6 +80,9 @@ function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
     resolution: body.resolution,
     aspect_ratio: body.aspect_ratio,
   }
+  return Object.fromEntries(
+    Object.entries(patch).filter(([, value]) => value !== undefined)
+  ) as Partial<SeedanceCard>
 }
 
 function normalizeContinuityMode(value: unknown): SeedanceContinuityReferenceMode {

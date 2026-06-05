@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { requireAuthUser } from '../services/authRequest.js'
 import { requireAdmin } from '../services/shotLockGuard.js'
 import { readProject } from '../services/fileSystem.js'
-import { analyzeNineGridScript, bindNineGridAssets } from '../services/nineGridParser.js'
+import { analyzeNineGridFromSeedance, analyzeNineGridScript, bindNineGridAssets } from '../services/nineGridParser.js'
 import { readNineGridBoard, updateNineGridGroup, writeNineGridBoard } from '../services/nineGridStore.js'
 import { enqueueTask } from '../queue/queue.js'
 import { broadcast } from '../services/sse.js'
@@ -104,6 +104,38 @@ export async function nineGridRoutes(fastify: FastifyInstance) {
       })
       broadcast('nine-grid:updated', { project_id: project.id })
       return board
+    }
+  )
+
+  fastify.post<{ Params: { id: string } }>(
+    '/projects/:id/nine-grid/from-seedance',
+    async (request, reply) => {
+      const admin = requireAdmin(request, reply)
+      if (!admin) return reply
+      const project = await readProject(request.params.id)
+      try {
+        const board = await analyzeNineGridFromSeedance(project.id)
+        await writeNineGridBoard(board)
+        recordSystemLog({
+          request,
+          user: admin,
+          level: 'info',
+          category: 'generation',
+          action: 'derive_nine_grid_from_seedance',
+          result: 'success',
+          project_id: project.id,
+          message: '从 Seedance 分镜生成九宫格草稿成功',
+          cn_message: `${admin.name} 从 Seedance 分镜生成了 ${board.groups.length} 组彩色3D九宫格草稿。`,
+        })
+        broadcast('nine-grid:updated', { project_id: project.id })
+        return board
+      } catch (error) {
+        const code = error instanceof Error ? error.message : 'SEEDANCE_TO_NINE_GRID_FAILED'
+        const messages: Record<string, string> = {
+          SEEDANCE_BOARD_REQUIRED: '当前项目还没有 Seedance 分镜结果，请先在 Seedance 视频面板完成分析拆分。',
+        }
+        return reply.code(400).send({ error: code, message: messages[code] ?? '从 Seedance 生成九宫格草稿失败' })
+      }
     }
   )
 

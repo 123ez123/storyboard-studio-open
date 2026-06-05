@@ -16,6 +16,9 @@ export const nineGridApi = {
   extract: (projectId: string, script?: string) =>
     client.post<NineGridBoard>(`/projects/${projectId}/nine-grid/extract`, { script }).then((r) => r.data),
 
+  fromSeedance: (projectId: string) =>
+    client.post<NineGridBoard>(`/projects/${projectId}/nine-grid/from-seedance`).then((r) => r.data),
+
   updateGroup: (projectId: string, groupId: string, data: Partial<Pick<NineGridGroup, 'title' | 'story_function' | 'emotion_arc' | 'grid_prompt' | 'cells'>>) =>
     client.patch<{ group: NineGridGroup }>(`/projects/${projectId}/nine-grid/groups/${groupId}`, data).then((r) => r.data.group),
 
