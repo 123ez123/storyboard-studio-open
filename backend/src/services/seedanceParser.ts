@@ -38,6 +38,7 @@ const PROJECT_SEEDANCE_WORKFLOW_RULES = [
   '6. 资产引用规则：@图片 角色只作为角色外观、服装、比例和身份参考；@图片 场景只作为空间布局、背景光影和陈设参考；@图片 道具只作为外形比例参考。不得因为资产图重新设计剧情、背景或角色关系。',
   '7. 所有对白、旁白 OS、音效必须进入【镜头列表】对应时间段和【声音总设计】；对白写“角色对白（口型同步）”，内心信息或通讯消息写“旁白OS（不要求角色张嘴）”。',
   '8. 剧本中任何屏幕文字、输入栏文字、收到的消息内容，因为画面禁止可读文字，必须完整转写为旁白OS或画外音VO，不能省略、概括或吞掉。画面只表现角色看到消息后的表情和动作。',
+  '9. 每条对白、旁白OS、画外音VO 都必须写清说话人，格式如“角色对白（口型同步）：冰麒麟「……」”“画外音VO（不要求角色张嘴）：桃子「……」”；不能只写 cue 编号或省略说话人。',
   '',
   COMMUNICATION_CARD_WORLD_RULES,
 ].join('\n')
@@ -157,6 +158,12 @@ function normalizeCueText(value: string | undefined) {
     .trim()
 }
 
+function normalizeRoleName(value: string | undefined) {
+  return normalizeName(value)
+    .replace(/(?:精灵|花神)$/u, '')
+    .trim()
+}
+
 function isSpeakerLine(line: string) {
   if (!line || line.startsWith('△')) return false
   if (/^(人物|地点|时间|场景|切|片头|第.+集|\d+\s*)[:：]?/.test(line)) return false
@@ -249,7 +256,12 @@ function cardPromptText(card: SeedanceAnalysisCard) {
 function cueCovered(cue: ScriptCue, cards: SeedanceAnalysisCard[]) {
   const needle = normalizeCueText(cue.text)
   if (!needle) return true
-  return cards.some((card) => cardPromptText(card).includes(needle))
+  return cards.some((card) => {
+    const text = cardPromptText(card)
+    if (!text.includes(needle)) return false
+    if (!cue.speaker || cue.type === 'message') return true
+    return text.includes(normalizeCueText(cue.speaker))
+  })
 }
 
 function cueAudioLine(cue: ScriptCue) {
@@ -261,8 +273,12 @@ function cueAudioLine(cue: ScriptCue) {
 
 function chooseCueCardIndex(cue: ScriptCue, scriptLength: number, cards: SeedanceAnalysisCard[]) {
   const needle = normalizeCueText(cue.text)
+  if (needle.length >= 4) {
+    const found = cards.findIndex((card) => cardPromptText(card).includes(needle))
+    if (found >= 0) return found
+  }
   const baseNeedle = normalizeCueText(cue.text.replace(/[（(].*$/, ''))
-  if (baseNeedle.length >= 2 && baseNeedle.length <= 8) {
+  if (baseNeedle.length >= 4 && baseNeedle.length <= 8) {
     const found = cards.findIndex((card) => cardPromptText(card).includes(baseNeedle))
     if (found >= 0) return found
   }
@@ -317,6 +333,13 @@ function entityNames(entity: AssetEntityDetail) {
   ].map(normalizeName).filter(Boolean)
 }
 
+function entityExplicitNames(entity: AssetEntityDetail) {
+  return [
+    entity.display_name,
+    ...entity.aliases.map((alias) => alias.alias),
+  ].flatMap((name) => [normalizeName(name), normalizeRoleName(name)]).filter(Boolean)
+}
+
 function extractAssetMentions(prompt: string) {
   const mentions = new Set<string>()
   const regex = /@([\p{L}\p{N}_\-·]+(?:[\p{L}\p{N}_\-·]*)?)/gu
@@ -326,6 +349,43 @@ function extractAssetMentions(prompt: string) {
     if (value && !value.toLowerCase().startsWith('image') && !/^图片\d+$/u.test(value)) mentions.add(value)
   }
   return Array.from(mentions)
+}
+
+function textBeforeFirstQuote(value: string) {
+  const quoteCodes = new Set([0x300c, 0x300d, 0x201c, 0x201d, 0x22])
+  const chars = Array.from(value)
+  const index = chars.findIndex((char) => quoteCodes.has(char.codePointAt(0) ?? 0))
+  return index >= 0 ? value.slice(0, index) : value
+}
+
+function hasQuoteContent(value: string) {
+  return Array.from(value).some((char) => {
+    const code = char.codePointAt(0)
+    return code === 0x300c || code === 0x201c || code === 0x22
+  })
+}
+
+function extractAudioSpeakers(prompt: string, availableNames: string[]) {
+  const speakers = new Set<string>()
+  const sortedNames = availableNames
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+  let hasAmbiguousCue = false
+
+  for (const rawLine of String(prompt ?? '').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!/角色对白|旁白OS|画外音VO|内心独白|的声音/.test(line)) continue
+    const speakerZone = textBeforeFirstQuote(line)
+    const beforeCount = speakers.size
+    for (const name of sortedNames) {
+      if (speakerZone.includes(name)) speakers.add(name)
+    }
+    if (/角色对白|旁白OS|画外音VO/.test(line) && hasQuoteContent(line) && speakers.size === beforeCount) {
+      hasAmbiguousCue = true
+    }
+  }
+
+  return { speakers: Array.from(speakers), hasAmbiguousCue }
 }
 
 function contextText(card: Pick<SeedanceCard, 'title' | 'description' | 'prompt' | 'character_names' | 'scene_names' | 'prop_names'>) {
@@ -339,15 +399,29 @@ function contextText(card: Pick<SeedanceCard, 'title' | 'description' | 'prompt'
   ].join(' '))
 }
 
-function scoreEntity(entity: AssetEntityDetail, context: string, explicitNames: string[]) {
-  const explicit = explicitNames.map(normalizeName).filter(Boolean)
+function scoreEntity(entity: AssetEntityDetail, context: string, explicitNames: string[], allowContextMatch = true) {
+  const explicit = explicitNames.flatMap((name) => [normalizeName(name), normalizeRoleName(name)]).filter(Boolean)
   let score = 0
-  for (const name of entityNames(entity)) {
+  for (const name of entityExplicitNames(entity)) {
     if (!name || name.length < 2) continue
     if (explicit.some((item) => item === name || item.includes(name) || name.includes(item))) score = Math.max(score, 100)
-    else if (context.includes(name)) score = Math.max(score, 72)
+  }
+  if (allowContextMatch) {
+    for (const name of entityNames(entity)) {
+      if (!name || name.length < 2) continue
+      else if (context.includes(name)) score = Math.max(score, 72)
+    }
   }
   return score
+}
+
+function scoreAudioEntity(entity: AssetEntityDetail, speakerNames: string[]) {
+  const explicit = speakerNames.map(normalizeName).filter(Boolean)
+  for (const name of entityNames(entity)) {
+    if (!name || name.length < 2) continue
+    if (explicit.some((item) => item === name || item.includes(name) || name.includes(item))) return 100
+  }
+  return 0
 }
 
 function preferredImageFile(entity: AssetEntityDetail) {
@@ -476,18 +550,30 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
   const catalog = listAssetEntities({ includeArchived: false })
   const context = contextText(card)
   const mentionNames = extractAssetMentions(card.prompt)
+  const audioNames = catalog.filter((entity) => entity.type === 'audio').map((entity) => entity.display_name)
+  const audioSpeakers = extractAudioSpeakers(card.prompt, audioNames)
+  const audioBindingNames = Array.from(new Set([
+    ...audioSpeakers.speakers,
+    ...(audioSpeakers.speakers.length && !audioSpeakers.hasAmbiguousCue ? [] : card.character_names),
+  ]))
+  const desiredAudioNames = new Set(audioBindingNames.map(normalizeName).filter(Boolean))
   const groups: Array<{ type: 'character' | 'scene' | 'prop' | 'audio'; names: string[] }> = [
     { type: 'character', names: [...card.character_names, ...mentionNames] },
     { type: 'scene', names: [...card.scene_names, ...mentionNames] },
     { type: 'prop', names: [...card.prop_names, ...mentionNames] },
-    { type: 'audio', names: [...card.character_names, ...mentionNames] },
+    { type: 'audio', names: audioBindingNames },
   ]
   const bindings: SeedanceAssetBinding[] = []
 
   for (const group of groups) {
     const matches = catalog
       .filter((entity) => entity.type === group.type)
-      .map((entity) => ({ entity, score: scoreEntity(entity, context, group.names) }))
+      .map((entity) => ({
+        entity,
+        score: group.type === 'audio'
+          ? scoreAudioEntity(entity, group.names)
+          : scoreEntity(entity, context, group.names, group.type !== 'character'),
+      }))
       .filter((item) => item.score >= 72)
       .sort((a, b) => b.score - a.score)
       .slice(0, group.type === 'character' ? 5 : 3)
@@ -500,11 +586,16 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
     }
   }
 
-  const existingIds = new Set(card.asset_catalog_file_ids)
+  const existingIds = new Set(card.asset_catalog_file_ids.filter((fileId) => {
+    const entity = catalog.find((candidate) => candidate.files.some((file) => file.id === fileId))
+    if (entity?.type !== 'audio') return true
+    return desiredAudioNames.has(normalizeName(entity.display_name))
+  }))
   for (const fileId of card.asset_catalog_file_ids) {
     const entity = catalog.find((candidate) => candidate.files.some((file) => file.id === fileId))
     const file = entity?.files.find((candidate) => candidate.id === fileId)
     if (!entity || !file || entity.type === 'costume' || entity.type === 'effect' || entity.type === 'video') continue
+    if (entity.type === 'audio' && !desiredAudioNames.has(normalizeName(entity.display_name))) continue
     if (entity.type === 'reference' && file.file_type !== 'image' && file.file_type !== 'reference') continue
     if (!bindings.some((item) => item.file_id === file.id)) {
       bindings.push({
@@ -860,6 +951,28 @@ function namesFromReferencePack(referencePack?: Record<string, string>, typeText
     .filter(Boolean)
 }
 
+function isNonPhysicalSceneSequence(sequence: SeedanceWorkflowSequence, prompt: string) {
+  const text = [
+    sequence.sequence_id,
+    sequence.sequence_function,
+    prompt,
+  ].filter(Boolean).join('\n')
+  return /图鉴|星卡|卡牌UI|特殊UI|内心小剧场|UI展示|界面展示/.test(text)
+}
+
+function sequenceSceneNameFallbacks(sequences: SeedanceWorkflowSequence[], workflowReferencePack?: Record<string, string>) {
+  const sceneNamesBySceneId = new Map<string, string[]>()
+  for (const sequence of sequences) {
+    const normalized = normalizeSequencePromptAssets(String(sequence.seedance_prompt ?? '').trim(), sequence.reference_pack ?? workflowReferencePack)
+    const sceneNames = namesFromReferencePack(normalized.referencePack, '场景')
+    const sceneId = String(sequence.scene_id ?? '').trim()
+    if (sceneId && sceneNames.length && !isNonPhysicalSceneSequence(sequence, normalized.prompt)) {
+      sceneNamesBySceneId.set(sceneId, sceneNames)
+    }
+  }
+  return sceneNamesBySceneId
+}
+
 function inferReferencePackFromPrompt(prompt: string) {
   const pack: Record<string, string> = {}
   const lines = prompt.match(/^-\s*(?:@图片\d+\s*=\s*[^。\n]+|@(?!图片)[^\s=＝]+(?:\s*[=＝][^\n]+)?|@?(?:人物|角色|场景|道具|特效|UI)[：:][^\n=＝]+(?:[=＝][^\n]+)?)/gmu) ?? []
@@ -931,18 +1044,23 @@ function normalizeSequencePromptAssets(prompt: string, originalPack?: Record<str
 
 function analysisFromWorkflow(workflow: SeedanceWorkflowResult, knownAssetNames: string[] = []): SeedanceAnalysis {
   if (Array.isArray(workflow.sequences) && workflow.sequences.length) {
+    const sceneNamesBySceneId = sequenceSceneNameFallbacks(workflow.sequences, workflow.reference_pack)
     return {
       cards: workflow.sequences.map((sequence, index) => {
         const normalized = normalizeSequencePromptAssets(String(sequence.seedance_prompt ?? '').trim(), sequence.reference_pack ?? workflow.reference_pack)
         const prompt = sanitizeUnknownAssetMentions(normalized.prompt, knownAssetNames)
         const referencePack = normalized.referencePack
         const includedShots = Array.isArray(sequence.included_shots) ? sequence.included_shots.join('、') : ''
+        const sceneNames = namesFromReferencePack(referencePack, '场景')
+        const inheritedSceneNames = sceneNames.length || isNonPhysicalSceneSequence(sequence, prompt)
+          ? sceneNames
+          : sceneNamesBySceneId.get(String(sequence.scene_id ?? '').trim()) ?? []
         return {
           title: String(sequence.sequence_id || `SEQ${String(index + 1).padStart(2, '0')}`),
           description: [sequence.sequence_function, includedShots ? `包含镜头：${includedShots}` : ''].filter(Boolean).join('｜'),
           duration: Number(sequence.duration_seconds ?? 8),
           character_names: namesFromReferencePack(referencePack, '角色'),
-          scene_names: namesFromReferencePack(referencePack, '场景'),
+          scene_names: inheritedSceneNames,
           prop_names: namesFromReferencePack(referencePack, '道具'),
           prompt,
         }
