@@ -602,6 +602,9 @@ Sequence 分组不能只按时长合并。
 |---|---|---|---|
 | asset_id_consistency_check | PASS / FAIL | 具体位置 | 是否全部统一为 @图片 编号 |
 | reference_pack_consistency_check | PASS / FAIL | 具体位置 | reference_pack 是否与 prompt 中引用一致 |
+| real_asset_reference_check | PASS / FAIL | 具体位置 | 每个 @图片 是否都有真实可用图片资产，不得引用缺失资产或抽象占位 |
+| contiguous_image_index_check | PASS / FAIL | 具体位置 | 每条 Sequence 的 @图片 是否从 1 开始连续编号，不跳号、不出现 @图片10 这类越界编号 |
+| physical_scene_reference_check | PASS / FAIL | 具体位置 | 物理场景 Sequence 是否在 reference_pack、【资产引用】和镜头正文中都引用了当前场景资产 |
 | sequence_duration_check | PASS / FAIL | 具体位置 | 普通 Sequence 是否控制在 8–15 秒 |
 | hidden_cut_check | PASS / FAIL | 具体位置 | 时间段内部是否隐藏多个「切」 |
 | camera_movement_check | PASS / FAIL | 具体位置 | 每个时间段是否写清固定/前推/后拉/跟摇/横移/POV微晃 |
@@ -636,7 +639,7 @@ Sequence 分组不能只按时长合并。
      - 错误：运镜 `缓慢后拉` + 是否需要运镜承接 `否` → 正确：`是：缓慢后拉`
      - 只有运镜明确为「固定镜头」或「固定」时，「是否需要运镜承接」才可以填写「否」。
    - 如果镜头内部使用「先固定后前推」「先固定后后拉」「跟摇」「横移露出」等承接方式，必须在「是否需要运镜承接」字段中同步写清楚。
-8. 如果 reference_description_consistency_check 为 FAIL：同一个 @图片 编号在资产映射表、reference_pack、Prompt 中描述必须一致。例如 @图片10 如果定义为「冰霜、冰碴、弹幕」，JSON 中不能额外写成「冰霜、冰碴、弹幕、花瓣」。如果需要花瓣特效，应另设独立编号：@图片11 = 花瓣飘落特效参考图。
+8. 如果 reference_description_consistency_check 为 FAIL：同一个 @图片 编号在 reference_pack、【资产引用】、Prompt 正文中描述必须一致。若某个编号没有真实图片资产或超出本条 reference_pack 数量，必须删除该引用或把本条真实资产从 @图片1 开始重排；不得新增 @图片10、@图片11 等越界编号来表示抽象特效或缺失资产。
 9. 任一项 FAIL，不得进入第 12 步。
 10. 修正后必须重新执行 11.0 和 11.1，全部 PASS 后才允许输出最终 JSON。
 11. 如果 director_prompt_format_check 为 FAIL，必须把最终 seedance_prompt 改写为 Seedance 2.0 导演执行版 Prompt 格式，必须包含【视觉风格】【资产引用】【镜头列表】【声音总设计】【禁止项】【强制声明】六个模块。
@@ -1577,21 +1580,20 @@ SH15：切手部特写，手指轻轻握紧通讯卡。
 
 内部分析时可以临时使用文字说明，但最终输出必须统一转换为 @图片 编号。
 
-推荐资产编号格式：
+每条 Sequence 的资产编号必须按本条实际引用的可用图片资产重新连续编号：
 
-@图片1 = 主角角色资产图
-@图片2 = 主要场景资产图
-@图片3 = 主要道具资产图
-@图片4 = 辅助角色资产图
-@图片5 = 关键登场角色资产图
-@图片6 = 图鉴/卡牌 UI 资产图
-@图片7 = 特殊 UI / 内心小剧场资产图
-@图片8 = 摄像机 / REC UI 资产图
-@图片9 = 消息对话框 UI 资产图
-@图片10 = 特效参考图，例如冰霜、冰碴、弹幕、花瓣
+@图片1 = 本条 Sequence 第 1 张真实可用图片资产
+@图片2 = 本条 Sequence 第 2 张真实可用图片资产
+@图片3 = 本条 Sequence 第 3 张真实可用图片资产
 
-如果某个资产缺失，仍然使用 @图片 编号，并在资产映射表中标注：
-「⚠️ 缺失资产，建议补充」。
+编号规则：
+
+- 不允许套用全片固定编号模板；每条 Sequence 都从 @图片1 重新开始。
+- 不允许跳号，例如只有 3 张图时不能出现 @图片4、@图片6、@图片10。
+- 不允许为缺失资产、未制作资产、抽象特效、UI 设想或文字说明创建 @图片 编号。
+- 如果某个资产缺失，只能在资产映射表中用文字标注「⚠️ 缺失资产，建议补充」，不得放入 reference_pack，不得写进 seedance_prompt 的【资产引用】。
+- 物理场景 Sequence 必须引用当前场景资产；如果该场景资产在可用资产库中存在，必须进入 reference_pack 和 seedance_prompt 的【资产引用】。
+- 图鉴、卡牌 UI、内心小剧场等特殊 UI 只有在可用资产库中存在真实图片资产时才可编号；否则只用文字描述，不写 @图片。
 
 ---
 
@@ -1924,6 +1926,9 @@ Prompt 应重点描述：
 - [ ] 38. Prompt 可执行性检查已完成
 - [ ] 39. asset_id_consistency_check：最终输出资产编号统一为 @图片
 - [ ] 40. reference_pack_consistency_check：reference_pack 与 prompt 中的 @图片引用一致
+- [ ] 40a. real_asset_reference_check：每个 @图片 都对应真实可用图片资产；缺失资产、抽象特效、UI 设想不得占用 @图片 编号
+- [ ] 40b. contiguous_image_index_check：每条 Sequence 的 @图片 从 1 开始连续编号，不跳号，不出现超出本条 reference_pack 数量的编号
+- [ ] 40c. physical_scene_reference_check：物理场景 Sequence 必须引用场景资产；reference_pack、【资产引用】、镜头正文三处一致
 - [ ] 41. sequence_duration_check：普通 Sequence 不超过 15 秒，超过则已拆分
 - [ ] 42. hidden_cut_check：每个时间段内部没有未拆分的「切 / 切回 / 再切」
 - [ ] 43. camera_movement_check：每个时间段写清固定 / 前推 / 后拉 / 跟摇 / 横移 / POV微晃等运镜
@@ -1951,7 +1956,7 @@ Prompt 应重点描述：
 - [ ] 50. 可复制 Prompt 列表（每条为 Seedance 2.0 导演执行版 Prompt，含六个模块，可直接复制使用）
 - [ ] 用语合规：严格遵守项目词汇表 ✅ / 中文引号「」✅
 - [ ] 时长合规：根据剧本内容自然规划，无机械凑满 ✅ / 每条 Sequence 8–15s（特殊段落可短至 5–8s）✅ / 时长输出字段完整 ✅
-- [ ] 资产引用合规：每 prompt 标注 @图片 ✅ / 缺失资产已标注 ✅
+- [ ] 资产引用合规：每 prompt 只标注真实可用图片资产 ✅ / 每条 Sequence 从 @图片1 连续编号 ✅ / 缺失资产只在映射表文字标注，不进入 reference_pack 或 prompt ✅
 - [ ] 剧情合规：不新增剧情 ✅ / 不改变角色关系 ✅ / 未为凑时长新增内容 ✅
 - [ ] 核心原则：剧情完整性 > 表演节奏 > 场景一致性 > 时长精确性 ✅
 - [ ] 导演原则：不按文字拆按变化拆 ✅ / 镜头表从导演节拍表推导 ✅ / Sequence 按戏剧功能合并 ✅
