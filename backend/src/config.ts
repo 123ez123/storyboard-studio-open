@@ -50,6 +50,19 @@ export const config = {
     videoRealPersonMode: process.env.RUNNINGHUB_VIDEO_REAL_PERSON_MODE === 'true',
   },
 
+  arkSeedance: {
+    provider: (process.env.SEEDANCE_VIDEO_PROVIDER ?? 'ark') as 'ark' | 'runninghub',
+    baseUrl: process.env.ARK_BASE_URL ?? 'https://ark.cn-beijing.volces.com/api/v3',
+    apiKey: process.env.ARK_API_KEY ?? '',
+    model: process.env.ARK_SEEDANCE_MODEL ?? 'doubao-seedance-2-0-260128',
+    pollIntervalMs: readNumber(process.env.ARK_SEEDANCE_POLL_INTERVAL_MS, 5000),
+    resolveTimeoutMs: readNumber(process.env.ARK_SEEDANCE_RESOLVE_TIMEOUT_MS, 600000),
+    resolution: process.env.ARK_SEEDANCE_RESOLUTION ?? '480p',
+    ratio: process.env.ARK_SEEDANCE_RATIO ?? '16:9',
+    generateAudio: process.env.ARK_SEEDANCE_GENERATE_AUDIO !== 'false',
+    watermark: process.env.ARK_SEEDANCE_WATERMARK === 'true',
+  },
+
   blender: {
     executable: process.env.BLENDER_EXECUTABLE?.trim() || '',
   },

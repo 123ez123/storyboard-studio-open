@@ -391,6 +391,11 @@ export interface SeedanceVideoVersion {
   duration_ms?: number
   width?: number
   height?: number
+  usage_tokens?: number
+  estimated_cost_cny?: number
+  cost_note?: string
+  provider_model?: string
+  provider_resolution?: string
 }
 
 export type SeedanceContinuityReferenceMode = 'lighting' | 'composition' | 'first_frame' | 'custom'

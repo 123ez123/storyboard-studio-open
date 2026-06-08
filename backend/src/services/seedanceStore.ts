@@ -615,7 +615,7 @@ export async function saveSeedanceVideo(
   projectId: string,
   cardId: string,
   buffer: Buffer,
-  meta: Pick<SeedanceVideoVersion, 'prompt' | 'provider_job_id' | 'duration_ms' | 'width' | 'height'> & {
+  meta: Pick<SeedanceVideoVersion, 'prompt' | 'provider_job_id' | 'duration_ms' | 'width' | 'height' | 'usage_tokens' | 'estimated_cost_cny' | 'cost_note' | 'provider_model' | 'provider_resolution'> & {
     mime: string
     posterBuffer?: Buffer
   }
@@ -647,6 +647,11 @@ export async function saveSeedanceVideo(
       duration_ms: meta.duration_ms,
       width: meta.width,
       height: meta.height,
+      usage_tokens: meta.usage_tokens,
+      estimated_cost_cny: meta.estimated_cost_cny,
+      cost_note: meta.cost_note,
+      provider_model: meta.provider_model,
+      provider_resolution: meta.provider_resolution,
     }
     board.cards[index] = normalizeCard({
       ...card,

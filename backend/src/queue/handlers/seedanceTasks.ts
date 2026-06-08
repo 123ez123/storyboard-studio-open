@@ -21,11 +21,17 @@ import {
   uploadRunningHubFile,
   waitRunningHubTask,
 } from '../../services/runningHubClient.js'
+import {
+  downloadArkSeedanceFile,
+  submitArkSeedanceTask,
+  waitArkSeedanceTask,
+} from '../../services/arkSeedanceClient.js'
 import type { GenerateImageBody, SeedanceCard } from '../../types/index.js'
 import type { TaskWorkerHandler, TaskWorkerHandlerContext } from '../worker.js'
 
 const REF_MAX_PX = 1536
 const SEEDANCE_GLOBAL_ENDPOINT = '/openapi/v2/rhart-video/sparkvideo-2.0/multimodal-video'
+const ARK_SEEDANCE_CNY_PER_1K_TOKENS = 0.028
 
 interface SeedanceExtractPayload {
   projectId: string
@@ -317,7 +323,8 @@ async function generateSeedanceGlobalVideo(
   continuityImages: ContinuityReferenceImage[],
   audioFileIds: string[],
   signal: AbortSignal,
-  reportProgress: TaskWorkerHandlerContext['reportProgress']
+  reportProgress: TaskWorkerHandlerContext['reportProgress'],
+  seed = -1
 ) {
   const references = orderSeedanceReferenceImages(assetReferences, continuityImages)
   const firstFrameOffset = references.filter((image) => 'continuityMode' in image && image.continuityMode === 'first_frame').length
@@ -325,10 +332,6 @@ async function generateSeedanceGlobalVideo(
   for (const [index, image] of references.entries()) {
     if (isContinuityReferenceImage(image)) aliasToImage.set(image.continuityAlias, index + 1)
   }
-  const uploaded = await uploadSeedanceReferences(references, signal, reportProgress)
-  const uploadedAudio = await uploadSeedanceAudioReferences(audioFileIds, signal, reportProgress)
-  const imageUrls = uploaded.map((item) => item.downloadUrl)
-  const audioUrls = uploadedAudio.map((item) => item.downloadUrl)
   const basePrompt = shiftImageAliases(buildSeedanceReferencePrompt(card), firstFrameOffset)
   const continuityLines = continuityReferenceLines(continuityImages, aliasToImage)
   const continuityPrompt = buildContinuityPrompt(card, basePrompt)
@@ -337,6 +340,44 @@ async function generateSeedanceGlobalVideo(
     basePrompt,
     continuityPrompt,
   ].filter(Boolean).join('\n\n'), aliasToImage)
+
+  if (config.arkSeedance.provider === 'ark') {
+    const audios = await Promise.all(audioFileIds.map(loadAssetAudio))
+    await reportProgress(45, { stage: '正在提交官方 Seedance2.0 多模态视频任务' })
+    const submitted = await submitArkSeedanceTask({
+      prompt,
+      images: references.map((image) => ({ mime: image.mime, buffer: image.buffer })),
+      audios: audios.map((audio) => ({ mime: audio.mime, buffer: audio.buffer })),
+      duration: card.duration,
+      resolution: card.resolution,
+      ratio: card.aspect_ratio || '16:9',
+      seed,
+      signal,
+    })
+    const resolved = await waitArkSeedanceTask(submitted.taskId, {
+      signal,
+      pollIntervalMs: config.arkSeedance.pollIntervalMs,
+      timeoutMs: config.arkSeedance.resolveTimeoutMs,
+    })
+    await reportProgress(74, { stage: '正在下载官方 Seedance 视频结果', providerTaskId: submitted.taskId })
+    const video = await downloadArkSeedanceFile(resolved.resultUrl, signal)
+    return {
+      buffer: video.buffer,
+      mime: video.mime,
+      providerJobId: submitted.taskId,
+      prompt,
+      usageTokens: resolved.usage?.total_tokens,
+      estimatedCostCny: estimateArkSeedanceCost(resolved.usage?.total_tokens),
+      costNote: `按 ${ARK_SEEDANCE_CNY_PER_1K_TOKENS} 元/千 tokens 估算，实际费用以火山方舟账单为准。`,
+      providerModel: config.arkSeedance.model,
+      providerResolution: card.resolution,
+    }
+  }
+
+  const uploaded = await uploadSeedanceReferences(references, signal, reportProgress)
+  const uploadedAudio = await uploadSeedanceAudioReferences(audioFileIds, signal, reportProgress)
+  const imageUrls = uploaded.map((item) => item.downloadUrl)
+  const audioUrls = uploadedAudio.map((item) => item.downloadUrl)
   await reportProgress(45, { stage: '正在提交 Seedance2.0 视频任务' })
   const submitted = await submitRunningHubTask(SEEDANCE_GLOBAL_ENDPOINT, {
     prompt,
@@ -350,7 +391,7 @@ async function generateSeedanceGlobalVideo(
     conversionSlots: ['all'],
     returnLastFrame: false,
     generateAudio: config.runningHub.videoGenerateAudio,
-    seed: -1,
+    seed,
   }, signal)
 
   const resolved = submitted.status === 'SUCCESS' && submitted.results?.find((item) => item.url)?.url
@@ -368,6 +409,11 @@ async function generateSeedanceGlobalVideo(
     providerJobId: submitted.taskId,
     prompt,
   }
+}
+
+function estimateArkSeedanceCost(tokens: number | undefined) {
+  if (!tokens || !Number.isFinite(tokens)) return undefined
+  return Number(((tokens / 1000) * ARK_SEEDANCE_CNY_PER_1K_TOKENS).toFixed(4))
 }
 
 export const handleSeedanceExtractTask: TaskWorkerHandler = async ({ task, reportProgress, signal }) => {
@@ -445,7 +491,7 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
       stage: `准备上传 ${references.length} 张全局参考图${audioFileIds.length ? `和 ${audioFileIds.length} 个声音参考` : ''}`,
     })
     if (signal.aborted) throw new Error('TASK_CANCELLED')
-    const result = await generateSeedanceGlobalVideo(card, assetReferences, continuityImages, audioFileIds, signal, reportProgress)
+    const result = await generateSeedanceGlobalVideo(card, assetReferences, continuityImages, audioFileIds, signal, reportProgress, payload.seed ?? -1)
     await reportProgress(82, { stage: '正在保存视频结果' })
     const size = inferVideoSize()
     const version = await saveSeedanceVideo(payload.projectId, payload.cardId, result.buffer, {
@@ -455,6 +501,11 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
       duration_ms: card.duration * 1000,
       width: size.width,
       height: size.height,
+      usage_tokens: result.usageTokens,
+      estimated_cost_cny: result.estimatedCostCny,
+      cost_note: result.costNote,
+      provider_model: result.providerModel,
+      provider_resolution: result.providerResolution,
     })
     await reportProgress(100, { stage: 'Seedance 视频已完成', version })
     return { card_id: card.id, version: version.version }

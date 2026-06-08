@@ -351,6 +351,7 @@
                 <select v-model="card.resolution" class="input text-sm">
                   <option value="480p">480p</option>
                   <option value="720p">720p</option>
+                  <option value="1080p">1080p</option>
                 </select>
               </div>
               <textarea v-model="card.description" class="input min-h-[58px] text-sm" placeholder="描述" />
@@ -494,9 +495,10 @@
                     :key="version.version"
                     class="rounded-full border px-3 py-1 text-xs"
                     :class="version.version === selectedVideo(card)?.version ? 'border-brand-500/40 bg-brand-50 text-brand-300' : 'border-line text-ink-secondary'"
+                    :title="videoCostTitle(version)"
                     @click="selectVideoVersion(card, version.version)"
                   >
-                    v{{ version.version }}
+                    v{{ version.version }}<span v-if="videoCostLabel(version)"> · {{ videoCostLabel(version) }}</span>
                   </button>
                 </div>
               </div>
@@ -818,6 +820,7 @@ import type {
   SeedanceBoard,
   SeedanceCard,
   SeedanceContinuityReferenceMode,
+  SeedanceVideoVersion,
 } from '@/types'
 
 const route = useRoute()
@@ -1157,6 +1160,22 @@ function selectedVideo(card: SeedanceCard) {
   const usableVersions = card.video_versions.filter((version) => !brokenVideoKeys.value.has(videoVersionKey(card.id, version.version)))
   return usableVersions.find((version) => version.version === card.selected_video_version)
     ?? usableVersions[usableVersions.length - 1]
+}
+
+function videoCostLabel(version: SeedanceVideoVersion) {
+  if (version.estimated_cost_cny === undefined) return ''
+  return `¥${Number(version.estimated_cost_cny).toFixed(2)}`
+}
+
+function videoCostTitle(version: SeedanceVideoVersion) {
+  const parts = [`v${version.version}`]
+  if (version.provider_resolution) parts.push(version.provider_resolution)
+  if (version.duration_ms) parts.push(`${Math.round(version.duration_ms / 1000)}秒`)
+  if (version.usage_tokens !== undefined) parts.push(`${version.usage_tokens.toLocaleString()} tokens`)
+  const cost = videoCostLabel(version)
+  if (cost) parts.push(`预估 ${cost}`)
+  if (version.cost_note) parts.push(version.cost_note)
+  return parts.join(' · ')
 }
 
 function cardMediaMode(card: SeedanceCard): 'preview' | 'video' {

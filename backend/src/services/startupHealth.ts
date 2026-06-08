@@ -29,6 +29,7 @@ export async function runStartupHealthCheck(recoveredInterruptedTasks: number) {
     config.image.model === 'plato_ai' && !maskConfigured(config.platoAI.apiKey) ? 'PLATO_AI_API_KEY' : '',
     config.image.model === 'runninghub' && !maskConfigured(config.runningHub.apiKey) ? 'RUNNINGHUB_API_KEY' : '',
     config.video.enabled && !config.video.placeholder && !maskConfigured(config.runningHub.apiKey) ? 'RUNNINGHUB_API_KEY' : '',
+    config.arkSeedance.provider === 'ark' && !maskConfigured(config.arkSeedance.apiKey) ? 'ARK_API_KEY' : '',
   ].filter(Boolean)
 
   const ok = projectsDirOk && assetsDirOk && authDbOk && missingKeys.length === 0
