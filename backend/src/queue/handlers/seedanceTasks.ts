@@ -188,8 +188,11 @@ async function refreshCardBindings(projectId: string, card: SeedanceCard) {
 function buildPreviewPrompt(card: SeedanceCard) {
   const seedancePrompt = buildSeedanceReferencePrompt(card)
   return [
-    '白色故事板，黑白线稿，红色方向箭头，蓝色中文运镜批注。',
-    '画面是专业分镜板预览，不要生成彩色电影成片，不要对白字幕、标题、LOGO、水印。',
+    '白色故事板，黑白线稿，红色方向箭头，蓝色中文分镜批注。',
+    '画面是专业分镜板预览，不要生成彩色电影成片，不要标题、LOGO、水印。',
+    '每个分镜画格下方必须有蓝色中文手写批注：镜头编号、时间段、景别/机位/运镜、动作要点；如果该镜头有角色对白、旁白OS或画外音VO，也要在同一批注区写出“台词/OS/VO：原文”。',
+    '台词只作为分镜板下方批注显示，不要做成画面内部字幕、对白气泡或屏幕文字。',
+    '如果一个镜头没有台词，只写动作与运镜批注，不要编造台词。',
     '',
     '【Seedance2.0 正式提示词】',
     seedancePrompt,

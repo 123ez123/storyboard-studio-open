@@ -12,6 +12,7 @@ import {
   addSeedanceContinuityReference,
   createSeedanceCard,
   deleteSeedanceCard,
+  getSeedanceCardDir,
   readSeedanceBoard,
   removeSeedanceContinuityReference,
   saveSeedanceReferenceFrame,
@@ -47,21 +48,58 @@ function contentDispositionFileName(fileName: string) {
 async function readBoardWithFreshBindings(projectId: string) {
   const board = await readSeedanceBoard(projectId)
   let changed = false
-  const cards = board.cards.map((card) => {
+  const cards: SeedanceCard[] = []
+  for (const card of board.cards) {
     const binding = bindSeedanceCardAssets(card)
-    const before = JSON.stringify({
-      ids: card.asset_catalog_file_ids,
-      bindings: card.asset_bindings,
-    })
-    const after = JSON.stringify(binding)
+    const media = await pruneMissingSeedanceMedia(projectId, { ...card, ...binding })
+    const before = JSON.stringify(card)
+    const after = JSON.stringify(media)
     if (before !== after) {
       changed = true
-      return { ...card, ...binding }
     }
-    return card
-  })
+    cards.push(media)
+  }
   if (!changed) return board
   return writeSeedanceBoard({ ...board, cards })
+}
+
+async function localMediaExists(projectId: string, cardId: string, filename: string) {
+  try {
+    await fs.access(path.join(getSeedanceCardDir(projectId, cardId), filename))
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function pruneMissingSeedanceMedia(projectId: string, card: SeedanceCard): Promise<SeedanceCard> {
+  const preview_versions = []
+  for (const version of card.preview_versions) {
+    if (await localMediaExists(projectId, card.id, version.filename)) preview_versions.push(version)
+  }
+  const video_versions = []
+  for (const version of card.video_versions) {
+    if (await localMediaExists(projectId, card.id, version.filename)) video_versions.push(version)
+  }
+  const selected_preview_version = preview_versions.some((version) => version.version === card.selected_preview_version)
+    ? card.selected_preview_version
+    : preview_versions[preview_versions.length - 1]?.version
+  const selected_video_version = video_versions.some((version) => version.version === card.selected_video_version)
+    ? card.selected_video_version
+    : video_versions[video_versions.length - 1]?.version
+  let status = card.status
+  if (!video_versions.length && (status === 'video_ready' || status === 'video_generating')) {
+    status = preview_versions.length ? 'preview_ready' : 'draft'
+  }
+  if (!preview_versions.length && status === 'preview_ready') status = 'draft'
+  return {
+    ...card,
+    preview_versions,
+    video_versions,
+    selected_preview_version,
+    selected_video_version,
+    status,
+  }
 }
 
 function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {

@@ -133,20 +133,21 @@
           <div class="relative bg-bg-elevated">
             <div class="aspect-video bg-bg-panel">
               <video
-                v-if="selectedVideo(card)"
+                v-if="visibleVideo(card)"
                 :ref="(el) => setCardVideoRef(card.id, el)"
                 class="w-full h-full object-cover"
                 muted
                 loop
                 playsinline
                 preload="metadata"
-                :src="selectedVideo(card)?.public_url"
+                :src="visibleVideo(card)?.public_url"
                 @click="openViewer(card.id)"
+                @error="markVideoBroken(card)"
                 @pointerenter="playCardVideo(card.id)"
                 @mouseenter="playCardVideo(card.id)"
               />
               <button
-                v-else-if="selectedPreview(card)"
+                v-else-if="visiblePreview(card)"
                 class="group relative h-full w-full"
                 type="button"
                 title="点击放大查看预览图"
@@ -154,7 +155,7 @@
               >
                 <img
                   class="h-full w-full object-cover"
-                  :src="selectedPreview(card)?.public_url"
+                  :src="visiblePreview(card)?.public_url"
                   :alt="card.title"
                 />
                 <span class="absolute bottom-2 right-2 rounded-full bg-black/55 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
@@ -162,6 +163,28 @@
                 </span>
               </button>
               <div v-else class="h-full flex items-center justify-center text-sm text-ink-muted">等待图片预览</div>
+            </div>
+
+            <div
+              v-if="selectedVideo(card)?.public_url && selectedPreview(card)?.public_url"
+              class="absolute bottom-2 left-2 z-20 flex rounded-full bg-black/55 p-0.5 text-[11px] text-white shadow-sm backdrop-blur"
+            >
+              <button
+                type="button"
+                class="rounded-full px-2 py-1 transition-colors"
+                :class="cardMediaMode(card) === 'preview' ? 'bg-white text-ink-primary' : 'hover:bg-white/15'"
+                @click.stop="setCardMediaMode(card.id, 'preview')"
+              >
+                分镜
+              </button>
+              <button
+                type="button"
+                class="rounded-full px-2 py-1 transition-colors"
+                :class="cardMediaMode(card) === 'video' ? 'bg-white text-ink-primary' : 'hover:bg-white/15'"
+                @click.stop="setCardMediaMode(card.id, 'video')"
+              >
+                视频
+              </button>
             </div>
 
             <div v-if="isBusy(card)" class="seedance-glass-generating absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
@@ -178,13 +201,13 @@
               <span v-if="!immersiveMode" class="rounded-full border px-2 py-0.5 text-[11px] shadow-sm" :class="statusClass(card)">{{ statusLabel(card) }}</span>
             </div>
             <button
-              v-if="selectedVideo(card) || selectedPreview(card)"
+              v-if="visibleVideo(card) || visiblePreview(card)"
               class="absolute right-2 top-2 z-20 rounded-full bg-black/45 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity hover:bg-black/70 group-hover/seedance-card:opacity-100"
               type="button"
-              :title="selectedVideo(card) ? '放大播放' : '放大查看'"
+              :title="visibleVideo(card) ? '放大播放' : '放大查看'"
               @click="openViewer(card.id)"
             >
-              {{ selectedVideo(card) ? '播放' : '查看' }}
+              {{ visibleVideo(card) ? '播放' : '查看' }}
             </button>
           </div>
 
@@ -284,7 +307,7 @@
                       </span>
                     </div>
                     <button
-                      v-if="selectedVideo(card)"
+                      v-if="visibleVideo(card)"
                       type="button"
                       class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
                       title="放大播放视频"
@@ -296,11 +319,12 @@
                         loop
                         playsinline
                         preload="metadata"
-                        :src="selectedVideo(card)?.public_url"
+                        :src="visibleVideo(card)?.public_url"
+                        @error="markVideoBroken(card)"
                       />
                     </button>
                     <button
-                      v-else-if="selectedPreview(card)"
+                      v-else-if="visiblePreview(card)"
                       type="button"
                       class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
                       title="放大查看预览图"
@@ -762,6 +786,7 @@
             @pause="syncViewerVideoState"
             @play="syncViewerVideoState"
             @ended="syncViewerVideoState"
+            @error="activeViewerCard && markVideoBroken(activeViewerCard)"
           />
           <img
             v-else
@@ -828,6 +853,8 @@ const promptFullscreenCardId = ref('')
 const activeSlotType = ref<SeedanceSlotType>('character')
 const promptInputRefs = new Map<string, HTMLTextAreaElement>()
 const cardVideoRefs = new Map<string, HTMLVideoElement>()
+const brokenVideoKeys = ref(new Set<string>())
+const mediaModeByCard = reactive<Record<string, 'preview' | 'video'>>({})
 const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
 const viewerVideoRef = ref<HTMLVideoElement | null>(null)
 const viewerVideoPaused = ref(false)
@@ -867,14 +894,14 @@ const continuityModeOptions: Array<{ value: SeedanceContinuityReferenceMode; lab
   { value: 'first_frame', label: '首帧参考', note: '参考上一段选定帧：作为本段首帧构图参考，保持角色位置、镜头方向和光影连续。' },
   { value: 'custom', label: '自定义', note: '参考上一段选定帧：按导演补充说明保持视觉连续。' },
 ]
-const viewableCards = computed(() => cards.value.filter((card) => selectedVideo(card)?.public_url || selectedPreview(card)?.public_url))
+const viewableCards = computed(() => cards.value.filter((card) => visibleVideo(card)?.public_url || visiblePreview(card)?.public_url))
 const activeViewerIndex = computed(() => {
   if (!activeViewerCardId.value) return -1
   return viewableCards.value.findIndex((card) => card.id === activeViewerCardId.value)
 })
 const activeViewerCard = computed(() => activeViewerIndex.value >= 0 ? viewableCards.value[activeViewerIndex.value] : null)
-const activeViewerVideo = computed(() => activeViewerCard.value ? selectedVideo(activeViewerCard.value) : undefined)
-const activeViewerPreview = computed(() => activeViewerCard.value ? selectedPreview(activeViewerCard.value) : undefined)
+const activeViewerVideo = computed(() => activeViewerCard.value ? visibleVideo(activeViewerCard.value) : undefined)
+const activeViewerPreview = computed(() => activeViewerCard.value ? visiblePreview(activeViewerCard.value) : undefined)
 const activeViewerIsVideo = computed(() => Boolean(activeViewerVideo.value?.public_url))
 const activeViewerUrl = computed(() => activeViewerVideo.value?.public_url || activeViewerPreview.value?.public_url || '')
 const activeViewerPosterUrl = computed(() => activeViewerVideo.value?.poster_url || activeViewerPreview.value?.public_url || '')
@@ -1127,8 +1154,41 @@ function latestPreview(card: SeedanceCard) {
 }
 
 function selectedVideo(card: SeedanceCard) {
-  return card.video_versions.find((version) => version.version === card.selected_video_version)
+  const usableVersions = card.video_versions.filter((version) => !brokenVideoKeys.value.has(videoVersionKey(card.id, version.version)))
+  return usableVersions.find((version) => version.version === card.selected_video_version)
+    ?? usableVersions[usableVersions.length - 1]
+}
+
+function cardMediaMode(card: SeedanceCard): 'preview' | 'video' {
+  const requested = mediaModeByCard[card.id]
+  if (requested === 'preview' && selectedPreview(card)?.public_url) return 'preview'
+  if (selectedVideo(card)?.public_url) return 'video'
+  return 'preview'
+}
+
+function setCardMediaMode(cardId: string, mode: 'preview' | 'video') {
+  mediaModeByCard[cardId] = mode
+}
+
+function visibleVideo(card: SeedanceCard) {
+  return cardMediaMode(card) === 'video' ? selectedVideo(card) : undefined
+}
+
+function visiblePreview(card: SeedanceCard) {
+  return cardMediaMode(card) === 'preview' || !selectedVideo(card)?.public_url
+    ? selectedPreview(card)
+    : undefined
+}
+
+function videoVersionKey(cardId: string, version: number) {
+  return `${cardId}:${version}`
+}
+
+function markVideoBroken(card: SeedanceCard) {
+  const video = card.video_versions.find((version) => version.version === card.selected_video_version)
     ?? card.video_versions[card.video_versions.length - 1]
+  if (!video) return
+  brokenVideoKeys.value = new Set([...brokenVideoKeys.value, videoVersionKey(card.id, video.version)])
 }
 
 function previousCard(card: SeedanceCard) {
@@ -1587,6 +1647,7 @@ async function deleteCard(card: SeedanceCard) {
 
 async function selectVideoVersion(card: SeedanceCard, version: number) {
   card.selected_video_version = version
+  setCardMediaMode(card.id, 'video')
   await saveCard(card)
 }
 
