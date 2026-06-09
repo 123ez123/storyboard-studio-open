@@ -545,10 +545,15 @@ export async function removeSeedanceContinuityReference(projectId: string, cardI
   })
 }
 
-export async function loadSeedanceContinuityReferenceImages(projectId: string, card: SeedanceCard) {
+export async function loadSeedanceContinuityReferenceImages(
+  projectId: string,
+  card: SeedanceCard,
+  shouldLoad?: (reference: SeedanceContinuityReference, index: number) => boolean
+) {
   const board = await readSeedanceBoard(projectId)
   const loaded = []
-  for (const reference of card.continuity_references) {
+  for (const [index, reference] of card.continuity_references.entries()) {
+    if (shouldLoad && !shouldLoad(reference, index)) continue
     const source = board.cards.find((candidate) => candidate.id === reference.source_card_id)
     const frame = source?.reference_frames.find((candidate) => candidate.id === reference.frame_id)
     if (!source || !frame) continue
@@ -556,6 +561,7 @@ export async function loadSeedanceContinuityReferenceImages(projectId: string, c
     const buffer = await fs.readFile(filePath)
     loaded.push({
       reference,
+      referenceIndex: index,
       frame,
       sourceCard: source,
       buffer,

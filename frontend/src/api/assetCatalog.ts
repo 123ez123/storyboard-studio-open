@@ -54,6 +54,14 @@ export const assetCatalogApi = {
     }).then((res) => res.data.file)
   },
 
+  replaceFile: (fileId: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return client.patch<{ file: AssetCatalogFile }>(`/asset-catalog/files/${fileId}`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then((res) => res.data.file)
+  },
+
   migrateLegacyReferences: () =>
     client.post<{ result: { total: number; migrated: number; skipped: number; failed: number } }>('/asset-catalog/migrate-references')
       .then((res) => res.data.result),

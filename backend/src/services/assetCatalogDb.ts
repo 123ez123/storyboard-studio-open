@@ -411,3 +411,35 @@ export function createAssetFileRecord(input: {
   db().prepare('UPDATE asset_entities SET updated_at = ? WHERE id = ?').run(timestamp, row.entity_id)
   return row
 }
+
+export function replaceAssetFileContent(input: {
+  id: string
+  file_type: AssetFileType
+  file_path: string
+  public_url?: string
+  original_name: string
+  uploaded_by?: string
+}) {
+  const existing = getAssetFile(input.id)
+  if (!existing) return undefined
+  const timestamp = nowIso()
+  const row: AssetFile = {
+    ...existing,
+    file_type: input.file_type,
+    file_path: input.file_path,
+    public_url: input.public_url,
+    original_name: input.original_name,
+    // 中文说明：替换图片只换文件内容，不改资产文件显示名，避免用户重新录入模卡名称。
+    version: existing.version + 1,
+    status: 'approved',
+    uploaded_by: input.uploaded_by,
+    uploaded_at: timestamp,
+  }
+  db().prepare(`
+    UPDATE asset_files
+    SET file_type = ?, file_path = ?, public_url = ?, original_name = ?, version = ?, status = ?, uploaded_by = ?, uploaded_at = ?
+    WHERE id = ?
+  `).run(row.file_type, row.file_path, row.public_url, row.original_name, row.version, row.status, row.uploaded_by, row.uploaded_at, row.id)
+  db().prepare('UPDATE asset_entities SET updated_at = ? WHERE id = ?').run(timestamp, row.entity_id)
+  return row
+}

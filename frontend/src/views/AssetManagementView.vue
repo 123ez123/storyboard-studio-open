@@ -1,6 +1,13 @@
 <template>
   <div class="min-h-screen pt-11">
     <AppHeader title="资产管理" />
+    <input
+      ref="replaceFileInputRef"
+      type="file"
+      accept="image/*"
+      class="hidden"
+      @change="handleReplaceFileChange"
+    />
 
     <main class="px-6 py-6 max-w-7xl mx-auto space-y-5">
       <section class="grid grid-cols-12 gap-4">
@@ -136,12 +143,15 @@
               </div>
 
               <div v-else class="grid grid-cols-2 md:grid-cols-3 gap-3">
-                <button
+                <article
                   v-for="file in selectedEntity.files"
                   :key="file.id"
+                  role="button"
+                  tabindex="0"
                   class="group relative aspect-square overflow-hidden rounded-lg border border-line bg-bg-elevated text-left transition-colors hover:border-brand-500/60"
                   :title="file.public_url && file.file_type === 'image' ? '点击放大查看' : file.display_name"
                   @click="openFilePreview(file)"
+                  @keydown.enter.prevent="openFilePreview(file)"
                 >
                   <div v-if="file.public_url && file.file_type === 'image'" class="h-full w-full bg-bg-panel">
                     <img :src="file.public_url" class="w-full h-full object-cover" :alt="file.display_name" />
@@ -154,11 +164,25 @@
                   <div v-else class="h-full w-full bg-bg-panel" />
                   <div
                     v-if="file.public_url && file.file_type === 'image'"
-                    class="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"
+                    class="absolute inset-0 flex items-center justify-center gap-2 bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"
                   >
-                    <span class="rounded-full bg-black/50 px-3 py-1 text-xs text-white">放大查看</span>
+                    <button
+                      class="rounded-full bg-black/55 px-3 py-1 text-xs text-white transition-colors hover:bg-black/75"
+                      type="button"
+                      @click.stop="openFilePreview(file)"
+                    >
+                      放大
+                    </button>
+                    <button
+                      class="rounded-full bg-brand-500 px-3 py-1 text-xs text-white transition-colors hover:bg-brand-400 disabled:cursor-not-allowed disabled:opacity-60"
+                      type="button"
+                      :disabled="saving || replacingFileId === file.id"
+                      @click.stop="openReplaceFile(file)"
+                    >
+                      {{ replacingFileId === file.id ? '替换中' : '替换' }}
+                    </button>
                   </div>
-                </button>
+                </article>
               </div>
             </div>
 
@@ -443,6 +467,9 @@ const uploadDialogOpen = ref(false)
 const editingEntity = ref<AssetCatalogEntity | null>(null)
 const deletingEntityId = ref('')
 const uploadFileRef = ref<File | null>(null)
+const replaceFileInputRef = ref<HTMLInputElement | null>(null)
+const replaceFileTarget = ref<AssetCatalogEntity['files'][number] | null>(null)
+const replacingFileId = ref('')
 const fileDragOver = ref(false)
 const fileUploadError = ref('')
 const previewFile = ref<AssetCatalogEntity['files'][number] | null>(null)
@@ -694,6 +721,37 @@ function handleFileChange(event: Event) {
 function openFilePreview(file: AssetCatalogEntity['files'][number]) {
   if (file.file_type !== 'image' || !file.public_url) return
   previewFile.value = file
+}
+
+function openReplaceFile(file: AssetCatalogEntity['files'][number]) {
+  if (file.file_type !== 'image' && file.file_type !== 'reference') return
+  replaceFileTarget.value = file
+  fileUploadError.value = ''
+  dialogError.value = ''
+  if (replaceFileInputRef.value) replaceFileInputRef.value.value = ''
+  replaceFileInputRef.value?.click()
+}
+
+async function handleReplaceFileChange(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  const targetFile = replaceFileTarget.value
+  if (!file || !targetFile) return
+  replacingFileId.value = targetFile.id
+  saving.value = true
+  fileUploadError.value = ''
+  try {
+    await assetCatalogApi.replaceFile(targetFile.id, file)
+    if (previewFile.value?.id === targetFile.id) previewFile.value = null
+    await loadEntities()
+  } catch (err) {
+    fileUploadError.value = err instanceof Error ? err.message : '替换图片失败'
+  } finally {
+    saving.value = false
+    replacingFileId.value = ''
+    replaceFileTarget.value = null
+    target.value = ''
+  }
 }
 
 function inferUploadFileType(file: File): AssetFileType {

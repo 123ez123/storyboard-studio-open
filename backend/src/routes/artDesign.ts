@@ -14,6 +14,7 @@ import {
   updateArtDesignItem,
   writeArtDesignBoard,
 } from '../services/artDesignStore.js'
+import { readSeedanceBoard } from '../services/seedanceStore.js'
 import {
   createAssetEntity,
   createAssetFileRecord,
@@ -74,6 +75,20 @@ function status(value: unknown): ArtDesignStatus | undefined {
     value === 'submitted' || value === 'removed'
     ? value
     : undefined
+}
+
+async function seedanceRowsForArtContext(projectId: string) {
+  const board = await readSeedanceBoard(projectId)
+  return board.cards.flatMap((card) => {
+    const scenes = card.scene_names.length ? card.scene_names : ['']
+    return scenes.map((sceneName) => ({
+      scene_name: sceneName,
+      description: [card.title, card.description, card.prompt].filter(Boolean).join('｜'),
+      dialogue: '',
+      character_names: card.character_names,
+      prop_names: card.prop_names,
+    }))
+  })
 }
 
 function normalizedAssetName(value: string) {
@@ -258,8 +273,13 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
       const script = request.body?.script?.trim() || project.script.trim()
       if (!script) return reply.code(400).send({ error: 'SCRIPT_REQUIRED', message: '当前项目还没有剧本，请先在分镜页录入剧本' })
       const analysis = await analyzeScript(script, request.body?.style_preset ?? project.settings.style_preset)
+      const seedanceRows = await seedanceRowsForArtContext(project.id)
       const current = await readArtDesignBoard(project.id)
-      const prepared = prepareAutomaticDecisions(mergeExtractedArtItems(current, buildExtractedArtItems(analysis), script))
+      const extracted = buildExtractedArtItems({
+        ...analysis,
+        rows: [...analysis.rows, ...seedanceRows],
+      })
+      const prepared = prepareAutomaticDecisions(mergeExtractedArtItems(current, extracted, script))
       const board = prepared.board
       await writeArtDesignBoard(board)
       recordSystemLog({

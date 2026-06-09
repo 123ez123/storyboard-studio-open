@@ -54,7 +54,7 @@ function emptyBoard(projectId: string): ArtDesignBoard {
 export async function readArtDesignBoard(projectId: string) {
   try {
     const raw = await fs.readFile(boardPath(projectId), 'utf-8')
-    return JSON.parse(raw) as ArtDesignBoard
+    return normalizeArtDesignBoard(JSON.parse(raw) as ArtDesignBoard)
   } catch {
     return emptyBoard(projectId)
   }
@@ -80,6 +80,117 @@ function normalizeName(value: string) {
   return value.toLowerCase().replace(/[\s"'“”‘’【】[\]{}()（）:：,，.。_\-—/\\|]+/g, '').trim()
 }
 
+interface ArtStoryRow {
+  description: string
+  dialogue?: string
+  scene_name?: string
+  character_names?: string[]
+  prop_names?: string[]
+}
+
+interface ArtStoryContext {
+  story_context?: string
+  characters?: string[]
+  props?: string[]
+}
+
+function compactText(value: string, maxLength: number) {
+  const normalized = value.replace(/\s+/g, ' ').trim()
+  return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}...` : normalized
+}
+
+function uniqueNonEmpty(values: Array<string | undefined>) {
+  return Array.from(new Set(values.map((value) => value?.trim()).filter(Boolean) as string[]))
+}
+
+function sceneStoryContext(name: string, description: string, rows: ArtStoryRow[] = []): ArtStoryContext {
+  const sceneKey = normalizeName(name)
+  const matchedRows = rows.filter((row) => normalizeName(row.scene_name ?? '') === sceneKey).slice(0, 8)
+  if (!matchedRows.length) return {}
+  const characters = uniqueNonEmpty(matchedRows.flatMap((row) => row.character_names ?? [])).slice(0, 8)
+  const props = uniqueNonEmpty(matchedRows.flatMap((row) => row.prop_names ?? [])).slice(0, 8)
+  const actions = matchedRows
+    .map((row, index) => {
+      const dialogue = row.dialogue?.trim() ? `；台词/旁白：${compactText(row.dialogue, 36)}` : ''
+      return `${index + 1}. ${compactText(row.description, 56)}${dialogue}`
+    })
+    .join('\n')
+  return {
+    characters,
+    props,
+    story_context: [
+      `这个场景在故事中承载以下镜头和表演：\n${actions}`,
+      characters.length ? `主要出场角色：${characters.join('、')}。` : '',
+      props.length ? `剧情会使用的道具（只用于预留表演位置，不要直接画出道具本体）：${props.join('、')}。` : '',
+      description.trim() ? `原始场景描述：${description.trim()}。` : '',
+    ].filter(Boolean).join('\n'),
+  }
+}
+
+function storyContextFromDescription(description: string) {
+  const match = description.match(/这个场景在故事中承载以下镜头和表演：[\s\S]+$/)
+  return match?.[0]?.trim() ?? ''
+}
+
+function sceneStoryPromptAppend(description: string) {
+  const story = storyContextFromDescription(description)
+  if (!story) return ''
+  return [
+    '【故事上下文补充】',
+    story,
+    '',
+    '【故事表达设计要求】',
+    '场景设计必须服务剧情表演，不是单纯风景图。请根据上面的故事镜头和角色行动，设计可供角色进入、停留、交流、观察、移动或使用道具的空场景；前景、中景、远景要能支持后续分镜切换。必须预留角色行动路线、停留点、视线方向、道具使用位置、悬挂点、摆放区或取景角度，但不要直接生成独立道具本体。画面里只能出现场景固定结构和环境自带陈设，禁止把角色手持道具、可单独生成的道具资产、剧情动作画进场景图。',
+  ].join('\n')
+}
+
+function normalizeScenePromptForEmptyStage(prompt: string) {
+  return prompt
+    .replace(
+      '场景设计必须服务剧情表演，不是单纯风景图。请根据上面的故事镜头和角色行动，设计可供角色进入、停留、交流、观察、移动或使用道具的空间；前景、中景、远景要能支持后续分镜切换。必须把剧情需要的关键道具、行动路线、角色停留点、视线方向和情绪氛围纳入场景设计。',
+      '场景设计必须服务剧情表演，不是单纯风景图。请根据上面的故事镜头和角色行动，设计可供角色进入、停留、交流、观察、移动或使用道具的空场景；前景、中景、远景要能支持后续分镜切换。必须预留角色行动路线、停留点、视线方向、道具使用位置、悬挂点、摆放区或取景角度，但不要直接生成独立道具本体。画面里只能出现场景固定结构和环境自带陈设，禁止把角色手持道具、可单独生成的道具资产、剧情动作画进场景图。',
+    )
+    .replace(
+      '必须是3D动画场景设定图，物体边缘干净，形体略微卡通化，材质柔和，色彩明亮，空间像动画电影里的可制作场景；禁止真实照片、实拍风景、摄影级写实、自然风光照片、旅游宣传图、写实产品摄影。',
+      '必须是3D动画空场景设定图，物体边缘干净，形体略微卡通化，材质柔和，色彩明亮，空间像动画电影里的可制作场景；禁止真实照片、实拍风景、摄影级写实、自然风光照片、旅游宣传图、写实产品摄影；禁止出现人物、角色、手持道具、拍立得相机、通讯卡、剧情专属道具或可独立生成的道具资产。',
+    )
+    .replace(
+      /需要支持的关键道具：(.+?)。/g,
+      '剧情会使用的道具（只用于预留表演位置，不要直接画出道具本体）：$1。',
+    )
+}
+
+function normalizeArtDesignBoard(board: ArtDesignBoard): ArtDesignBoard {
+  return {
+    ...board,
+    items: board.items.map((item) => {
+      if (item.type !== 'scene') return item
+      const prompt = normalizeScenePromptForEmptyStage(item.prompt)
+      const description = normalizeScenePromptForEmptyStage(item.description)
+      if (prompt === item.prompt && description === item.description) return item
+      return { ...item, prompt, description }
+    }),
+  }
+}
+
+function mergeArtItemWithStoryContext(existing: ArtDesignItem, extracted: ArtDesignItem) {
+  if (existing.type !== 'scene' || extracted.type !== 'scene' || existing.status === 'submitted') return existing
+  const story = storyContextFromDescription(extracted.description)
+  const normalizedPrompt = normalizeScenePromptForEmptyStage(existing.prompt)
+  if (!story || existing.description.includes(story)) {
+    return normalizedPrompt === existing.prompt ? existing : { ...existing, prompt: normalizedPrompt, updated_at: new Date().toISOString() }
+  }
+  const append = sceneStoryPromptAppend(extracted.description)
+  return {
+    ...existing,
+    description: [existing.description.trim(), story].filter(Boolean).join('\n\n'),
+    prompt: append && !existing.prompt.includes('【故事上下文补充】') && !existing.prompt.includes('【故事表达设计要求】')
+      ? [normalizedPrompt.trim(), append].filter(Boolean).join('\n\n')
+      : normalizedPrompt,
+    updated_at: new Date().toISOString(),
+  }
+}
+
 function assetPrompt(type: ArtDesignType, name: string, description: string) {
   const subject = description.trim() || `${name}的造型与关键特征`
   const styleKeywords = '3D数字渲染艺术, 超高清, 8k, 3D动画，电影级渲染, 高分辨率, 极致细节'
@@ -100,10 +211,13 @@ function assetPrompt(type: ArtDesignType, name: string, description: string) {
 【画面内容描述】
 场景“${name}”，${subject}。
 
+【故事表达设计要求】
+场景设计必须服务剧情表演，不是单纯风景图。请根据上面的故事镜头和角色行动，设计可供角色进入、停留、交流、观察、移动或使用道具的空场景；前景、中景、远景要能支持后续分镜切换。必须预留角色行动路线、停留点、视线方向、道具使用位置、悬挂点、摆放区或取景角度，但不要直接生成独立道具本体。画面里只能出现场景固定结构和环境自带陈设，禁止把角色手持道具、可单独生成的道具资产、剧情动作画进场景图。
+
 21:9横向画面，广角视野，不出现任何LOGO、文字、水印。左侧是主图，展示完整场景空间、主要出入口、关键陈设、空间动线和光线氛围；右侧需要展示鸟瞰图、特写细节图、侧向结构图。整体是场景概念设定页，禁止人物、剧情动作和分镜格漫画感，便于后续分镜统一环境。
 
 【风格硬约束】
-必须是3D动画场景设定图，物体边缘干净，形体略微卡通化，材质柔和，色彩明亮，空间像动画电影里的可制作场景；禁止真实照片、实拍风景、摄影级写实、自然风光照片、旅游宣传图、写实产品摄影。`
+必须是3D动画空场景设定图，物体边缘干净，形体略微卡通化，材质柔和，色彩明亮，空间像动画电影里的可制作场景；禁止真实照片、实拍风景、摄影级写实、自然风光照片、旅游宣传图、写实产品摄影；禁止出现人物、角色、手持道具、拍立得相机、通讯卡、剧情专属道具或可独立生成的道具资产。`
   }
   return `生成国产少儿3D动画风格的道具概念设定页，非真实产品摄影，非写实商品图，卡通化3D道具建模，动画电影渲染，柔和全局光照，明亮清晰色彩，干净材质，适合3D动画制作参考。东方玄幻美学风格，CG风格，${styleKeywords}。
 
@@ -120,16 +234,21 @@ export function buildExtractedArtItems(input: {
   characters: Array<{ name: string; description: string }>
   scenes: Array<{ name: string; description: string }>
   props: Array<{ name: string; description?: string }>
+  rows?: ArtStoryRow[]
 }) {
   const create = (type: ArtDesignType, name: string, description: string): ArtDesignItem => {
     const timestamp = new Date().toISOString()
+    const story = type === 'scene' ? sceneStoryContext(name, description, input.rows) : {}
+    const enrichedDescription = type === 'scene' && story.story_context
+      ? [description.trim(), story.story_context].filter(Boolean).join('\n\n')
+      : description
     return {
       id: `art_${nanoid(12)}`,
       type,
       name: name.trim(),
-      description: description?.trim() ?? '',
+      description: enrichedDescription?.trim() ?? '',
       variant_name: '默认',
-      prompt: assetPrompt(type, name.trim(), description?.trim() ?? ''),
+      prompt: assetPrompt(type, name.trim(), enrichedDescription?.trim() ?? ''),
       decision: 'pending',
       status: 'pending_review',
       versions: [],
@@ -148,7 +267,10 @@ export function mergeExtractedArtItems(board: ArtDesignBoard, extracted: ArtDesi
   const existing = new Map(
     board.items.map((item) => [`${item.type}:${normalizeName(item.name)}`, item])
   )
-  const merged = extracted.map((item) => existing.get(`${item.type}:${normalizeName(item.name)}`) ?? item)
+  const merged = extracted.map((item) => {
+    const current = existing.get(`${item.type}:${normalizeName(item.name)}`)
+    return current ? mergeArtItemWithStoryContext(current, item) : item
+  })
   return {
     ...board,
     source_script: script,

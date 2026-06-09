@@ -408,11 +408,11 @@
                 <p class="mb-2 text-xs text-ink-muted">提示词里的 @图片 / @参考帧 对应关系</p>
                 <div class="flex flex-wrap gap-1.5">
                   <span
-                    v-for="(fileId, index) in card.asset_catalog_file_ids"
-                    :key="fileId"
+                    v-for="(binding, index) in visualAssetBindings(card)"
+                    :key="binding.file_id"
                     class="rounded-full border border-brand-500/20 bg-brand-50 px-2 py-1 text-xs text-brand-300"
                   >
-                    @图片{{ index + 1 }} = {{ assetNameByFileId(fileId) }}
+                    @图片{{ index + 1 }} = {{ binding.name }}
                   </span>
                   <span
                     v-for="(reference, index) in card.continuity_references"
@@ -421,7 +421,7 @@
                   >
                     {{ continuityAlias(reference.mode, index) }} = {{ continuityReferenceSourceLabel(card, reference.id) }}
                   </span>
-                  <span v-if="!card.asset_catalog_file_ids.length && !card.continuity_references.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
+                  <span v-if="!visualAssetBindings(card).length && !card.continuity_references.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
                 </div>
               </div>
 
@@ -522,7 +522,7 @@
                   />
                 </div>
 
-                <div v-if="previousCard(card)?.reference_frames.length" class="space-y-2">
+                <div v-if="availableContinuityFrames(card).length" class="space-y-2">
                   <div class="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
                     <select
                       class="input text-xs"
@@ -548,14 +548,17 @@
                   </div>
                   <div class="flex gap-2 overflow-x-auto pb-1">
                     <button
-                      v-for="frame in availableContinuityFrames(card)"
-                      :key="frame.id"
+                      v-for="item in availableContinuityFrames(card)"
+                      :key="item.frame.id"
                       type="button"
                       class="group relative h-20 w-36 shrink-0 overflow-hidden rounded border border-line bg-bg-elevated disabled:cursor-not-allowed disabled:opacity-60"
                       :disabled="addingContinuityCardId === card.id"
-                      @click="addContinuityReference(card, frame.id)"
+                      @click="addContinuityReference(card, item.source.id, item.frame.id)"
                     >
-                      <img :src="frame.public_url" class="h-full w-full object-cover" :alt="`${previousCard(card)?.title} 参考帧`" />
+                      <img :src="item.frame.public_url" class="h-full w-full object-cover" :alt="`${item.source.title} 参考帧`" />
+                      <span class="absolute left-1 top-1 max-w-[8rem] truncate rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white/90">
+                        {{ item.source.title }}
+                      </span>
                       <span class="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
                         引用到本卡
                       </span>
@@ -563,7 +566,7 @@
                   </div>
                 </div>
                 <p v-else class="text-[11px] leading-5 text-ink-muted">
-                  上一张卡片还没有截取参考帧。先放大上一段视频，暂停到合适画面后点击“截取当前帧”。
+                  当前项目还没有其他镜头可引用的截图。先放大任意已生成视频，暂停到合适画面后点击“截取当前帧”。
                 </p>
 
                 <div v-if="card.continuity_references.length" class="space-y-2">
@@ -817,6 +820,7 @@ import type {
   AssetCatalogEntity,
   AssetCatalogFile,
   Project,
+  SeedanceAssetBinding,
   SeedanceBoard,
   SeedanceCard,
   SeedanceContinuityReferenceMode,
@@ -985,17 +989,21 @@ const mentionOptions = computed(() => {
   const card = cards.value.find((item) => item.id === mentionState.cardId)
   if (!card) return []
   const query = mentionState.query.trim().toLowerCase()
-  // 中文说明：@ 候选包含当前卡片已勾选资产，以及本卡已经引用的连续性截图。
-  const assetOptions: MentionOption[] = card.asset_catalog_file_ids
-    .map((fileId) => imageAssets.value.find((asset) => asset.file.id === fileId))
-    .filter(Boolean)
-    .map((asset) => {
+  // 中文说明：@ 图片编号必须跟实际视频提交的 asset_bindings 顺序一致，避免弹窗编号和提示词编号串位。
+  const assetOptions: MentionOption[] = visualAssetBindings(card)
+    .map((binding, index) => ({
+      binding,
+      index,
+      asset: imageAssets.value.find((candidate) => candidate.file.id === binding.file_id),
+    }))
+    .filter((item) => Boolean(item.asset))
+    .map(({ binding, index, asset }) => {
       const item = asset as SeedanceSlotAsset
       return {
         id: `asset:${item.file.id}`,
         kind: 'asset',
-        alias: nextImageAlias(card, item.file.id),
-        title: item.entity.display_name,
+        alias: `@图片${index + 1}`,
+        title: binding.name || item.entity.display_name,
         subtitle: `${typeLabel(item.entity.type)} · ${item.file.display_name || item.file.original_name}`,
         public_url: item.file.public_url ?? '',
         file: item.file,
@@ -1034,8 +1042,37 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   return '资产'
 }
 
+function bindingFromSlotAsset(asset: SeedanceSlotAsset): SeedanceAssetBinding | null {
+  if (asset.entity.type === 'audio' || asset.file.file_type === 'audio') return null
+  if (!asset.file.public_url) return null
+  if (!['character', 'scene', 'prop', 'reference'].includes(asset.entity.type)) return null
+  return {
+    file_id: asset.file.id,
+    entity_id: asset.entity.id,
+    name: asset.entity.display_name,
+    type: asset.entity.type === 'reference' || asset.file.file_type === 'reference'
+      ? 'reference'
+      : asset.entity.type as SeedanceAssetBinding['type'],
+    public_url: asset.file.public_url,
+  }
+}
+
 function visualAssetBindings(card: SeedanceCard) {
-  return card.asset_bindings.filter((asset) => asset.type !== 'audio' && Boolean(asset.public_url))
+  const bindings = card.asset_bindings
+    .filter((asset) => asset.type !== 'audio' && Boolean(asset.public_url))
+    .map((asset) => ({ ...asset }))
+  const bindingIds = new Set(bindings.map((asset) => asset.file_id))
+  // 中文说明：卡槽刚勾选但还没保存时，后端尚未重算 asset_bindings；这里按勾选顺序实时补齐，保证 @图片 弹窗立刻可用。
+  for (const fileId of card.asset_catalog_file_ids) {
+    if (bindingIds.has(fileId)) continue
+    const asset = imageAssets.value.find((candidate) => candidate.file.id === fileId)
+    if (!asset) continue
+    const binding = bindingFromSlotAsset(asset)
+    if (!binding) continue
+    bindings.push(binding)
+    bindingIds.add(binding.file_id)
+  }
+  return bindings
 }
 
 function audioAssetBindings(card: SeedanceCard) {
@@ -1129,8 +1166,9 @@ function assetNameByFileId(fileId: string) {
 }
 
 function nextImageAlias(card: SeedanceCard, fileId?: string) {
-  const existingIndex = fileId ? card.asset_catalog_file_ids.indexOf(fileId) : -1
-  const index = existingIndex >= 0 ? existingIndex : card.asset_catalog_file_ids.length
+  const imageBindings = visualAssetBindings(card)
+  const existingIndex = fileId ? imageBindings.findIndex((binding) => binding.file_id === fileId) : -1
+  const index = existingIndex >= 0 ? existingIndex : imageBindings.length
   return `@图片${index + 1}`
 }
 
@@ -1216,7 +1254,9 @@ function previousCard(card: SeedanceCard) {
 }
 
 function availableContinuityFrames(card: SeedanceCard) {
-  return previousCard(card)?.reference_frames ?? []
+  return cards.value
+    .filter((source) => source.id !== card.id)
+    .flatMap((source) => source.reference_frames.map((frame) => ({ source, frame })))
 }
 
 function continuityModeForCard(card: SeedanceCard) {
@@ -1227,13 +1267,6 @@ function continuityNoteForCard(card: SeedanceCard) {
   const mode = continuityModeForCard(card)
   if (mode === 'custom') return continuityNoteByCard[card.id]?.trim() || continuityModeOptions.find((item) => item.value === 'custom')!.note
   return continuityModeOptions.find((item) => item.value === mode)?.note ?? continuityModeOptions[0].note
-}
-
-function appendContinuityPrompt(prompt: string, note: string) {
-  const block = `【连续性参考】\n${note}`
-  if (prompt.includes(note)) return prompt
-  if (prompt.includes('【连续性参考】')) return `${prompt.trim()}\n${note}`
-  return `${prompt.trim()}\n\n${block}`.trim()
 }
 
 function continuityReferenceFrame(card: SeedanceCard, referenceId: string) {
@@ -1405,7 +1438,7 @@ function insertMention(card: SeedanceCard, option: MentionOption) {
   const el = getPromptInputElement(card.id)
   const cursor = el?.selectionStart ?? card.prompt.length
   const start = mentionState.start >= 0 ? mentionState.start : cursor
-  if (option.kind === 'asset' && (!option.file || !card.asset_catalog_file_ids.includes(option.file.id))) return
+  if (option.kind === 'asset' && (!option.file || !visualAssetBindings(card).some((binding) => binding.file_id === option.file?.id))) return
   const alias = option.alias
   const before = card.prompt.slice(0, start)
   const after = card.prompt.slice(cursor)
@@ -1579,7 +1612,7 @@ async function captureViewerFrame() {
     })
     replaceCard(result.card)
     await loadData({ silent: true })
-    message.value = `已从「${card.title}」截取当前帧，可在下一张卡片里引用。`
+    message.value = `已从「${card.title}」截取当前帧，可在当前项目的其他 Seedance 卡片里引用。`
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '截取当前帧失败，请确认视频已加载完成'
   } finally {
@@ -1587,9 +1620,9 @@ async function captureViewerFrame() {
   }
 }
 
-async function addContinuityReference(card: SeedanceCard, frameId: string) {
-  const source = previousCard(card)
-  if (!source) return
+async function addContinuityReference(card: SeedanceCard, sourceCardId: string, frameId: string) {
+  const source = cards.value.find((item) => item.id === sourceCardId)
+  if (!source || source.id === card.id) return
   const mode = continuityModeForCard(card)
   const note = continuityNoteForCard(card)
   addingContinuityCardId.value = card.id
@@ -1601,14 +1634,10 @@ async function addContinuityReference(card: SeedanceCard, frameId: string) {
       mode,
       note,
     })
-    const prompt = appendContinuityPrompt(updated.prompt, note)
-    const saved = prompt === updated.prompt
-      ? updated
-      : await seedanceApi.updateCard(projectId.value, updated.id, { prompt })
-    replaceCard(saved)
-    message.value = `已把「${source.title}」的选定帧引用到「${card.title}」。`
+    replaceCard(updated)
+    message.value = `已把「${source.title}」的选定帧加入「${card.title}」引用池；需要生效时请在提示词里 @ 对应参考帧。`
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '引用上一段参考帧失败'
+    error.value = reason instanceof Error ? reason.message : '引用参考帧失败'
   } finally {
     addingContinuityCardId.value = ''
   }

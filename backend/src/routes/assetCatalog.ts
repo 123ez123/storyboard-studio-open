@@ -12,8 +12,10 @@ import {
   createAssetFileRecord,
   createAssetVariant,
   deleteAssetEntity,
+  getAssetFile,
   getAssetEntity,
   listAssetEntities,
+  replaceAssetFileContent,
   updateAssetEntity,
   type AssetCatalogType,
   type AssetFileType,
@@ -99,6 +101,23 @@ function inferFileType(filename: string): AssetFileType {
   if (['.mp4', '.mov', '.webm'].includes(ext)) return 'video'
   if (['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(ext)) return 'audio'
   return 'reference'
+}
+
+function managedPublicUrl(entityType: AssetCatalogType, entityId: string, fileName: string) {
+  return `/managed-assets/${entityType}/${entityId}/${fileName}`
+}
+
+async function removeManagedFileIfSafe(filePath: string | undefined, nextFilePath: string) {
+  if (!filePath) return
+  const root = path.resolve(managedAssetDir())
+  const target = path.resolve(filePath)
+  if (target === path.resolve(nextFilePath)) return
+  if (!target.startsWith(root + path.sep)) return
+  try {
+    await fs.unlink(target)
+  } catch {
+    // 中文说明：旧文件清理失败不影响替换结果；数据库已经指向新文件。
+  }
 }
 
 async function copyLegacyRefToManaged(ref: RefAsset, entityId: string, entityType: AssetCatalogType) {
@@ -312,7 +331,7 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
     const filePath = path.join(targetDir, fileName)
     await fs.writeFile(filePath, fileBuffer)
 
-    const relativeUrl = `/managed-assets/${entity.type}/${entity.id}/${fileName}`
+    const relativeUrl = managedPublicUrl(entity.type, entity.id, fileName)
     const file = createAssetFileRecord({
       entity_id: entity.id,
       variant_id: fields.variant_id?.trim() || undefined,
@@ -336,6 +355,69 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
       detail: { entity_id: entity.id, file_id: file.id, file_type: file.file_type },
     })
     return reply.code(201).send({ file })
+  })
+
+  fastify.patch<{ Params: { id: string } }>('/asset-catalog/files/:id', async (request, reply) => {
+    const user = requireAssetManager(request, reply)
+    if (!user) return reply
+
+    const existing = getAssetFile(request.params.id)
+    if (!existing) return reply.code(404).send({ error: 'ASSET_FILE_NOT_FOUND', message: '资产文件不存在' })
+    const entity = getAssetEntity(existing.entity_id)
+    if (!entity) return reply.code(404).send({ error: 'ASSET_NOT_FOUND', message: '资产不存在' })
+    if (existing.file_type !== 'image' && existing.file_type !== 'reference') {
+      return reply.code(400).send({ error: 'UNSUPPORTED_ASSET_FILE', message: '当前只支持替换图片类资产文件' })
+    }
+
+    const parts = request.parts()
+    let fileBuffer: Buffer | null = null
+    let originalName = 'asset.bin'
+
+    for await (const part of parts) {
+      if (part.type !== 'file') continue
+      const chunks: Buffer[] = []
+      for await (const chunk of part.file) chunks.push(chunk)
+      fileBuffer = Buffer.concat(chunks)
+      originalName = part.filename || originalName
+      break
+    }
+
+    if (!fileBuffer) {
+      return reply.code(400).send({ error: 'INVALID_ASSET_FILE', message: '请选择要替换的新图片' })
+    }
+    const fileType = inferFileType(originalName)
+    if (fileType !== 'image') {
+      return reply.code(400).send({ error: 'UNSUPPORTED_ASSET_FILE', message: '只能用图片文件替换图片资产' })
+    }
+
+    const fileName = `${existing.id}_replace_${Date.now()}_${safeFileName(originalName)}`
+    const targetDir = path.join(managedAssetDir(), entity.type, entity.id)
+    await fs.mkdir(targetDir, { recursive: true })
+    const filePath = path.join(targetDir, fileName)
+    await fs.writeFile(filePath, fileBuffer)
+
+    const file = replaceAssetFileContent({
+      id: existing.id,
+      file_type: 'image',
+      file_path: filePath,
+      public_url: managedPublicUrl(entity.type, entity.id, fileName),
+      original_name: originalName,
+      uploaded_by: user.id,
+    })
+    await removeManagedFileIfSafe(existing.file_path, filePath)
+
+    recordSystemLog({
+      request,
+      user,
+      level: 'info',
+      category: 'asset',
+      action: 'replace_asset_file',
+      result: 'success',
+      message: '替换资产文件成功',
+      cn_message: `${user.name} 替换了资产 ${entity.display_name} 的文件 ${existing.display_name}。`,
+      detail: { entity_id: entity.id, file_id: existing.id, file_type: file?.file_type },
+    })
+    return { file }
   })
 
   fastify.post('/asset-catalog/migrate-references', async (request, reply) => {
