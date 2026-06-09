@@ -190,7 +190,20 @@
                   <input v-model="item.name" class="input text-sm" placeholder="资产名称" />
                 </div>
                 <textarea v-model="item.description" class="input min-h-[64px] text-sm" placeholder="外形、空间或道具特点" />
-                <textarea v-model="item.prompt" class="input min-h-[104px] text-sm leading-relaxed" placeholder="生成提示词" />
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs text-ink-muted">生成提示词</span>
+                    <button
+                      type="button"
+                      class="rounded-full border border-line px-3 py-1 text-xs text-ink-secondary transition-colors hover:border-brand-500/50 hover:text-brand-400"
+                      title="全屏编辑提示词"
+                      @click="openPromptFullscreen(item.id)"
+                    >
+                      全屏编辑
+                    </button>
+                  </div>
+                  <textarea v-model="item.prompt" class="input min-h-[104px] text-sm leading-relaxed" placeholder="生成提示词" />
+                </div>
                 <div v-if="item.versions.length > 1" class="flex gap-2 overflow-x-auto">
                   <button
                     v-for="version in item.versions"
@@ -282,11 +295,53 @@
       :title="previewImageTitle"
       @close="closeImagePreview"
     />
+
+    <Teleport to="body">
+      <div
+        v-if="promptFullscreenItem"
+        class="fixed inset-0 z-[160] flex items-center justify-center bg-black/82 p-5 backdrop-blur-sm"
+        @click.self="closePromptFullscreen"
+      >
+        <div class="flex h-[88vh] w-[min(1180px,96vw)] flex-col overflow-hidden rounded-xl border border-line bg-bg-panel shadow-2xl">
+          <div class="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+            <div class="min-w-0">
+              <p class="truncate text-sm font-semibold text-ink-primary">{{ promptFullscreenItem.name }}</p>
+              <p class="mt-1 text-xs text-ink-muted">{{ typeLabel(promptFullscreenItem.type) }} · 提示词全屏编辑</p>
+            </div>
+            <button
+              type="button"
+              class="flex h-9 w-9 items-center justify-center rounded-full border border-line text-ink-secondary transition-colors hover:border-brand-500/50 hover:text-brand-400"
+              title="关闭"
+              @click="closePromptFullscreen"
+            >
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div class="flex min-h-0 flex-1 flex-col p-5">
+            <textarea
+              ref="fullscreenPromptRef"
+              v-model="promptFullscreenItem.prompt"
+              class="input min-h-0 flex-1 resize-none text-sm leading-7"
+              placeholder="生成提示词"
+              @wheel.stop
+            />
+            <div class="mt-4 flex items-center justify-end gap-2">
+              <button type="button" class="btn-secondary text-sm" @click="closePromptFullscreen">完成</button>
+              <button type="button" class="btn-primary text-sm" :disabled="savingIds.has(promptFullscreenItem.id)" @click="savePromptFullscreen">
+                {{ savingIds.has(promptFullscreenItem.id) ? '保存中...' : '保存编辑' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import ImagePreviewModal from '@/components/common/ImagePreviewModal.vue'
@@ -316,6 +371,8 @@ const message = ref('')
 const error = ref('')
 const previewImageUrl = ref('')
 const previewImageTitle = ref('')
+const promptFullscreenItemId = ref('')
+const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const FILTER_TYPES: Array<{ value: '' | ArtDesignType; label: string }> = [
@@ -355,6 +412,7 @@ const allVisibleSelected = computed(() => visibleGeneratableItems.value.length >
 const usesResolution = computed(() => RESOLUTION_MODEL_VALUES.has(generateOptions.model))
 const selectedModelDesc = computed(() => ART_IMAGE_MODELS.find((item) => item.value === generateOptions.model)?.desc ?? '')
 const pageTitle = computed(() => currentProject.value ? `${currentProject.value.title} · 美术资产` : '美术资产')
+const promptFullscreenItem = computed(() => items.value.find((item) => item.id === promptFullscreenItemId.value) ?? null)
 const scriptSourceLabel = computed(() => {
   const count = currentProject.value?.script?.trim().length ?? 0
   return count ? `使用本项目已保存剧本（${count} 字）` : '本项目尚未保存剧本'
@@ -366,6 +424,22 @@ function typeLabel(type: ArtDesignType) {
 
 function countWorkType(type: '' | ArtDesignType) {
   return type ? workItems.value.filter((item) => item.type === type).length : workItems.value.length
+}
+
+async function openPromptFullscreen(itemId: string) {
+  promptFullscreenItemId.value = itemId
+  await nextTick()
+  fullscreenPromptRef.value?.focus()
+}
+
+function closePromptFullscreen() {
+  promptFullscreenItemId.value = ''
+}
+
+async function savePromptFullscreen() {
+  if (!promptFullscreenItem.value) return
+  await saveItem(promptFullscreenItem.value)
+  closePromptFullscreen()
 }
 
 function requestGenerateOptions() {
