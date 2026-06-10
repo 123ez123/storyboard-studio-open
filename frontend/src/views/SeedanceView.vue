@@ -376,6 +376,15 @@
                   </svg>
                 </button>
               </div>
+              <div class="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-bg-panel px-3 py-2">
+                <button class="btn-secondary text-sm px-4 py-2" :disabled="isBusy(card)" @click="generatePreview(card)">
+                  {{ card.preview_versions.length ? '重新生成预览图' : '生成预览图' }}
+                </button>
+                <button class="btn-primary text-sm px-4 py-2" :disabled="isBusy(card) || !card.asset_bindings.length" @click="generateVideo(card)">
+                  {{ card.video_versions.length ? '重做视频' : '生成视频' }}
+                </button>
+                <span v-if="isBusy(card)" class="text-xs text-ink-muted">当前任务处理中</span>
+              </div>
               <div
                 v-if="mentionState.open && mentionState.cardId === card.id && mentionOptions.length"
                 class="fixed z-[180] max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-bg-panel shadow-2xl"
@@ -1486,6 +1495,31 @@ function insertMention(card: SeedanceCard, option: MentionOption) {
   })
 }
 
+function latestVideoVersion(card: SeedanceCard) {
+  return card.video_versions[card.video_versions.length - 1]
+}
+
+function shouldShowFreshVideo(previous: SeedanceCard | undefined, next: SeedanceCard) {
+  if (!previous) return false
+  const latest = latestVideoVersion(next)
+  if (!latest) return false
+  const previousLatestVersion = latestVideoVersion(previous)?.version ?? 0
+  return latest.version > previousLatestVersion
+}
+
+function applyFreshBoard(nextBoard: SeedanceBoard) {
+  const previousCards = new Map(cards.value.map((card) => [card.id, card]))
+  const nextCards = nextBoard.cards.map((card) => {
+    const previous = previousCards.get(card.id)
+    if (!shouldShowFreshVideo(previous, card)) return card
+    const latest = latestVideoVersion(card)
+    if (!latest) return card
+    mediaModeByCard[card.id] = 'video'
+    return { ...card, selected_video_version: latest.version }
+  })
+  board.value = { ...nextBoard, cards: nextCards }
+}
+
 async function loadData(options: { silent?: boolean } = {}) {
   if (!options.silent) {
     loading.value = true
@@ -1498,7 +1532,7 @@ async function loadData(options: { silent?: boolean } = {}) {
       assetCatalogApi.listEntities(),
     ])
     currentProject.value = project
-    board.value = nextBoard
+    applyFreshBoard(nextBoard)
     catalog.value = assets
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '读取 Seedance 工作台失败'
@@ -1735,7 +1769,16 @@ async function selectVideoVersion(card: SeedanceCard, version: number) {
 function replaceCard(updated: SeedanceCard) {
   if (!board.value) return
   const index = board.value.cards.findIndex((card) => card.id === updated.id)
-  if (index >= 0) board.value.cards[index] = updated
+  if (index >= 0) {
+    const previous = board.value.cards[index]
+    const latest = latestVideoVersion(updated)
+    if (latest && shouldShowFreshVideo(previous, updated)) {
+      mediaModeByCard[updated.id] = 'video'
+      board.value.cards[index] = { ...updated, selected_video_version: latest.version }
+      return
+    }
+    board.value.cards[index] = updated
+  }
 }
 
 async function generatePreview(card: SeedanceCard) {
