@@ -151,6 +151,48 @@ function normalizeName(value: string | undefined) {
     .trim()
 }
 
+function normalizeAssetReferenceLabel(value: string | undefined) {
+  return normalizeName(value)
+    .replace(/角色资产图|人物资产图|场景资产图|道具资产图|群像构图资产图|声音资产|音频资产|角色形象|场景空间|道具外观|角色|人物|场景|道具|声音|参考图|资产图|资产/gu, '')
+    .trim()
+}
+
+function assetReferenceLabelMatches(referenceLabel: string, bindingName: string) {
+  const left = normalizeAssetReferenceLabel(referenceLabel)
+  const right = normalizeAssetReferenceLabel(bindingName)
+  if (!left || !right) return false
+  return left === right || left.includes(right) || right.includes(left)
+}
+
+function promptImageReferenceLabels(prompt: string) {
+  const refs = new Map<number, string>()
+  const patterns = [
+    /@图片\s*(\d+)\s*[=＝]\s*([^\n。；;]+)/g,
+    /@Image\s*(\d+)\s*[=＝]\s*([^\n。；;]+)/gi,
+  ]
+  for (const pattern of patterns) {
+    for (const match of prompt.matchAll(pattern)) {
+      const index = Number(match[1])
+      const label = match[2]?.trim()
+      if (Number.isFinite(index) && index > 0 && label && !refs.has(index)) refs.set(index, label)
+    }
+  }
+  return [...refs.entries()].sort((a, b) => a[0] - b[0]).map(([, label]) => label)
+}
+
+function sortImageBindingsByPromptReferences(prompt: string, bindings: SeedanceAssetBinding[]) {
+  const labels = promptImageReferenceLabels(prompt)
+  if (!labels.length || bindings.length < 2) return bindings
+  const remaining = [...bindings]
+  const ordered: SeedanceAssetBinding[] = []
+  for (const label of labels) {
+    const index = remaining.findIndex((binding) => assetReferenceLabelMatches(label, binding.name))
+    if (index < 0) continue
+    ordered.push(remaining.splice(index, 1)[0])
+  }
+  return [...ordered, ...remaining]
+}
+
 function normalizeCueText(value: string | undefined) {
   return (value ?? '')
     .toLowerCase()
@@ -371,10 +413,12 @@ function extractAudioSpeakers(prompt: string, availableNames: string[]) {
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
   let hasAmbiguousCue = false
+  let hasAudioCue = false
 
   for (const rawLine of String(prompt ?? '').split(/\r?\n/)) {
     const line = rawLine.trim()
     if (!/角色对白|旁白OS|画外音VO|内心独白|的声音/.test(line)) continue
+    hasAudioCue = true
     const speakerZone = textBeforeFirstQuote(line)
     const beforeCount = speakers.size
     for (const name of sortedNames) {
@@ -385,7 +429,7 @@ function extractAudioSpeakers(prompt: string, availableNames: string[]) {
     }
   }
 
-  return { speakers: Array.from(speakers), hasAmbiguousCue }
+  return { speakers: Array.from(speakers), hasAmbiguousCue, hasAudioCue }
 }
 
 function contextText(card: Pick<SeedanceCard, 'title' | 'description' | 'prompt' | 'character_names' | 'scene_names' | 'prop_names'>) {
@@ -582,7 +626,7 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
   const audioSpeakers = extractAudioSpeakers(card.prompt, audioNames)
   const audioBindingNames = Array.from(new Set([
     ...audioSpeakers.speakers,
-    ...(audioSpeakers.speakers.length && !audioSpeakers.hasAmbiguousCue ? [] : card.character_names),
+    ...(audioSpeakers.hasAudioCue && audioSpeakers.hasAmbiguousCue ? card.character_names : []),
   ]))
   const desiredAudioNames = new Set(audioBindingNames.map(normalizeName).filter(Boolean))
   const groups: Array<{ type: 'character' | 'scene' | 'prop' | 'audio'; names: string[] }> = [
@@ -646,7 +690,10 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
 
 export function buildSeedanceReferencePrompt(card: SeedanceCard) {
   if (!card.asset_bindings.length) return strengthenSeedancePrompt(card.prompt)
-  const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
+  const imageBindings = sortImageBindingsByPromptReferences(
+    card.prompt,
+    card.asset_bindings.filter((binding) => binding.type !== 'audio')
+  )
   const audioBindings = card.asset_bindings.filter((binding) => binding.type === 'audio')
   const lines = imageBindings.map(buildAssetReferenceLine)
   const audioLines = audioBindings.map((binding, index) => {

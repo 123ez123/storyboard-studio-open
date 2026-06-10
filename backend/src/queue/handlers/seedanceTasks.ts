@@ -173,11 +173,9 @@ function selectedImageFileIds(card: SeedanceCard) {
 }
 
 function selectedAudioFileIds(card: SeedanceCard) {
-  const bindingIds = card.asset_bindings
+  return card.asset_bindings
     .filter((binding) => binding.type === 'audio')
     .map((binding) => binding.file_id)
-  const ids = bindingIds.length ? bindingIds : card.asset_catalog_file_ids
-  return ids
     .filter((fileId) => getAssetFile(fileId)?.file_type === 'audio')
     .filter((fileId, index, source) => source.indexOf(fileId) === index)
     .slice(0, 3)

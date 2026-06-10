@@ -1072,7 +1072,7 @@ function visualAssetBindings(card: SeedanceCard) {
     bindings.push(binding)
     bindingIds.add(binding.file_id)
   }
-  return bindings
+  return sortBindingsByPromptReferences(card, bindings)
 }
 
 function audioAssetBindings(card: SeedanceCard) {
@@ -1098,6 +1098,35 @@ function namesMatch(required: string, actual: string) {
   const right = normalizeAssetLabel(actual)
   if (!left || !right) return false
   return left === right || left.includes(right) || right.includes(left)
+}
+
+function promptImageReferenceLabels(prompt: string) {
+  const refs = new Map<number, string>()
+  const patterns = [
+    /@图片\s*(\d+)\s*[=＝]\s*([^\n。；;]+)/g,
+    /@Image\s*(\d+)\s*[=＝]\s*([^\n。；;]+)/gi,
+  ]
+  for (const pattern of patterns) {
+    for (const match of prompt.matchAll(pattern)) {
+      const index = Number(match[1])
+      const label = match[2]?.trim()
+      if (Number.isFinite(index) && index > 0 && label && !refs.has(index)) refs.set(index, label)
+    }
+  }
+  return [...refs.entries()].sort((a, b) => a[0] - b[0]).map(([, label]) => label)
+}
+
+function sortBindingsByPromptReferences(card: SeedanceCard, bindings: SeedanceAssetBinding[]) {
+  const labels = promptImageReferenceLabels(card.prompt)
+  if (!labels.length || bindings.length < 2) return bindings
+  const remaining = [...bindings]
+  const ordered: SeedanceAssetBinding[] = []
+  for (const label of labels) {
+    const index = remaining.findIndex((binding) => namesMatch(label, binding.name))
+    if (index < 0) continue
+    ordered.push(remaining.splice(index, 1)[0])
+  }
+  return [...ordered, ...remaining]
 }
 
 function selectedAssetsByType(card: SeedanceCard, type: SeedanceSlotType) {
@@ -1399,6 +1428,10 @@ function updateMentionState(card: SeedanceCard) {
     return
   }
   const query = beforeCursor.slice(atIndex + 1)
+  if (query.includes('@')) {
+    mentionState.open = false
+    return
+  }
   if (/[\s，。；;：:、（）()[\]{}"'“”‘’]/.test(query)) {
     mentionState.open = false
     return
@@ -1437,12 +1470,12 @@ function handlePromptBlur() {
 function insertMention(card: SeedanceCard, option: MentionOption) {
   const el = getPromptInputElement(card.id)
   const cursor = el?.selectionStart ?? card.prompt.length
-  const start = mentionState.start >= 0 ? mentionState.start : cursor
+  const start = mentionState.start >= 0 && card.prompt[mentionState.start] === '@' ? mentionState.start : cursor
   if (option.kind === 'asset' && (!option.file || !visualAssetBindings(card).some((binding) => binding.file_id === option.file?.id))) return
   const alias = option.alias
   const before = card.prompt.slice(0, start)
   const after = card.prompt.slice(cursor)
-  const separator = after.startsWith(' ') || after.startsWith('\n') || after.length === 0 ? '' : ' '
+  const separator = after.startsWith(' ') || after.startsWith('\n') ? '' : ' '
   card.prompt = `${before}${alias}${separator}${after}`
   mentionState.open = false
   window.setTimeout(() => {
