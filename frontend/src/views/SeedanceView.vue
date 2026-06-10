@@ -306,39 +306,49 @@
                         {{ statusLabel(card) }}
                       </span>
                     </div>
-                    <button
-                      v-if="visibleVideo(card)"
-                      type="button"
-                      class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
-                      title="放大播放视频"
-                      @click="openViewer(card.id)"
-                    >
-                      <video
-                        class="max-h-full max-w-full object-contain"
-                        muted
-                        loop
-                        playsinline
-                        preload="metadata"
-                        :src="visibleVideo(card)?.public_url"
-                        @error="markVideoBroken(card)"
-                      />
-                    </button>
-                    <button
-                      v-else-if="visiblePreview(card)"
-                      type="button"
-                      class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
-                      title="放大查看预览图"
-                      @click="openViewer(card.id)"
-                    >
-                      <img
-                        class="max-h-full max-w-full object-contain"
-                        :src="selectedPreview(card)?.public_url"
-                        :alt="card.title"
-                        draggable="false"
-                      />
-                    </button>
-                    <div v-else class="flex min-h-[18rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-muted">
-                      这张卡片还没有图片预览，先生成图片预览后再对图修改。
+                    <div class="relative flex min-h-0 flex-1">
+                      <button
+                        v-if="visibleVideo(card)"
+                        type="button"
+                        class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
+                        title="放大播放视频"
+                        @click="openViewer(card.id)"
+                      >
+                        <video
+                          class="max-h-full max-w-full object-contain"
+                          muted
+                          loop
+                          playsinline
+                          preload="metadata"
+                          :src="visibleVideo(card)?.public_url"
+                          @error="markVideoBroken(card)"
+                        />
+                      </button>
+                      <button
+                        v-else-if="visiblePreview(card)"
+                        type="button"
+                        class="group flex min-h-0 flex-1 items-center justify-center bg-black/80"
+                        title="放大查看预览图"
+                        @click="openViewer(card.id)"
+                      >
+                        <img
+                          class="max-h-full max-w-full object-contain"
+                          :src="selectedPreview(card)?.public_url"
+                          :alt="card.title"
+                          draggable="false"
+                        />
+                      </button>
+                      <div v-else class="flex min-h-[18rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-muted">
+                        这张卡片还没有图片预览，先生成图片预览后再对图修改。
+                      </div>
+                      <div v-if="isBusy(card)" class="seedance-glass-generating absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
+                        <div class="seedance-spinner scale-75">
+                          <span />
+                          <span />
+                          <span />
+                        </div>
+                        <span class="text-xs text-ink-secondary">{{ statusLabel(card) }}</span>
+                      </div>
                     </div>
                     <div class="border-t border-line px-4 py-3">
                       <p class="line-clamp-3 text-xs leading-5 text-ink-secondary">{{ card.description || '暂无描述' }}</p>
@@ -346,15 +356,15 @@
                   </aside>
                   <div class="min-h-0 overflow-y-auto p-4 space-y-3" @wheel.stop>
               <div class="grid grid-cols-[1fr_5rem_5.5rem] gap-2">
-                <input v-model="card.title" class="input text-sm" placeholder="标题" />
-                <input v-model.number="card.duration" type="number" min="4" max="15" class="input text-sm" />
-                <select v-model="card.resolution" class="input text-sm">
+                <input v-model="card.title" class="input text-sm" placeholder="标题" @input="scheduleAutoSave(card)" />
+                <input v-model.number="card.duration" type="number" min="4" max="15" class="input text-sm" @input="scheduleAutoSave(card)" />
+                <select v-model="card.resolution" class="input text-sm" @change="scheduleAutoSave(card)">
                   <option value="480p">480p</option>
                   <option value="720p">720p</option>
                   <option value="1080p">1080p</option>
                 </select>
               </div>
-              <textarea v-model="card.description" class="input min-h-[58px] text-sm" placeholder="描述" />
+              <textarea v-model="card.description" class="input min-h-[58px] text-sm" placeholder="描述" @input="scheduleAutoSave(card)" />
               <div class="relative">
                 <textarea
                   :ref="(el) => setPromptInputRef(card.id, el)"
@@ -602,9 +612,12 @@
                 </div>
               </div>
 
-              <button class="btn-secondary text-sm" :disabled="savingIds.has(card.id)" @click="saveCard(card)">
+              <div class="flex flex-wrap items-center gap-2">
+                <button class="btn-secondary text-sm" :disabled="savingIds.has(card.id)" @click="saveCard(card)">
                 {{ savingIds.has(card.id) ? '保存中...' : '保存修改' }}
-              </button>
+                </button>
+                <span class="text-xs text-ink-muted">{{ autoSaveStatusText(card.id) }}</span>
+              </div>
               <div class="grid gap-2 sm:grid-cols-2">
                 <button
                   v-if="canOperateSeedance && isBusy(card)"
@@ -855,6 +868,8 @@ const extractStage = ref('正在准备')
 const extractProgress = ref(0)
 const savingIds = ref(new Set<string>())
 const trackedTasks = ref(new Map<string, string>())
+const dirtyCardIds = ref(new Set<string>())
+const autoSaveStatusByCard = reactive<Record<string, 'dirty' | 'saving' | 'saved' | 'error'>>({})
 const editingCardId = ref('')
 const message = ref('')
 const error = ref('')
@@ -887,6 +902,9 @@ const mentionState = reactive({
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let pollingTasks = false
 let silentRefreshTimer: number | null = null
+const autoSaveTimers = new Map<string, number>()
+
+const AUTO_SAVE_DELAY_MS = 1200
 
 const SEEDANCE_PREVIEW_OPTIONS = {
   model: 'rh-image-g-2',
@@ -1193,7 +1211,8 @@ async function openPromptFullscreen(cardId: string) {
   fullscreenPromptRef.value?.focus()
 }
 
-function closePromptFullscreen() {
+async function closePromptFullscreen() {
+  if (promptFullscreenCardId.value) await flushAutoSave(promptFullscreenCardId.value)
   promptFullscreenCardId.value = ''
   mentionState.open = false
 }
@@ -1419,8 +1438,87 @@ function statusClass(card: SeedanceCard) {
   return 'border-line bg-bg-elevated text-ink-secondary'
 }
 
-function toggleEdit(cardId: string) {
-  editingCardId.value = editingCardId.value === cardId ? '' : cardId
+function editableCardSnapshot(card: SeedanceCard) {
+  return {
+    title: card.title,
+    description: card.description,
+    prompt: card.prompt,
+    duration: card.duration,
+    resolution: card.resolution,
+    aspect_ratio: card.aspect_ratio,
+    asset_catalog_file_ids: [...card.asset_catalog_file_ids],
+    character_names: [...card.character_names],
+    scene_names: [...card.scene_names],
+    prop_names: [...card.prop_names],
+  }
+}
+
+function editableSnapshotsMatch(left: ReturnType<typeof editableCardSnapshot>, right: ReturnType<typeof editableCardSnapshot>) {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function mergeEditableFields<T extends SeedanceCard>(target: T, source: SeedanceCard): T {
+  return {
+    ...target,
+    title: source.title,
+    description: source.description,
+    prompt: source.prompt,
+    duration: source.duration,
+    resolution: source.resolution,
+    aspect_ratio: source.aspect_ratio,
+    asset_catalog_file_ids: [...source.asset_catalog_file_ids],
+    character_names: [...source.character_names],
+    scene_names: [...source.scene_names],
+    prop_names: [...source.prop_names],
+  }
+}
+
+function setCardDirty(cardId: string, dirty: boolean) {
+  const next = new Set(dirtyCardIds.value)
+  if (dirty) next.add(cardId)
+  else next.delete(cardId)
+  dirtyCardIds.value = next
+}
+
+function clearAutoSaveTimer(cardId: string) {
+  const timer = autoSaveTimers.get(cardId)
+  if (timer) window.clearTimeout(timer)
+  autoSaveTimers.delete(cardId)
+}
+
+function scheduleAutoSave(card: SeedanceCard) {
+  setCardDirty(card.id, true)
+  autoSaveStatusByCard[card.id] = 'dirty'
+  clearAutoSaveTimer(card.id)
+  const timer = window.setTimeout(() => {
+    autoSaveTimers.delete(card.id)
+    void flushAutoSave(card.id)
+  }, AUTO_SAVE_DELAY_MS)
+  autoSaveTimers.set(card.id, timer)
+}
+
+async function flushAutoSave(cardId: string) {
+  const card = cards.value.find((item) => item.id === cardId)
+  if (savingIds.value.has(cardId)) return
+  if (!card || !dirtyCardIds.value.has(cardId)) return
+  await saveCard(card)
+}
+
+function autoSaveStatusText(cardId: string) {
+  if (savingIds.value.has(cardId) || autoSaveStatusByCard[cardId] === 'saving') return '自动保存中'
+  if (autoSaveStatusByCard[cardId] === 'dirty') return '有未保存修改'
+  if (autoSaveStatusByCard[cardId] === 'error') return '自动保存失败，请手动保存'
+  if (autoSaveStatusByCard[cardId] === 'saved') return '已自动保存'
+  return '修改会自动保存'
+}
+
+async function toggleEdit(cardId: string) {
+  if (editingCardId.value === cardId) {
+    await flushAutoSave(cardId)
+    editingCardId.value = ''
+    return
+  }
+  editingCardId.value = cardId
 }
 
 function updateMentionState(card: SeedanceCard) {
@@ -1456,6 +1554,7 @@ function updateMentionState(card: SeedanceCard) {
 
 function handlePromptInput(card: SeedanceCard) {
   updateMentionState(card)
+  scheduleAutoSave(card)
 }
 
 function handlePromptKeydown(event: KeyboardEvent, card: SeedanceCard) {
@@ -1486,6 +1585,7 @@ function insertMention(card: SeedanceCard, option: MentionOption) {
   const after = card.prompt.slice(cursor)
   const separator = after.startsWith(' ') || after.startsWith('\n') ? '' : ' '
   card.prompt = `${before}${alias}${separator}${after}`
+  scheduleAutoSave(card)
   mentionState.open = false
   window.setTimeout(() => {
     const nextCursor = before.length + alias.length + separator.length
@@ -1511,11 +1611,15 @@ function applyFreshBoard(nextBoard: SeedanceBoard) {
   const previousCards = new Map(cards.value.map((card) => [card.id, card]))
   const nextCards = nextBoard.cards.map((card) => {
     const previous = previousCards.get(card.id)
-    if (!shouldShowFreshVideo(previous, card)) return card
+    let nextCard = previous && (dirtyCardIds.value.has(card.id) || savingIds.value.has(card.id))
+      ? mergeEditableFields(card, previous)
+      : card
+    if (!shouldShowFreshVideo(previous, card)) return nextCard
     const latest = latestVideoVersion(card)
-    if (!latest) return card
+    if (!latest) return nextCard
     mediaModeByCard[card.id] = 'video'
-    return { ...card, selected_video_version: latest.version }
+    nextCard = { ...nextCard, selected_video_version: latest.version }
+    return nextCard
   })
   board.value = { ...nextBoard, cards: nextCards }
 }
@@ -1614,25 +1718,39 @@ async function addCard(afterCardId?: string) {
 }
 
 async function saveCard(card: SeedanceCard) {
+  clearAutoSaveTimer(card.id)
+  const snapshot = editableCardSnapshot(card)
   savingIds.value.add(card.id)
+  autoSaveStatusByCard[card.id] = 'saving'
   error.value = ''
   try {
     const updated = await seedanceApi.updateCard(projectId.value, card.id, {
-      title: card.title,
-      description: card.description,
-      prompt: card.prompt,
-      duration: card.duration,
-      resolution: card.resolution,
-      aspect_ratio: card.aspect_ratio,
-      asset_catalog_file_ids: card.asset_catalog_file_ids,
-      character_names: card.character_names,
-      scene_names: card.scene_names,
-      prop_names: card.prop_names,
+      title: snapshot.title,
+      description: snapshot.description,
+      prompt: snapshot.prompt,
+      duration: snapshot.duration,
+      resolution: snapshot.resolution,
+      aspect_ratio: snapshot.aspect_ratio,
+      asset_catalog_file_ids: snapshot.asset_catalog_file_ids,
+      character_names: snapshot.character_names,
+      scene_names: snapshot.scene_names,
+      prop_names: snapshot.prop_names,
       selected_preview_version: card.selected_preview_version,
       selected_video_version: card.selected_video_version,
     })
-    replaceCard(updated)
+    const current = cards.value.find((item) => item.id === card.id)
+    const changedDuringSave = Boolean(current && !editableSnapshotsMatch(editableCardSnapshot(current), snapshot))
+    replaceCard(changedDuringSave && current ? mergeEditableFields(updated, current) : updated)
+    if (changedDuringSave && current) {
+      setCardDirty(card.id, true)
+      autoSaveStatusByCard[card.id] = 'dirty'
+      scheduleAutoSave(current)
+    } else {
+      setCardDirty(card.id, false)
+      autoSaveStatusByCard[card.id] = 'saved'
+    }
   } catch (reason) {
+    autoSaveStatusByCard[card.id] = 'error'
     error.value = reason instanceof Error ? reason.message : '保存视频卡片失败'
   } finally {
     savingIds.value.delete(card.id)
@@ -1832,6 +1950,7 @@ function toggleAsset(card: SeedanceCard, fileId: string) {
   if (ids.has(fileId)) ids.delete(fileId)
   else ids.add(fileId)
   card.asset_catalog_file_ids = Array.from(ids)
+  scheduleAutoSave(card)
 }
 
 async function viewFailedReport() {
@@ -1909,6 +2028,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
   if (silentRefreshTimer) window.clearTimeout(silentRefreshTimer)
+  autoSaveTimers.forEach((timer) => window.clearTimeout(timer))
+  autoSaveTimers.clear()
   window.removeEventListener('keydown', handleViewerKeydown)
 })
 </script>
