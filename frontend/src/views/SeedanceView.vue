@@ -322,6 +322,9 @@
                           preload="metadata"
                           :src="visibleVideo(card)?.public_url"
                           @error="markVideoBroken(card)"
+                          @pointerenter="playInlineVideo"
+                          @mouseenter="playInlineVideo"
+                          @mouseleave="pauseInlineVideo"
                         />
                       </button>
                       <button
@@ -426,20 +429,27 @@
               <div>
                 <p class="mb-2 text-xs text-ink-muted">提示词里的 @图片 / @参考帧 对应关系</p>
                 <div class="flex flex-wrap gap-1.5">
-                  <span
+                  <button
                     v-for="(binding, index) in visualAssetBindings(card)"
                     :key="binding.file_id"
+                    type="button"
                     class="rounded-full border border-brand-500/20 bg-brand-50 px-2 py-1 text-xs text-brand-300"
+                    :title="`查看 ${binding.name}`"
+                    @click="openAssetBindingPreview(binding, index)"
                   >
                     @图片{{ index + 1 }} = {{ binding.name }}
-                  </span>
-                  <span
+                  </button>
+                  <button
                     v-for="(reference, index) in card.continuity_references"
                     :key="`continuity-map-${reference.id}`"
-                    class="rounded-full border border-warning/25 bg-warning-bg px-2 py-1 text-xs text-warning"
+                    type="button"
+                    class="rounded-full border border-warning/25 bg-warning-bg px-2 py-1 text-xs text-warning disabled:cursor-not-allowed disabled:opacity-60"
+                    :disabled="!continuityReferenceFrame(card, reference.id)?.public_url"
+                    :title="`查看 ${continuityReferenceSourceLabel(card, reference.id)}`"
+                    @click="openContinuityReferencePreview(card, reference.id, index)"
                   >
                     {{ continuityAlias(reference.mode, index) }} = {{ continuityReferenceSourceLabel(card, reference.id) }}
-                  </span>
+                  </button>
                   <span v-if="!visualAssetBindings(card).length && !card.continuity_references.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
                 </div>
               </div>
@@ -1348,6 +1358,19 @@ function openLatestPreviewModal(card: SeedanceCard) {
   previewModal.title = `${card.title} · 最新图片预览 v${preview.version}`
 }
 
+function openAssetBindingPreview(binding: SeedanceAssetBinding, index: number) {
+  if (!binding.public_url) return
+  previewModal.url = binding.public_url
+  previewModal.title = `@图片${index + 1} = ${binding.name}`
+}
+
+function openContinuityReferencePreview(card: SeedanceCard, referenceId: string, index: number) {
+  const frame = continuityReferenceFrame(card, referenceId)
+  if (!frame?.public_url) return
+  previewModal.url = frame.public_url
+  previewModal.title = `${continuityAlias(card.continuity_references.find((item) => item.id === referenceId)?.mode ?? 'lighting', index)} = ${continuityReferenceSourceLabel(card, referenceId)}`
+}
+
 function openViewer(cardId: string) {
   if (!viewableCards.value.some((card) => card.id === cardId)) return
   pauseCardVideo(cardId)
@@ -1408,6 +1431,25 @@ async function playCardVideo(cardId: string) {
   } catch {
     // 浏览器可能拦截自动播放，失败时保留封面即可。
   }
+}
+
+async function playInlineVideo(event: Event) {
+  const el = event.currentTarget
+  if (!(el instanceof HTMLVideoElement)) return
+  try {
+    el.muted = true
+    if (el.paused) el.currentTime = 0
+    await el.play()
+  } catch {
+    // 浏览器可能拦截自动播放，保持静帧即可。
+  }
+}
+
+function pauseInlineVideo(event: Event) {
+  const el = event.currentTarget
+  if (!(el instanceof HTMLVideoElement)) return
+  el.pause()
+  el.currentTime = 0
 }
 
 function pauseCardVideo(cardId: string) {
