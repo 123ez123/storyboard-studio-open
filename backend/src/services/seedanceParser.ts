@@ -15,11 +15,13 @@ const SKILL_ROOT = path.resolve(process.cwd(), 'skills/seedance-workflow')
 const MAIN_SKILL_PATH = path.join(SKILL_ROOT, 'script-to-seedance-storyboard/SKILL.md')
 const SEEDANCE_SKILL_PATH = path.join(SKILL_ROOT, 'reference-skills/seedance2-skill/zh/SKILL.md')
 
-const COMMUNICATION_CARD_WORLD_RULES = [
+const BASE_FAIRY_WORLD_RULES = [
   '【星卡梦少女基础世界观补充】',
   '1. 精灵角色默认悬浮、漂浮、滑行、绕飞，不像人类一样走路。',
   '2. 每个精灵角色的身体外轮廓都有轻微外发光，像柔和灵力包裹角色边缘；发光应自然、克制，不要变成强烈霓虹描边。',
-  '',
+].join('\n')
+
+const COMMUNICATION_CARD_WORLD_RULES = [
   '【星卡梦少女世界观补充：精灵通讯卡】',
   '1. 精灵世界里的通讯器不是手机，而是一张悬浮通讯卡。通讯卡尺寸必须固定为“精灵单只手掌大小”，宽高比例接近小卡牌，只能悬浮在角色单手前方约 10-20cm；同一角色前后镜头里通讯卡比例必须一致，禁止忽大忽小，禁止画成手机、平板、书本、大屏幕或比脸还大的面板。',
   '2. 精灵输入文字时，不是手打字、按键、点按、滑动或触摸屏幕，而是用手指引出细小闪电状灵力，把信息传送到面前漂浮的通讯卡中。手指灵力连接只用于输入或发送信息，手掌和手指都不能接触卡片，seedance_prompt 必须写清“指尖闪电状灵力连接悬浮通讯卡”。',
@@ -40,7 +42,7 @@ const PROJECT_SEEDANCE_WORKFLOW_RULES = [
   '8. 剧本中任何屏幕文字、输入栏文字、收到的消息内容，因为画面禁止可读文字，必须完整转写为旁白OS或画外音VO，不能省略、概括或吞掉。画面只表现角色看到消息后的表情和动作。',
   '9. 每条对白、旁白OS、画外音VO 都必须写清说话人，格式如“角色对白（口型同步）：冰麒麟「……」”“画外音VO（不要求角色张嘴）：桃子「……」”；不能只写 cue 编号或省略说话人。',
   '',
-  COMMUNICATION_CARD_WORLD_RULES,
+  BASE_FAIRY_WORLD_RULES,
 ].join('\n')
 
 const CINEMATIC_EMOTION_SHOT_RULES = [
@@ -56,11 +58,15 @@ const SEEDANCE_FINAL_PROMPT_GUARD = [
   '1. 镜头语言要根据情绪自然变化：中景不能占满全部镜头；关键情绪节点优先用近景、脸部特写、眼睛大特写、指尖动作特写或浅景深反应镜头。',
   '2. 构图避免机械中心构图，可使用三分构图、前景遮挡、过肩视角、低/高角度、侧逆光轮廓、慢推、跟拍、轻微环绕，但同一镜头内运镜不要互相矛盾。',
   '3. 背景空间必须稳定：沿用场景参考图的空间布局和光源方向，门窗、柜台、花架、道路、主要陈设不要漂移、变老、换地点或变成无关背景。',
-  '4. 通讯卡必须悬浮在角色单手前方约 10-20cm，尺寸等于角色单只手掌大小；角色只能用指尖闪电状灵力连接卡片输入或发送信息，手掌和手指不得接触卡片，不手持、不双手捧、不贴胸、不点按、不滑动、不像手机或平板操作。',
-  '5. 通讯卡表面只能有抽象光纹、流光、能量反应和微弱灵光；画面中禁止任何可读文字、输入框、对话框、消息泡泡、字幕、Logo 或水印。',
-  '6. 通讯消息内容只通过旁白OS念出，画面拍阅读者的表情、眼神停顿、呼吸变化、身体姿态和灵力反应；原剧本里出现的消息文字、输入栏文字、收到的消息内容一句都不能漏。',
   '',
   CINEMATIC_EMOTION_SHOT_RULES,
+].join('\n')
+
+const SEEDANCE_COMMUNICATION_CARD_GUARD = [
+  '【Seedance2.0 通讯卡守门规则】',
+  '1. 通讯卡必须悬浮在角色单手前方约 10-20cm，尺寸等于角色单只手掌大小；角色只能用指尖闪电状灵力连接卡片输入或发送信息，手掌和手指不得接触卡片，不手持、不双手捧、不贴胸、不点按、不滑动、不像手机或平板操作。',
+  '2. 通讯卡表面只能有抽象光纹、流光、能量反应和微弱灵光；画面中禁止任何可读文字、输入框、对话框、消息泡泡、字幕、Logo 或水印。',
+  '3. 通讯消息内容只通过旁白OS念出，画面拍阅读者的表情、眼神停顿、呼吸变化、身体姿态和灵力反应；原剧本里出现的消息文字、输入栏文字、收到的消息内容一句都不能漏。',
 ].join('\n')
 
 interface SeedanceAnalysisCard {
@@ -496,7 +502,22 @@ function bindingForEntity(entity: AssetEntityDetail): SeedanceAssetBinding | und
 }
 
 function hasCommunicationCard(prompt: string) {
-  return /通讯卡|通讯器|卡片|消息|输入|发送|阅读|OS/.test(prompt)
+  return /通讯卡|精灵通讯器/.test(prompt)
+}
+
+function communicationDeviceDirective(script: string) {
+  const hasExplicitCommunicationCard = /通讯卡|精灵通讯器/.test(script)
+  const hasExplicitPhone = /手机|智能手机/.test(script)
+  if (hasExplicitCommunicationCard && hasExplicitPhone) {
+    return '【通讯道具判定：原句逐处保留】原剧本同时出现“手机”和“通讯卡/精灵通讯器”。必须按原剧本每一处的具体道具名称分别保留：手机仍是手机，通讯卡仍是通讯卡，二者不得互相替换或共用资产。通讯卡世界观和表现规则只适用于原剧本明确写通讯卡/精灵通讯器的镜头。'
+  }
+  if (hasExplicitCommunicationCard) {
+    return '【通讯道具判定】原剧本明确出现“通讯卡/精灵通讯器”，本次启用通讯卡世界观和表现规则。'
+  }
+  if (hasExplicitPhone) {
+    return '【通讯道具判定：原剧本优先】原剧本明确写的是“手机”。必须保留手机及其操作，不得替换、改写或资产映射为通讯卡/精灵通讯器；不得因为资产库存在通讯卡就选用通讯卡。'
+  }
+  return '【通讯道具判定：不得新增】原剧本没有明确出现通讯卡/精灵通讯器，不得自行新增、推断或绑定通讯卡资产。'
 }
 
 function extractSeedanceReferenceRule(text: string | undefined) {
@@ -557,17 +578,17 @@ function normalizeCommunicationCardPrompt(prompt: string) {
     .replace(/从胸前一点点挪开/g, '在指尖灵力牵引下从身体前方缓缓移到单手前方约15cm处')
     .replace(/盯着通讯卡屏幕/g, '望向面前悬浮通讯卡的抽象光纹')
     .replace(/通讯卡屏幕/g, '悬浮通讯卡表面')
-    .replace(/屏幕显示[^。\n]*(?:。|$)/g, '卡片表面泛起抽象光纹，不出现任何文字。')
-    .replace(/对话框显示[^。\n]*(?:。|$)/g, '卡片边缘泛起轻微灵光，不出现对话框或文字。')
-    .replace(/输入栏里?[^。\n]*(?:。|$)/g, '卡片表面只有流光和能量反应，不出现输入栏或文字。')
+    .replace(/(?:通讯卡|卡片)(?:的)?屏幕显示[^。\n]*(?:。|$)/g, '卡片表面泛起抽象光纹，不出现任何文字。')
+    .replace(/(?:通讯卡|卡片)(?:的)?对话框显示[^。\n]*(?:。|$)/g, '卡片边缘泛起轻微灵光，不出现对话框或文字。')
+    .replace(/(?:通讯卡|卡片)(?:的)?输入栏里?[^。\n]*(?:。|$)/g, '卡片表面只有流光和能量反应，不出现输入栏或文字。')
     .replace(/慢慢打出一行字[「“][^」”]+[」”]/g, '用指尖灵力完成最后一条邀请消息')
     .replace(/(?:屏幕|卡片|通讯卡)[^。\n]{0,24}[「“][^」”]+[」”]/g, '悬浮通讯卡表面只有抽象光纹，具体消息内容通过旁白OS念出')
     .replace(/(?:屏幕|卡片表面)?亮着，一条新消息静静躺在对话框里[^。\n]*(?:。|$)/g, '悬浮通讯卡表面泛起梅花形灵光，表示收到新消息，但不出现对话框或文字。')
     .replace(/发送人[:：][^。；;\n]+/g, '发送者身份用梅花形灵光暗示')
     .replace(/文字清晰可读/g, '没有任何可读文字')
-    .replace(/发送按钮|确认按钮|输入按钮/g, '悬浮卡片的灵力光点')
-    .replace(/(?:用)?手指(?:点击|点按|按下|滑动|触摸)(?:通讯卡|卡片|屏幕)?/g, '用指尖闪电状灵力连接悬浮通讯卡输入')
-    .replace(/触摸屏幕|按键|打字|点按|点击|滑动/g, '用指尖闪电状灵力输入')
+    .replace(/(?:通讯卡|卡片)(?:的)?(?:发送按钮|确认按钮|输入按钮)/g, '悬浮卡片的灵力光点')
+    .replace(/(?:用)?手指(?:点击|点按|按下|滑动|触摸)(?:通讯卡|卡片)(?:屏幕)?/g, '用指尖闪电状灵力连接悬浮通讯卡输入')
+    .replace(/(?:通讯卡|卡片)(?:屏幕)?(?:被)?(?:触摸|点按|点击|滑动|按键|打字)/g, '悬浮通讯卡通过指尖闪电状灵力输入')
 }
 
 function normalizeAudioCuePrompt(prompt: string) {
@@ -589,7 +610,9 @@ function normalizeAudioCuePrompt(prompt: string) {
 export function stripSeedancePromptGuards(prompt: string) {
   return prompt
     .replace(/\n*【Seedance2\.0 最终生成守门规则】[\s\S]*$/u, '')
+    .replace(/\n*【Seedance2\.0 通讯卡守门规则】[\s\S]*$/u, '')
     .replace(/\n*【星卡梦少女基础世界观补充】[\s\S]*$/u, '')
+    .replace(/\n*【星卡梦少女世界观补充：精灵通讯卡】[\s\S]*$/u, '')
     .replace(/\n*【通讯卡专项执行】[\s\S]*$/u, '')
     .trim()
 }
@@ -605,7 +628,15 @@ export function strengthenSeedancePrompt(prompt: string) {
     sections.push(SEEDANCE_FINAL_PROMPT_GUARD)
   }
   if (!normalizedPrompt.includes('【星卡梦少女基础世界观补充】')) {
-    sections.push(COMMUNICATION_CARD_WORLD_RULES)
+    sections.push(BASE_FAIRY_WORLD_RULES)
+  }
+  if (hasCommunicationCard(normalizedPrompt)) {
+    if (!normalizedPrompt.includes('【Seedance2.0 通讯卡守门规则】')) {
+      sections.push(SEEDANCE_COMMUNICATION_CARD_GUARD)
+    }
+    if (!normalizedPrompt.includes('【星卡梦少女世界观补充：精灵通讯卡】')) {
+      sections.push(COMMUNICATION_CARD_WORLD_RULES)
+    }
   }
   if (hasCommunicationCard(normalizedPrompt) && !normalizedPrompt.includes('【通讯卡专项执行】')) {
     sections.push([
@@ -718,7 +749,7 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
   ].join('\n'))
 }
 
-function seedanceSystemPrompt() {
+function seedanceSystemPrompt(script: string) {
   const mainSkill = fs.existsSync(MAIN_SKILL_PATH)
     ? fs.readFileSync(MAIN_SKILL_PATH, 'utf-8')
     : PROJECT_SEEDANCE_WORKFLOW_RULES
@@ -740,7 +771,9 @@ function seedanceSystemPrompt() {
     '',
     '【执行约束】',
     '- 资产引用统一使用 @图片 编号体系。',
-    '- 必须遵守项目内置规则里的景别、构图、背景稳定、通讯卡和声音表达要求。',
+    '- 必须遵守项目内置规则里的景别、构图、背景稳定和声音表达要求。',
+    '- 通讯卡规则是条件规则，不是全局道具替换规则。以下通讯道具判定的优先级高于主 Skill 中的通讯卡示例和通用说明。',
+    communicationDeviceDirective(script),
     '- 只输出合法 JSON，不输出解释或 markdown。',
   ].join('\n')
 }
@@ -1186,13 +1219,15 @@ export async function analyzeSeedanceScript(
         const response = await client.chat.completions.create({
           model: config.llm.model,
           messages: [
-            { role: 'system', content: seedanceSystemPrompt() },
+            { role: 'system', content: seedanceSystemPrompt(script) },
             {
               role: 'user',
               content: [
                 `当前执行步骤：${stepName}`,
                 '',
                 '请严格按照系统消息里的原始 Skill 执行本步骤，不要跳步，不要改写 Skill 规则。',
+                '',
+                communicationDeviceDirective(script),
                 '',
                 instruction,
                 '',
@@ -1292,7 +1327,7 @@ export async function analyzeSeedanceScript(
           '2. 每个时间段动作量是否在给定秒数内可完成（1拍≈2.5s）？',
           '3. 景别是否服务情绪，有没有全部变成中景/平视/固定/中心构图？情绪节点是否合理使用近景、特写或眼睛/指尖细节？',
           '4. 每条 Sequence 是否至少有一个服务情绪的近景/特写/大特写？特写是否给角色表演而不只是道具？',
-          '5. 通讯卡是否始终悬浮在单手前方且没有任何文字/对话框/字幕？如果出现“拿着、捧着、托住、贴胸、手指接触卡片、触摸屏幕、点按、滑动、按键、按钮输入、屏幕文字、输入框、文字清晰可读”，必须改掉。',
+          '5. 仅当原剧本明确涉及通讯卡/精灵通讯器时，检查通讯卡是否始终悬浮在单手前方且没有任何文字/对话框/字幕；原剧本写手机时必须保留手机，不得替换。',
           '6. 背景空间是否沿用场景资产且不漂移、不换地点？',
           '7. 资产引用是否真实且连续？reference_pack、【资产引用】、镜头正文三处是否完全一致？是否存在 @图片10、跳号、越界编号、缺失资产编号、抽象特效编号？如有必须删除或重排编号。',
           '8. 物理场景 Sequence 是否引用了当前场景资产？如果镜头发生在花店、街道、房间等真实场景，必须在 reference_pack、【资产引用】和镜头正文中引用场景 @图片。',
@@ -1389,7 +1424,7 @@ export async function analyzeSeedanceScript(
             '1. 动作链时间顺序是否正确？有无运镜矛盾？动作量是否在秒数内可完成（1拍≈2.5s）？',
             '2. 景别是否服务情绪，有没有全部变成中景/平视/固定/中心构图？情绪节点是否合理使用近景、特写或眼睛/指尖细节？',
             '3. 每条 Sequence 是否至少有一个服务情绪的近景/特写/大特写？特写是否给角色表演而不只是道具？',
-            '4. 通讯卡是否始终悬浮在单手前方且没有任何文字/对话框/字幕？如果出现“拿着、捧着、托住、贴胸、手指接触卡片、触摸屏幕、点按、滑动、按键、按钮输入、屏幕文字、输入框、文字清晰可读”，必须改掉。',
+            '4. 仅当原剧本明确涉及通讯卡/精灵通讯器时，检查通讯卡是否始终悬浮在单手前方且没有任何文字/对话框/字幕；原剧本写手机时必须保留手机，不得替换。',
             '5. 背景空间是否沿用场景资产且不漂移、不换地点？',
             '6. 资产引用是否真实且连续？reference_pack、【资产引用】、镜头正文三处是否完全一致？是否存在 @图片10、跳号、越界编号、缺失资产编号、抽象特效编号？如有必须删除或重排编号。',
             '7. 物理场景 Sequence 是否引用了当前场景资产？如果镜头发生在花店、街道、房间等真实场景，必须在 reference_pack、【资产引用】和镜头正文中引用场景 @图片。',
