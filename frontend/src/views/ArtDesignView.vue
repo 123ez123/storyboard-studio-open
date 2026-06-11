@@ -108,16 +108,21 @@
       </div>
       <section v-else-if="items.length === 0" class="card p-14 text-center">
         <p class="text-lg text-ink-primary font-medium">还没有资产清单</p>
-        <p class="text-sm text-ink-muted mt-2">从剧本提取后，系统会自动排除资产库已有内容，只留下需要生成的新资产。</p>
+        <p class="text-sm text-ink-muted mt-2">可以从剧本提取资产，也可以手动新增一张资产卡片。</p>
+        <button v-if="canOperateArt" class="btn-primary mt-5 text-sm" @click="openCreateItem()">新增资产卡片</button>
       </section>
 
       <section v-else-if="visibleWorkItems.length" class="space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-semibold text-ink-primary">待生成 / 待入库</h3>
-          <span class="text-xs text-ink-muted">{{ visibleWorkItems.length }} 项</span>
+          <div class="flex items-center gap-3">
+            <span class="text-xs text-ink-muted">{{ visibleWorkItems.length }} 项</span>
+            <button v-if="canOperateArt" class="btn-secondary text-sm" @click="openCreateItem()">新增资产</button>
+          </div>
         </div>
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <article v-for="item in visibleWorkItems" :key="item.id" class="card relative overflow-hidden">
+          <div v-for="item in visibleWorkItems" :key="item.id" class="relative min-w-0">
+            <article class="card relative h-full overflow-hidden">
             <div v-if="generatingIds.has(item.id)" class="art-generation-glass">
               <div class="art-generation-pulse" />
               <p class="text-sm font-medium text-ink-primary">美术资产生成中</p>
@@ -224,13 +229,27 @@
                 </button>
               </div>
             </details>
-          </article>
+            </article>
+            <button
+              v-if="canOperateArt"
+              type="button"
+              class="absolute -bottom-3 left-1/2 z-30 flex h-7 w-7 -translate-x-1/2 items-center justify-center rounded-full border border-brand-500/45 bg-bg-panel text-brand-400 shadow-lg transition-colors hover:border-brand-500 hover:bg-brand-50 md:-right-3 md:bottom-auto md:left-auto md:top-1/2 md:-translate-x-0 md:-translate-y-1/2"
+              :title="`在“${item.name}”后新增资产卡片`"
+              :aria-label="`在“${item.name}”后新增资产卡片`"
+              @click="openCreateItem(item)"
+            >
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+          </div>
         </div>
       </section>
 
       <section v-else class="card p-10 text-center">
         <p class="text-ink-primary font-medium">当前筛选下没有待生成资产</p>
         <p class="mt-2 text-sm text-ink-muted">已有资产已自动跳过；切换分类可查看其他内容。</p>
+        <button v-if="canOperateArt" class="btn-primary mt-5 text-sm" @click="openCreateItem()">新增{{ filterType ? typeLabel(filterType) : '资产' }}卡片</button>
       </section>
 
       <details v-if="skippedItems.length" class="card p-4">
@@ -289,6 +308,59 @@
         </div>
       </details>
     </main>
+
+    <Teleport to="body">
+      <div
+        v-if="createItemOpen"
+        class="fixed inset-0 z-[155] flex items-center justify-center bg-black/75 p-5 backdrop-blur-sm"
+        @click.self="closeCreateItem"
+      >
+        <form class="w-[min(520px,94vw)] rounded-lg border border-line bg-bg-panel shadow-2xl" @submit.prevent="createItem">
+          <div class="flex items-center justify-between border-b border-line px-5 py-4">
+            <div>
+              <h3 class="text-base font-semibold text-ink-primary">新增资产卡片</h3>
+              <p class="mt-1 text-xs text-ink-muted">创建后会自动生成对应类型的 3D 动画资产提示词</p>
+            </div>
+            <button type="button" class="flex h-8 w-8 items-center justify-center text-ink-muted hover:text-ink-primary" title="关闭" aria-label="关闭" @click="closeCreateItem">
+              <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
+          <div class="space-y-4 p-5">
+            <div>
+              <label class="label">资产类型</label>
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  v-for="option in FILTER_TYPES.slice(1)"
+                  :key="option.value"
+                  type="button"
+                  class="border px-3 py-2 text-sm transition-colors"
+                  :class="createItemForm.type === option.value ? 'border-brand-500 bg-brand-50 text-brand-400' : 'border-line bg-bg-elevated text-ink-secondary hover:text-ink-primary'"
+                  @click="setCreateItemType(option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label class="label" for="new-art-item-name">资产名称</label>
+              <input id="new-art-item-name" ref="createItemNameRef" v-model="createItemForm.name" class="input" maxlength="80" placeholder="例如：琥珀精灵、山城老街、拍立得相机" />
+            </div>
+            <div>
+              <label class="label" for="new-art-item-description">画面描述</label>
+              <textarea id="new-art-item-description" v-model="createItemForm.description" class="input min-h-[112px] text-sm leading-relaxed" placeholder="填写外形、空间、材质、色彩或故事用途；创建后仍可继续编辑" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 border-t border-line px-5 py-4">
+            <button type="button" class="btn-secondary text-sm" @click="closeCreateItem">取消</button>
+            <button type="submit" class="btn-primary text-sm" :disabled="creatingItem || !createItemForm.name.trim()">
+              {{ creatingItem ? '创建中...' : '创建卡片' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Teleport>
 
     <ImagePreviewModal
       :image-url="previewImageUrl"
@@ -373,6 +445,15 @@ const previewImageUrl = ref('')
 const previewImageTitle = ref('')
 const promptFullscreenItemId = ref('')
 const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
+const createItemNameRef = ref<HTMLInputElement | null>(null)
+const createItemOpen = ref(false)
+const creatingItem = ref(false)
+const createItemForm = reactive({
+  type: 'character' as ArtDesignType,
+  name: '',
+  description: '',
+  insertAfterItemId: '',
+})
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const FILTER_TYPES: Array<{ value: '' | ArtDesignType; label: string }> = [
@@ -424,6 +505,53 @@ function typeLabel(type: ArtDesignType) {
 
 function countWorkType(type: '' | ArtDesignType) {
   return type ? workItems.value.filter((item) => item.type === type).length : workItems.value.length
+}
+
+function setCreateItemType(type: '' | ArtDesignType) {
+  if (type) createItemForm.type = type
+}
+
+async function openCreateItem(afterItem?: ArtDesignItem) {
+  createItemForm.type = filterType.value || afterItem?.type || 'character'
+  createItemForm.name = ''
+  createItemForm.description = ''
+  createItemForm.insertAfterItemId = afterItem?.id ?? ''
+  createItemOpen.value = true
+  await nextTick()
+  createItemNameRef.value?.focus()
+}
+
+function closeCreateItem() {
+  if (creatingItem.value) return
+  createItemOpen.value = false
+}
+
+async function createItem() {
+  const name = createItemForm.name.trim()
+  if (!name || creatingItem.value) return
+  creatingItem.value = true
+  error.value = ''
+  try {
+    const item = await artDesignApi.createItem(projectId.value, {
+      type: createItemForm.type,
+      name,
+      description: createItemForm.description.trim(),
+      insert_after_item_id: createItemForm.insertAfterItemId || undefined,
+    })
+    if (board.value) {
+      const afterIndex = createItemForm.insertAfterItemId
+        ? board.value.items.findIndex((candidate) => candidate.id === createItemForm.insertAfterItemId)
+        : -1
+      board.value.items.splice(afterIndex >= 0 ? afterIndex + 1 : board.value.items.length, 0, item)
+    }
+    selectedIds.value.add(item.id)
+    createItemOpen.value = false
+    message.value = `已新增“${item.name}”，可以继续编辑提示词或直接生成。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '新增资产卡片失败'
+  } finally {
+    creatingItem.value = false
+  }
 }
 
 async function openPromptFullscreen(itemId: string) {

@@ -486,6 +486,7 @@ export interface ArtDesignVersion {
 
 export interface ArtDesignItem {
   id: string
+  source?: 'script' | 'manual'
   type: ArtDesignType
   name: string
   description: string

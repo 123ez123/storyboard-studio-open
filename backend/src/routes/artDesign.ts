@@ -6,6 +6,7 @@ import { analyzeScript } from '../services/scriptParser.js'
 import * as fsService from '../services/fileSystem.js'
 import {
   buildExtractedArtItems,
+  createArtDesignItem,
   decisionStatus,
   isGeneratableDecision,
   mergeExtractedArtItems,
@@ -297,6 +298,43 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
       return board
     }
   )
+
+  fastify.post<{
+    Params: { id: string }
+    Body: { type?: string; name?: string; description?: string; insert_after_item_id?: string }
+  }>('/projects/:id/art-design/items', async (request, reply) => {
+    const user = requireArtOperator(request, reply)
+    if (!user) return reply
+    try {
+      await fsService.readProject(request.params.id)
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
+    }
+    const type = artType(request.body?.type)
+    const name = request.body?.name?.trim()
+    if (!type) return reply.code(400).send({ error: 'INVALID_TYPE', message: '请选择人物、场景或道具类型' })
+    if (!name) return reply.code(400).send({ error: 'NAME_REQUIRED', message: '请填写资产名称' })
+    if (name.length > 80) return reply.code(400).send({ error: 'NAME_TOO_LONG', message: '资产名称不能超过 80 个字' })
+    const item = await createArtDesignItem(request.params.id, {
+      type,
+      name,
+      description: request.body?.description,
+      insertAfterItemId: request.body?.insert_after_item_id,
+    })
+    recordSystemLog({
+      request,
+      user,
+      level: 'info',
+      category: 'asset',
+      action: 'create_art_design_item',
+      result: 'success',
+      project_id: request.params.id,
+      message: '创建美术资产卡片成功',
+      cn_message: `${user.name} 手动新增了美术资产“${item.name}”。`,
+    })
+    broadcast('art-design:updated', { project_id: request.params.id, item_id: item.id })
+    return { item }
+  })
 
   fastify.patch<{
     Params: { id: string; itemId: string }

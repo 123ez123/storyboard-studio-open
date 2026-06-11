@@ -14,6 +14,14 @@ export const artDesignApi = {
   extract: (projectId: string, script?: string) =>
     client.post<ArtDesignBoard>(`/projects/${projectId}/art-design/extract`, { script }).then((response) => response.data),
 
+  createItem: (projectId: string, input: {
+    type: ArtDesignType
+    name: string
+    description?: string
+    insert_after_item_id?: string
+  }) =>
+    client.post<{ item: ArtDesignItem }>(`/projects/${projectId}/art-design/items`, input).then((response) => response.data.item),
+
   updateItem: (projectId: string, itemId: string, patch: Partial<{
     type: ArtDesignType
     name: string

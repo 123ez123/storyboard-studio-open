@@ -244,6 +244,7 @@ export function buildExtractedArtItems(input: {
       : description
     return {
       id: `art_${nanoid(12)}`,
+      source: 'script',
       type,
       name: name.trim(),
       description: enrichedDescription?.trim() ?? '',
@@ -274,13 +275,47 @@ export function mergeExtractedArtItems(board: ArtDesignBoard, extracted: ArtDesi
   return {
     ...board,
     source_script: script,
-    // 中文说明：重新提取时保留用户已编辑的同名卡片，只移除剧本中已不存在的未提交项。
-    // 已入库卡片仍保留在记录中，避免丢掉本项目的美术来源追踪。
+    // 中文说明：重新提取时保留用户已编辑的同名卡片；手动创建和已入库的卡片不受剧本变化影响。
     items: [
       ...merged,
-      ...board.items.filter((item) => item.status === 'submitted' && !merged.some((candidate) => candidate.id === item.id)),
+      ...board.items.filter((item) =>
+        (item.source === 'manual' || item.status === 'submitted') &&
+        !merged.some((candidate) => candidate.id === item.id)
+      ),
     ],
   }
+}
+
+export async function createArtDesignItem(projectId: string, input: {
+  type: ArtDesignType
+  name: string
+  description?: string
+  insertAfterItemId?: string
+}) {
+  return mutateArtDesignBoard(projectId, (board) => {
+    const timestamp = new Date().toISOString()
+    const name = input.name.trim()
+    const description = input.description?.trim() ?? ''
+    const item: ArtDesignItem = {
+      id: `art_${nanoid(12)}`,
+      source: 'manual',
+      type: input.type,
+      name,
+      description,
+      variant_name: '默认',
+      prompt: assetPrompt(input.type, name, description),
+      decision: 'new_asset',
+      status: 'ready_to_generate',
+      versions: [],
+      created_at: timestamp,
+      updated_at: timestamp,
+    }
+    const afterIndex = input.insertAfterItemId
+      ? board.items.findIndex((candidate) => candidate.id === input.insertAfterItemId)
+      : -1
+    board.items.splice(afterIndex >= 0 ? afterIndex + 1 : board.items.length, 0, item)
+    return item
+  })
 }
 
 export async function updateArtDesignItem(
