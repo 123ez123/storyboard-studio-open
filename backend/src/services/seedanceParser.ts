@@ -76,8 +76,9 @@ const CROSS_SEQUENCE_CONTINUITY_RULES = [
   '3. 每条物理场景 Sequence 必须输出 continuity_state，包含 characters_present、characters_enter、characters_exit、characters_offscreen、character_states。character_states 中每个在场角色必须写 opening_pose、opening_position、opening_facing、opening_props、closing_pose、closing_position、closing_facing、closing_props、transition_from_previous。opening_props 和 closing_props 必须是字符串数组（JSON 数组），无道具时输出 []，有多个道具时输出 ["道具A","道具B"]；禁止写成单个字符串、空串、null、undefined 或数字。',
   '4. 同场景相邻 Sequence 中，上一段 closing_* 必须成为下一段 opening_* 的起点。姿态、位置、朝向或道具状态如果改变，transition_from_previous 和下一段开场镜头必须写出可见的承接动作，例如“保持坐姿”、“从凳子上站起”、“从床边漂浮到房间中央”、“放下道具后转身”。禁止无过渡的坐→站、躺→悬浮、位置瞬移、朝向突变和道具凭空消失。',
   '5. 每条 seedance_prompt 在【镜头列表】前必须写【连续性承接】，用可直接执行的一段文字说明本段开始时所有在场角色的姿态、位置、朝向、所持道具，以及如何承接上一段末尾。',
-  '6. reference_pack 必须包含 characters_present 中所有已有图片资产的角色。角色因近景/特写暂时位于画外，不等于离场，不能删除其角色资产。',
-  '7. 图鉴卡、特殊 UI、闪回或明确切换到新物理场景时，可以重置在场状态，但必须在 continuity_state 中说明是转场/非物理场景，不得把普通切镜误当成角色离场。',
+  '6. reference_pack 必须包含当前画面实际可见、且已有图片资产的角色。角色因近景/特写暂时位于画外时，仍保留在 characters_present 和 characters_offscreen 中，但本条 Sequence 不强制占用角色参考图卡槽；角色重新出现在画面时必须恢复其角色资产引用。',
+  '7. 图鉴卡、特殊 UI、闪回或明确切换到新物理场景时，可以重置在场状态，但必须在 continuity_state 中说明是转场/非物理场景。characters_exit 只记录在本条 Sequence 画面中实际完成离场的角色；已经在上一条结束后离开、或因切换到新物理地点而不再出现的角色，不得写入下一条的 characters_exit。',
+  '8. 同一场次内如果切换到小桥、店门口、室内、广场等不同实体地点，必须使用不同的 scene_continuity_id；只有同一实体地点内的普通切镜才沿用同一个 scene_continuity_id。',
 ].join('\n')
 
 interface SeedanceAnalysisCard {
@@ -888,6 +889,28 @@ function sequenceContinuityKey(sequence: SeedanceWorkflowSequence) {
   return String(sequence.continuity_state?.scene_continuity_id || sequence.scene_id || '').trim()
 }
 
+function sequencePhysicalSceneReferences(sequence: SeedanceWorkflowSequence) {
+  return Object.values(sequence.reference_pack ?? {})
+    .filter((label) => /场景(?:资产)?图|场景参考图/.test(String(label)))
+    .map((label) => normalizeName(cleanReferenceAssetName(label)))
+    .filter(Boolean)
+}
+
+// 中文说明：同一场次可能包含“小桥/茶饮店门口/花店门口”等组接地点。
+// 当相邻 Sequence 都明确引用了场景资产时，以场景资产判断实体空间；任一侧缺少场景资产时，
+// 仍回退到 scene_continuity_id/scene_id，避免因为模型偶尔漏写场景引用而放松连续性检查。
+function isSamePhysicalScene(previous: SeedanceWorkflowSequence | undefined, current: SeedanceWorkflowSequence) {
+  if (!previous) return false
+  const previousKey = sequenceContinuityKey(previous)
+  const currentKey = sequenceContinuityKey(current)
+  if (!previousKey || !currentKey || previousKey !== currentKey) return false
+
+  const previousScenes = sequencePhysicalSceneReferences(previous)
+  const currentScenes = sequencePhysicalSceneReferences(current)
+  if (!previousScenes.length || !currentScenes.length) return true
+  return previousScenes.some((scene) => currentScenes.includes(scene))
+}
+
 function normalizedRoleSet(values: string[] | undefined) {
   return new Set((values ?? []).map(normalizeRoleName).filter(Boolean))
 }
@@ -974,7 +997,10 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
     const exiting = normalizedRoleSet(state.characters_exit)
     const offscreen = normalizedRoleSet(state.characters_offscreen)
     const invalidEntering = [...entering].filter((character) => !present.has(character))
-    const invalidExiting = [...exiting].filter((character) => !present.has(character))
+    const samePhysicalScene = isSamePhysicalScene(previousPhysical, sequence)
+    // 新物理场景开头偶尔会继承上一场的 characters_exit。它不影响当前画面，也不应阻断整次拆分；
+    // 同一实体空间内的无效离场仍保持严格报错，防止真正的角色连续性丢失被掩盖。
+    const invalidExiting = [...exiting].filter((character) => !present.has(character) && (!previousPhysical || samePhysicalScene))
     const invalidOffscreen = [...offscreen].filter((character) => !present.has(character))
     if (invalidEntering.length) issues.push(`${sequenceId} 的入场角色 ${invalidEntering.join('、')} 未列入 characters_present。`)
     if (invalidExiting.length) issues.push(`${sequenceId} 的离场角色 ${invalidExiting.join('、')} 未列入 characters_present。`)
@@ -1007,7 +1033,7 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
       if (!Array.isArray(item.opening_props) || !Array.isArray(item.closing_props)) {
         issues.push(`${sequenceId} 的角色“${character}”缺少 opening_props/closing_props 数组（无道具时也要输出 []）。`)
       }
-      if (knownCharacters.has(character) && !referencedCharacters.has(character)) {
+      if (knownCharacters.has(character) && !offscreen.has(character) && !referencedCharacters.has(character)) {
         issues.push(`${sequenceId} 的在场角色“${character}”有可用资产，但 reference_pack 没有引用该角色。`)
       }
       if (hasRelationshipScaleShot && !offscreen.has(character) && !shotListMentionsCharacter(shotsText, character)) {
@@ -1015,8 +1041,6 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
       }
     }
 
-    const samePhysicalScene = previousPhysical && sequenceContinuityKey(previousPhysical) &&
-      sequenceContinuityKey(previousPhysical) === sequenceContinuityKey(sequence)
     if (samePhysicalScene && previousPhysical?.continuity_state) {
       const previousState = previousPhysical.continuity_state
       const previousPresent = normalizedRoleSet(previousState.characters_present)
