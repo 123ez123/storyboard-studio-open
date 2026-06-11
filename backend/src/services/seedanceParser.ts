@@ -69,6 +69,17 @@ const SEEDANCE_COMMUNICATION_CARD_GUARD = [
   '3. 通讯消息内容只通过旁白OS念出，画面拍阅读者的表情、眼神停顿、呼吸变化、身体姿态和灵力反应；原剧本里出现的消息文字、输入栏文字、收到的消息内容一句都不能漏。',
 ].join('\n')
 
+const CROSS_SEQUENCE_CONTINUITY_RULES = [
+  '【跨 Sequence 角色与表演连续性硬规则】',
+  '1. 必须以物理场景为单位维护“角色在场状态”。角色正式入场后，只要剧本没有明确写离开、飞走、走出画面、留在另一地点或场景转换，后续 Sequence 必须继续把该角色记为在场。',
+  '2. 大全景、全景、中景、中近景和双人/多人关系镜头，原则上要显示所有未离场角色，或在镜头正文明确说明某角色位于画外哪个方向。近景、特写、大特写、POV 可以只拍当前主体，但不得因此将其他角色从在场状态和后续资产引用中删除。',
+  '3. 每条物理场景 Sequence 必须输出 continuity_state，包含 characters_present、characters_enter、characters_exit、characters_offscreen、character_states。character_states 中每个在场角色必须写 opening_pose、opening_position、opening_facing、opening_props、closing_pose、closing_position、closing_facing、closing_props、transition_from_previous。',
+  '4. 同场景相邻 Sequence 中，上一段 closing_* 必须成为下一段 opening_* 的起点。姿态、位置、朝向或道具状态如果改变，transition_from_previous 和下一段开场镜头必须写出可见的承接动作，例如“保持坐姿”、“从凳子上站起”、“从床边漂浮到房间中央”、“放下道具后转身”。禁止无过渡的坐→站、躺→悬浮、位置瞬移、朝向突变和道具凭空消失。',
+  '5. 每条 seedance_prompt 在【镜头列表】前必须写【连续性承接】，用可直接执行的一段文字说明本段开始时所有在场角色的姿态、位置、朝向、所持道具，以及如何承接上一段末尾。',
+  '6. reference_pack 必须包含 characters_present 中所有已有图片资产的角色。角色因近景/特写暂时位于画外，不等于离场，不能删除其角色资产。',
+  '7. 图鉴卡、特殊 UI、闪回或明确切换到新物理场景时，可以重置在场状态，但必须在 continuity_state 中说明是转场/非物理场景，不得把普通切镜误当成角色离场。',
+].join('\n')
+
 interface SeedanceAnalysisCard {
   title: string
   description: string
@@ -120,6 +131,26 @@ interface SeedanceWorkflowSequence {
   sequence_function?: string
   prompt_format?: string
   seedance_prompt?: string
+  continuity_state?: {
+    scene_continuity_id?: string
+    is_non_physical_scene?: boolean
+    characters_present?: string[]
+    characters_enter?: string[]
+    characters_exit?: string[]
+    characters_offscreen?: string[]
+    character_states?: Array<{
+      character?: string
+      opening_pose?: string
+      opening_position?: string
+      opening_facing?: string
+      opening_props?: string[]
+      closing_pose?: string
+      closing_position?: string
+      closing_facing?: string
+      closing_props?: string[]
+      transition_from_previous?: string
+    }>
+  }
 }
 
 interface SeedanceWorkflowResult {
@@ -774,6 +805,8 @@ function seedanceSystemPrompt(script: string) {
     '- 必须遵守项目内置规则里的景别、构图、背景稳定和声音表达要求。',
     '- 通讯卡规则是条件规则，不是全局道具替换规则。以下通讯道具判定的优先级高于主 Skill 中的通讯卡示例和通用说明。',
     communicationDeviceDirective(script),
+    '',
+    CROSS_SEQUENCE_CONTINUITY_RULES,
     '- 只输出合法 JSON，不输出解释或 markdown。',
   ].join('\n')
 }
@@ -789,7 +822,155 @@ function extractDeclaredDuration(prompt: string) {
   return match ? Number(match[1]) : 0
 }
 
-function validateWorkflowStructure(workflow: SeedanceWorkflowResult) {
+function sequenceContinuityKey(sequence: SeedanceWorkflowSequence) {
+  return String(sequence.continuity_state?.scene_continuity_id || sequence.scene_id || '').trim()
+}
+
+function normalizedRoleSet(values: string[] | undefined) {
+  return new Set((values ?? []).map(normalizeRoleName).filter(Boolean))
+}
+
+function poseCategory(value: string | undefined) {
+  const text = String(value ?? '')
+  if (/坐|抱膝/.test(text)) return 'sitting'
+  if (/站|直立/.test(text)) return 'standing'
+  if (/躺|卧|趴/.test(text)) return 'lying'
+  if (/蹲|跪/.test(text)) return 'crouching'
+  if (/悬浮|漂浮|绕飞|飞行/.test(text)) return 'floating'
+  return ''
+}
+
+function hasVisiblePoseChangeTransition(value: string | undefined) {
+  return /起身|站起|坐下|躺下|翻身|悬浮|漂浮|飞|移动|走|转身|放下|拿起|收起|递出|交给|取出|进入|离开|从.+(?:到|向)/.test(String(value ?? ''))
+}
+
+function referencePackCharacterNames(referencePack: Record<string, string> | undefined) {
+  return Object.values(referencePack ?? {})
+    .filter((label) => /角色|人物|精灵|花神/.test(label))
+    .map((label) => normalizeRoleName(cleanReferenceAssetName(label)))
+    .filter(Boolean)
+}
+
+function shotListSection(prompt: string) {
+  const match = prompt.match(/【镜头列表】[\s\S]*?(?=\n【声音总设计】|$)/u)
+  return match?.[0] ?? ''
+}
+
+function shotListMentionsCharacter(shotList: string, character: string) {
+  const normalizedShotList = normalizeRoleName(shotList)
+  return normalizedShotList.includes(character)
+}
+
+function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], knownAssetNames: string[] = []) {
+  const issues: string[] = []
+  const knownCharacters = new Set(knownAssetNames.map(normalizeRoleName).filter(Boolean))
+  let previousPhysical: SeedanceWorkflowSequence | undefined
+  for (const sequence of sequences) {
+    const prompt = String(sequence.seedance_prompt ?? '')
+    const sequenceId = String(sequence.sequence_id || '?')
+    const state = sequence.continuity_state
+    const nonPhysical = state?.is_non_physical_scene === true || isNonPhysicalSceneSequence(sequence, prompt)
+    if (nonPhysical) {
+      continue
+    }
+    if (!state) {
+      issues.push(`${sequenceId} 缺少 continuity_state，无法检查跨段角色在场和表演状态。`)
+      previousPhysical = sequence
+      continue
+    }
+    if (!prompt.includes('【连续性承接】')) {
+      issues.push(`${sequenceId} 的 seedance_prompt 缺少【连续性承接】。`)
+    }
+    if (!sequenceContinuityKey(sequence)) {
+      issues.push(`${sequenceId} 缺少 scene_continuity_id/scene_id，无法判断是否与上一段同场景。`)
+    }
+    const present = normalizedRoleSet(state.characters_present)
+    const entering = normalizedRoleSet(state.characters_enter)
+    const exiting = normalizedRoleSet(state.characters_exit)
+    const offscreen = normalizedRoleSet(state.characters_offscreen)
+    const invalidEntering = [...entering].filter((character) => !present.has(character))
+    const invalidExiting = [...exiting].filter((character) => !present.has(character))
+    const invalidOffscreen = [...offscreen].filter((character) => !present.has(character))
+    if (invalidEntering.length) issues.push(`${sequenceId} 的入场角色 ${invalidEntering.join('、')} 未列入 characters_present。`)
+    if (invalidExiting.length) issues.push(`${sequenceId} 的离场角色 ${invalidExiting.join('、')} 未列入 characters_present。`)
+    if (invalidOffscreen.length) issues.push(`${sequenceId} 的画外角色 ${invalidOffscreen.join('、')} 未列入 characters_present。`)
+    const characterStates = new Map(
+      (state.character_states ?? [])
+        .map((item) => [normalizeRoleName(item.character), item] as const)
+        .filter(([name]) => Boolean(name))
+    )
+    const referencedCharacters = new Set(referencePackCharacterNames(sequence.reference_pack))
+    const shotsText = shotListSection(prompt)
+    const hasRelationshipScaleShot = /大全景|全景|中景|中近景|双人|多人|过肩/.test(shotsText)
+    for (const character of present) {
+      const item = characterStates.get(character)
+      if (!item) {
+        issues.push(`${sequenceId} 的在场角色“${character}”缺少 character_states。`)
+        continue
+      }
+      const requiredStateFields = [
+        item.opening_pose,
+        item.opening_position,
+        item.opening_facing,
+        item.closing_pose,
+        item.closing_position,
+        item.closing_facing,
+      ]
+      if (requiredStateFields.some((value) => !String(value ?? '').trim())) {
+        issues.push(`${sequenceId} 的角色“${character}”首尾姿态/位置/朝向状态不完整。`)
+      }
+      if (!Array.isArray(item.opening_props) || !Array.isArray(item.closing_props)) {
+        issues.push(`${sequenceId} 的角色“${character}”缺少 opening_props/closing_props 数组（无道具时也要输出 []）。`)
+      }
+      if (knownCharacters.has(character) && !referencedCharacters.has(character)) {
+        issues.push(`${sequenceId} 的在场角色“${character}”有可用资产，但 reference_pack 没有引用该角色。`)
+      }
+      if (hasRelationshipScaleShot && !offscreen.has(character) && !shotListMentionsCharacter(shotsText, character)) {
+        issues.push(`${sequenceId} 包含中近景/中景/全景等关系镜头，但在场角色“${character}”未在【镜头列表】中出现，也未声明为画外角色。`)
+      }
+    }
+
+    const samePhysicalScene = previousPhysical && sequenceContinuityKey(previousPhysical) &&
+      sequenceContinuityKey(previousPhysical) === sequenceContinuityKey(sequence)
+    if (samePhysicalScene && previousPhysical?.continuity_state) {
+      const previousState = previousPhysical.continuity_state
+      const previousPresent = normalizedRoleSet(previousState.characters_present)
+      const previousExit = normalizedRoleSet(previousState.characters_exit)
+      const previousCharacterStates = new Map(
+        (previousState.character_states ?? [])
+          .map((item) => [normalizeRoleName(item.character), item] as const)
+          .filter(([name]) => Boolean(name))
+      )
+      const expectedCarry = [...previousPresent].filter((character) => !previousExit.has(character))
+      const missingCharacters = expectedCarry.filter((character) => !present.has(character))
+      if (missingCharacters.length) {
+        issues.push(
+          `${sequenceId} 与上一段同场景，但未离场角色 ${missingCharacters.join('、')} 从 characters_present 中无故消失。`
+        )
+      }
+      for (const character of expectedCarry.filter((name) => present.has(name) && !entering.has(name))) {
+        const item = characterStates.get(character)
+        const transition = String(item?.transition_from_previous ?? '').trim()
+        if (!transition) {
+          issues.push(`${sequenceId} 的角色“${character}”缺少 transition_from_previous，无法证明姿态、位置和道具状态承接。`)
+          continue
+        }
+        const previousItem = previousCharacterStates.get(character)
+        const previousPose = poseCategory(previousItem?.closing_pose)
+        const openingPose = poseCategory(item?.opening_pose)
+        if (previousPose && openingPose && previousPose !== openingPose && !hasVisiblePoseChangeTransition(transition)) {
+          issues.push(
+            `${sequenceId} 的角色“${character}”从上一段 ${previousItem?.closing_pose} 变为 ${item?.opening_pose}，但 transition_from_previous 没有可见的过渡动作。`
+          )
+        }
+      }
+    }
+    previousPhysical = sequence
+  }
+  return issues
+}
+
+export function validateWorkflowStructure(workflow: SeedanceWorkflowResult, knownAssetNames: string[] = []) {
   const sequences = Array.isArray(workflow.sequences) ? workflow.sequences : []
   const prompts = sequences.map((item) => String(item.seedance_prompt ?? ''))
   const missingModules = prompts.filter((prompt) => promptModuleCount(prompt) < 6)
@@ -823,6 +1004,7 @@ function validateWorkflowStructure(workflow: SeedanceWorkflowResult) {
       `请把这些 Sequence 拆成 2 段，确保每条 prompt 声明的总时长 ≤ 15s。`
     )
   }
+  issues.push(...validateSequenceContinuity(sequences, knownAssetNames))
   return issues
 }
 
@@ -1267,6 +1449,7 @@ export async function analyzeSeedanceScript(
           '3. 节拍计算：一个物理动作 = 1 拍；一次镜头运动 = 1 拍；一句短台词(≤10字) = 1 拍；同时发生的事合并为 1 拍。',
           '4. 拆分后自问：节拍内是否包含两个独立叙事目的？（是→拆）相邻节拍是否服务同一目的？（是→合并）当前总节拍数×平均时长是否覆盖剧本内容？（否→继续拆）',
           '5. 必须输出 source_cues：逐条列出剧本中的所有角色对白、OS、VO、通讯卡输入文字、收到的消息文字和关键音效；每条包含 cue_id、speaker、type、text、source_order。后续镜头和 Sequence 必须引用这些 cue_id。',
+          '6. 镜头表必须为每个镜头追踪 characters_present、characters_enter、characters_exit，以及每个在场角色的姿态、位置、朝向和所持道具。只有剧本明确离场或转场才能从在场名单删除角色。',
           '',
           '不要生成最终 Seedance Prompt 或视频卡片。',
         ].join('\n'),
@@ -1285,6 +1468,9 @@ export async function analyzeSeedanceScript(
           '3. 需要 > 15s 的内容必须拆成 2 段。',
           '4. 不为凑时长把无关镜头硬塞进同一 Sequence。',
           '5. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 因包含太多 cue 导致信息拥挤，拆成更多 Sequence。',
+          '6. 每条物理场景 Sequence 必须输出 continuity_state。分组跨过新角色入场、角色离场或重要姿态转换时，必须在相邻段的首尾状态和 transition_from_previous 中明确承接。',
+          '',
+          CROSS_SEQUENCE_CONTINUITY_RULES,
           '',
           'duration_check_result 必须验证：① sequence_count × 12 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。',
         ].join('\n'),
@@ -1306,6 +1492,8 @@ export async function analyzeSeedanceScript(
           '【资产引用重建规则】每条 Sequence 的 reference_pack 必须按本条实际使用的真实图片资产从 @图片1 连续编号；禁止继承全片固定编号，禁止跳号，禁止为缺失资产、抽象冰霜特效、UI 设想创建 @图片。物理场景 Sequence 必须把当前场景资产写入 reference_pack、【资产引用】和镜头正文。',
           '【声音和信息保留规则】剧本中的每一句角色对白、OS、VO、屏幕/输入栏/收到消息文字都必须进入对应镜头，不能漏句、合并丢信息或只写成动作。角色真正开口说的话写“角色对白（口型同步）”；OS、VO、通讯卡消息、屏幕文字转述写“旁白OS/画外音VO（不要求角色张嘴）”；现场可见角色说话不能写成通讯消息旁白。',
           '每条 seedance_prompt 必须包含 cue_coverage 字段或等效说明，列出本 Sequence 覆盖了哪些 cue_id；如果通讯卡画面不能显示文字，必须把该文字完整放入旁白OS。',
+          '',
+          CROSS_SEQUENCE_CONTINUITY_RULES,
           '',
           '【15s 硬上限】',
           '【镜头列表】声明的总时长必须 ≤ 15s。超过则回到 step2 拆成 2 段。',
@@ -1333,8 +1521,9 @@ export async function analyzeSeedanceScript(
           '8. 物理场景 Sequence 是否引用了当前场景资产？如果镜头发生在花店、街道、房间等真实场景，必须在 reference_pack、【资产引用】和镜头正文中引用场景 @图片。',
           '9. 剧本中的每一句对白、OS、VO、通讯消息和输入内容是否都保留？OS/VO 是否错误写成口型同步？如有错误必须修正。',
           '10. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
-          '11. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
-          '12. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
+          '11. 跨 Sequence 角色在场、姿态、位置、朝向和道具是否承接？是否出现未离场角色在中景/全景无故消失，或无过渡的坐→站、躺→悬浮、位置瞬移、道具消失？有问题必须修正 continuity_state、reference_pack、【连续性承接】和镜头正文。',
+          '12. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
+          '13. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
           '',
           '执行 Skill 第 11 步的完整质量门检查（17 项）和第 11.1 步的剪辑连续性检查（8 项）。',
           '输出最终完整 JSON，保留前面步骤的核心字段。不要为迎合固定段数或时长改写 Skill 规则。',
@@ -1354,13 +1543,24 @@ export async function analyzeSeedanceScript(
       // 结构校验 + 段数不足时自动重试（最多 2 次）
       let retry = 0
       while (retry < 2) {
-        const issues = validateWorkflowStructure(workflowResult)
+        const issues = validateWorkflowStructure(workflowResult, catalog.map((entity) => entity.display_name))
         if (!issues.length) break
 
         const hasRetryableIssue = issues.some((i) => (
           i.includes('缺少最终 sequences 数组') ||
           i.includes('段数不足') ||
-          i.includes('超过 Seedance 2.0 的 15s 硬上限')
+          i.includes('超过 Seedance 2.0 的 15s 硬上限') ||
+          i.includes('continuity_state') ||
+          i.includes('【连续性承接】') ||
+          i.includes('characters_present') ||
+          i.includes('character_states') ||
+          i.includes('opening_props/closing_props') ||
+          i.includes('transition_from_previous') ||
+          i.includes('scene_continuity_id') ||
+          i.includes('首尾姿态/位置/朝向') ||
+          i.includes('无故消失') ||
+          i.includes('在场角色') ||
+          i.includes('关系镜头')
         ))
         if (!hasRetryableIssue) {
           // 非可重试问题（如缺六模块），直接报错
@@ -1386,6 +1586,9 @@ export async function analyzeSeedanceScript(
             '2. 每条 Sequence ≤ 15s。超过则拆成 2 段。',
             '3. 强情绪/闪回/图鉴卡独立 5-8s；不合并不同场景的镜头。',
             '4. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 信息太拥挤，继续拆分。',
+            '5. 修正所有跨段连续性问题：每条物理场景 Sequence 输出完整 continuity_state，同场景未离场角色必须继续列入 characters_present，并保留首尾姿态、位置、朝向和道具状态。',
+            '',
+            CROSS_SEQUENCE_CONTINUITY_RULES,
             '',
             'duration_check_result 必须验证段数底线和单条时长。',
           ].join('\n'),
@@ -1407,6 +1610,8 @@ export async function analyzeSeedanceScript(
             '【资产引用重建规则】每条 Sequence 的 reference_pack 必须按本条实际使用的真实图片资产从 @图片1 连续编号；禁止继承全片固定编号，禁止跳号，禁止为缺失资产、抽象冰霜特效、UI 设想创建 @图片。物理场景 Sequence 必须把当前场景资产写入 reference_pack、【资产引用】和镜头正文。',
             '【声音和信息保留规则】剧本中的每一句角色对白、OS、VO、屏幕/输入栏/收到消息文字都必须进入对应镜头，不能漏句、合并丢信息或只写成动作。角色真正开口说的话写“角色对白（口型同步）”；OS、VO、通讯卡消息、屏幕文字转述写“旁白OS/画外音VO（不要求角色张嘴）”；现场可见角色说话不能写成通讯消息旁白。',
             '每条 seedance_prompt 必须包含 cue_coverage 字段或等效说明，列出本 Sequence 覆盖了哪些 cue_id；如果通讯卡画面不能显示文字，必须把该文字完整放入旁白OS。',
+            '',
+            CROSS_SEQUENCE_CONTINUITY_RULES,
             '',
             '每条 seedance_prompt 必须包含六模块格式。输出字段详见 Skill 定义。【资产引用】模块必须与本条 reference_pack 完全一致；镜头正文中出现的每个 @图片N 都必须在 reference_pack 中存在。',
           ].join('\n'),
@@ -1430,9 +1635,10 @@ export async function analyzeSeedanceScript(
             '7. 物理场景 Sequence 是否引用了当前场景资产？如果镜头发生在花店、街道、房间等真实场景，必须在 reference_pack、【资产引用】和镜头正文中引用场景 @图片。',
             '8. 剧本中的每一句对白、OS、VO、通讯消息和输入内容是否都保留？OS/VO 是否错误写成口型同步？如有错误必须修正。',
             '9. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
-            '10. 否定句改正向描述。表演细节 ≥3 句。',
-            `11. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
-            '12. 发现问题 → 直接给出修正后的 prompt。',
+            '10. 跨 Sequence 角色在场、姿态、位置、朝向和道具是否承接？修正未离场角色消失、坐站躺跳变、位置瞬移和道具凭空消失，同步更新 continuity_state、reference_pack、【连续性承接】和镜头正文。',
+            '11. 否定句改正向描述。表演细节 ≥3 句。',
+            `12. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
+            '13. 发现问题 → 直接给出修正后的 prompt。',
             '',
             '执行完整质量门检查（17 项）和剪辑连续性检查（8 项）。输出最终完整 JSON。',
           ].join('\n'),
@@ -1459,7 +1665,7 @@ export async function analyzeSeedanceScript(
       }
 
       // 最终校验（非段数问题仍会报错）
-      const finalIssues = validateWorkflowStructure(workflowResult)
+      const finalIssues = validateWorkflowStructure(workflowResult, catalog.map((entity) => entity.display_name))
       if (finalIssues.length) {
         await writeSeedanceFailedWorkflowReport(projectId, script, workflowResult, finalIssues)
         throw new Error(`Seedance Skill 输出结构不完整：${finalIssues.join('；')}`)
