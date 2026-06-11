@@ -1026,8 +1026,10 @@ const mentionOptions = computed(() => {
   const card = cards.value.find((item) => item.id === mentionState.cardId)
   if (!card) return []
   const query = mentionState.query.trim().toLowerCase()
-  // 中文说明：@ 图片编号必须跟实际视频提交的 asset_bindings 顺序一致，避免弹窗编号和提示词编号串位。
-  const assetOptions: MentionOption[] = visualAssetBindings(card)
+  // 中文说明：已有【资产引用】编号优先沿用；额外卡槽图用 @资产名，避免强占 @图片N 造成编号串位。
+  const bindings = visualAssetBindings(card)
+  const aliasByFileId = imageAliasesByFileId(card, bindings)
+  const assetOptions: MentionOption[] = bindings
     .map((binding, index) => ({
       binding,
       index,
@@ -1039,7 +1041,7 @@ const mentionOptions = computed(() => {
       return {
         id: `asset:${item.file.id}`,
         kind: 'asset',
-        alias: `@图片${index + 1}`,
+        alias: aliasByFileId.get(binding.file_id) ?? `@${binding.name || item.entity.display_name}`,
         title: binding.name || item.entity.display_name,
         subtitle: `${typeLabel(item.entity.type)} · ${item.file.display_name || item.file.original_name}`,
         public_url: item.file.public_url ?? '',
@@ -1138,6 +1140,10 @@ function namesMatch(required: string, actual: string) {
 }
 
 function promptImageReferenceLabels(prompt: string) {
+  return promptImageReferenceEntries(prompt).map(([, label]) => label)
+}
+
+function promptImageReferenceEntries(prompt: string) {
   const refs = new Map<number, string>()
   const patterns = [
     /@图片\s*(\d+)\s*[=＝]\s*([^\n。；;]+)/g,
@@ -1150,7 +1156,7 @@ function promptImageReferenceLabels(prompt: string) {
       if (Number.isFinite(index) && index > 0 && label && !refs.has(index)) refs.set(index, label)
     }
   }
-  return [...refs.entries()].sort((a, b) => a[0] - b[0]).map(([, label]) => label)
+  return [...refs.entries()].sort((a, b) => a[0] - b[0])
 }
 
 function sortBindingsByPromptReferences(card: SeedanceCard, bindings: SeedanceAssetBinding[]) {
@@ -1164,6 +1170,19 @@ function sortBindingsByPromptReferences(card: SeedanceCard, bindings: SeedanceAs
     ordered.push(remaining.splice(index, 1)[0])
   }
   return [...ordered, ...remaining]
+}
+
+function imageAliasesByFileId(card: SeedanceCard, bindings: SeedanceAssetBinding[]) {
+  const entries = promptImageReferenceEntries(card.prompt)
+  const remaining = [...bindings]
+  const aliases = new Map<string, string>()
+  for (const [declaredIndex, label] of entries) {
+    const matchIndex = remaining.findIndex((binding) => namesMatch(label, binding.name))
+    if (matchIndex < 0) continue
+    const [binding] = remaining.splice(matchIndex, 1)
+    aliases.set(binding.file_id, `@图片${declaredIndex}`)
+  }
+  return aliases
 }
 
 function selectedAssetsByType(card: SeedanceCard, type: SeedanceSlotType) {

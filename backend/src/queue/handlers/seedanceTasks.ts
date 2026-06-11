@@ -5,7 +5,7 @@ import { config } from '../../config.js'
 import { generateImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
 import { getAssetFile } from '../../services/assetCatalogDb.js'
 import { readProject } from '../../services/fileSystem.js'
-import { analyzeSeedanceScript, bindSeedanceCardAssets, buildSeedanceReferencePrompt } from '../../services/seedanceParser.js'
+import { analyzeSeedanceScript, bindSeedanceCardAssets, buildSeedanceReferencePrompt, normalizeSeedancePromptAssetReferences, referencedImageBindingsByPrompt } from '../../services/seedanceParser.js'
 import {
   readSeedanceBoard,
   loadSeedanceContinuityReferenceImages,
@@ -158,12 +158,14 @@ async function loadAssetAudio(fileId: string) {
 }
 
 function selectedImageFileIds(card: SeedanceCard) {
-  const bindingIds = card.asset_bindings
-    .filter((binding) => binding.type !== 'audio')
+  const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
+  const sourceBindings = imageBindings.length
+    ? imageBindings
+    : card.asset_catalog_file_ids.map((fileId) => ({ file_id: fileId, entity_id: '', name: '', type: 'character' as const, public_url: '' }))
+  // 参考图提交顺序必须和 buildSeedanceReferencePrompt 里的 @Image 编号完全一致，否则视频里 @Image N 指向的图片会和 prompt 文字串位。
+  const orderedBindings = referencedImageBindingsByPrompt(normalizeSeedancePromptAssetReferences(card.prompt), sourceBindings)
+  return orderedBindings
     .map((binding) => binding.file_id)
-  const ids = bindingIds.length ? bindingIds : card.asset_catalog_file_ids
-  return ids
-    // 参考图提交顺序必须和最终 prompt 的 @Image 编号一致，避免角色、场景、道具串位。
     .filter((fileId) => {
       const fileType = getAssetFile(fileId)?.file_type
       return fileType === 'image' || fileType === 'reference'

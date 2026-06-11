@@ -73,7 +73,7 @@ const CROSS_SEQUENCE_CONTINUITY_RULES = [
   '【跨 Sequence 角色与表演连续性硬规则】',
   '1. 必须以物理场景为单位维护“角色在场状态”。角色正式入场后，只要剧本没有明确写离开、飞走、走出画面、留在另一地点或场景转换，后续 Sequence 必须继续把该角色记为在场。',
   '2. 大全景、全景、中景、中近景和双人/多人关系镜头，原则上要显示所有未离场角色，或在镜头正文明确说明某角色位于画外哪个方向。近景、特写、大特写、POV 可以只拍当前主体，但不得因此将其他角色从在场状态和后续资产引用中删除。',
-  '3. 每条物理场景 Sequence 必须输出 continuity_state，包含 characters_present、characters_enter、characters_exit、characters_offscreen、character_states。character_states 中每个在场角色必须写 opening_pose、opening_position、opening_facing、opening_props、closing_pose、closing_position、closing_facing、closing_props、transition_from_previous。',
+  '3. 每条物理场景 Sequence 必须输出 continuity_state，包含 characters_present、characters_enter、characters_exit、characters_offscreen、character_states。character_states 中每个在场角色必须写 opening_pose、opening_position、opening_facing、opening_props、closing_pose、closing_position、closing_facing、closing_props、transition_from_previous。opening_props 和 closing_props 必须是字符串数组（JSON 数组），无道具时输出 []，有多个道具时输出 ["道具A","道具B"]；禁止写成单个字符串、空串、null、undefined 或数字。',
   '4. 同场景相邻 Sequence 中，上一段 closing_* 必须成为下一段 opening_* 的起点。姿态、位置、朝向或道具状态如果改变，transition_from_previous 和下一段开场镜头必须写出可见的承接动作，例如“保持坐姿”、“从凳子上站起”、“从床边漂浮到房间中央”、“放下道具后转身”。禁止无过渡的坐→站、躺→悬浮、位置瞬移、朝向突变和道具凭空消失。',
   '5. 每条 seedance_prompt 在【镜头列表】前必须写【连续性承接】，用可直接执行的一段文字说明本段开始时所有在场角色的姿态、位置、朝向、所持道具，以及如何承接上一段末尾。',
   '6. reference_pack 必须包含 characters_present 中所有已有图片资产的角色。角色因近景/特写暂时位于画外，不等于离场，不能删除其角色资产。',
@@ -217,7 +217,8 @@ function promptImageReferenceLabels(prompt: string) {
   return [...refs.entries()].sort((a, b) => a[0] - b[0]).map(([, label]) => label)
 }
 
-function sortImageBindingsByPromptReferences(prompt: string, bindings: SeedanceAssetBinding[]) {
+// 中文说明：按 prompt 里的 @图片N = 标签 重排 bindings；buildSeedanceReferencePrompt 和提交参考图顺序必须共用此函数，保证 @Image N 编号与 RunningHub 收到的图片数组一致。
+export function sortImageBindingsByPromptReferences(prompt: string, bindings: SeedanceAssetBinding[]) {
   const labels = promptImageReferenceLabels(prompt)
   if (!labels.length || bindings.length < 2) return bindings
   const remaining = [...bindings]
@@ -228,6 +229,36 @@ function sortImageBindingsByPromptReferences(prompt: string, bindings: SeedanceA
     ordered.push(remaining.splice(index, 1)[0])
   }
   return [...ordered, ...remaining]
+}
+
+export function referencedImageBindingsByPrompt(prompt: string, bindings: SeedanceAssetBinding[]) {
+  const labels = promptImageReferenceLabels(prompt)
+  const remaining = [...bindings]
+  const ordered: SeedanceAssetBinding[] = []
+  for (const label of labels) {
+    const index = remaining.findIndex((binding) => assetReferenceLabelMatches(label, binding.name))
+    if (index < 0) continue
+    ordered.push(remaining.splice(index, 1)[0])
+  }
+  const canonicalOrder = [...ordered, ...remaining]
+  const usedIndexes = new Set<number>()
+  for (const pattern of [/@图片\s*(\d+)/g, /@Image\s*(\d+)/gi]) {
+    for (const match of prompt.matchAll(pattern)) {
+      const index = Number(match[1])
+      if (Number.isFinite(index) && index > 0) usedIndexes.add(index)
+    }
+  }
+  for (const index of [...usedIndexes].sort((a, b) => a - b)) {
+    const binding = canonicalOrder[index - 1]
+    if (binding && !ordered.some((item) => item.file_id === binding.file_id)) ordered.push(binding)
+  }
+  for (const binding of bindings) {
+    if (ordered.some((item) => item.file_id === binding.file_id)) continue
+    const escaped = binding.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`@${escaped}(?=$|[\\s，。；;、：:\\n])`, 'u').test(prompt)) ordered.push(binding)
+  }
+  if (!ordered.length && !labels.length && !usedIndexes.size) return bindings
+  return ordered
 }
 
 function normalizeCueText(value: string | undefined) {
@@ -682,19 +713,20 @@ export function strengthenSeedancePrompt(prompt: string) {
 
 export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, 'asset_catalog_file_ids' | 'asset_bindings'> {
   const catalog = listAssetEntities({ includeArchived: false })
-  const context = contextText(card)
+  const requirements = inferSeedanceCardAssetRequirements(card)
+  const context = contextText({ ...card, ...requirements })
   const mentionNames = extractAssetMentions(card.prompt)
   const audioNames = catalog.filter((entity) => entity.type === 'audio').map((entity) => entity.display_name)
   const audioSpeakers = extractAudioSpeakers(card.prompt, audioNames)
   const audioBindingNames = Array.from(new Set([
     ...audioSpeakers.speakers,
-    ...(audioSpeakers.hasAudioCue && audioSpeakers.hasAmbiguousCue ? card.character_names : []),
+    ...(audioSpeakers.hasAudioCue && audioSpeakers.hasAmbiguousCue ? requirements.character_names : []),
   ]))
   const desiredAudioNames = new Set(audioBindingNames.map(normalizeName).filter(Boolean))
   const groups: Array<{ type: 'character' | 'scene' | 'prop' | 'audio'; names: string[] }> = [
-    { type: 'character', names: [...card.character_names, ...mentionNames] },
-    { type: 'scene', names: [...card.scene_names, ...mentionNames] },
-    { type: 'prop', names: [...card.prop_names, ...mentionNames] },
+    { type: 'character', names: [...requirements.character_names, ...mentionNames] },
+    { type: 'scene', names: [...requirements.scene_names, ...mentionNames] },
+    { type: 'prop', names: [...requirements.prop_names, ...mentionNames] },
     { type: 'audio', names: audioBindingNames },
   ]
   const bindings: SeedanceAssetBinding[] = []
@@ -706,7 +738,7 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
         entity,
         score: group.type === 'audio'
           ? scoreAudioEntity(entity, group.names)
-          : scoreEntity(entity, context, group.names, group.type !== 'character'),
+          : scoreEntity(entity, context, group.names, group.type === 'scene'),
       }))
       .filter((item) => item.score >= 72)
       .sort((a, b) => b.score - a.score)
@@ -750,10 +782,40 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
   }
 }
 
+export function inferSeedanceCardAssetRequirements(card: Pick<SeedanceCard, 'prompt' | 'character_names' | 'scene_names' | 'prop_names'>): Pick<SeedanceCard, 'character_names' | 'scene_names' | 'prop_names'> {
+  const catalog = listAssetEntities({ includeArchived: false })
+    .filter((entity) => entity.type === 'character' || entity.type === 'scene' || entity.type === 'prop')
+  const characterNames: string[] = []
+  const sceneNames: string[] = []
+  const propNames: string[] = []
+  for (const name of card.character_names) pushUniqueName(characterNames, name)
+  for (const name of card.scene_names) pushUniqueName(sceneNames, name)
+  for (const name of card.prop_names) pushUniqueName(propNames, name)
+
+  for (const label of extractPromptReferenceLabels(card.prompt)) {
+    const type = assetTypeFromLabel(label, catalog)
+    if (type === 'character') pushUniqueName(characterNames, label)
+    else if (type === 'scene') pushUniqueName(sceneNames, label)
+    else if (type === 'prop') pushUniqueName(propNames, label)
+  }
+
+  for (const name of namesFromPromptConcreteProps(card.prompt, catalog)) {
+    const type = assetCatalogTypeForName(name, catalog)
+    if (!type || type === 'prop') pushUniqueName(propNames, name)
+  }
+
+  return {
+    character_names: characterNames,
+    scene_names: sceneNames,
+    prop_names: propNames,
+  }
+}
+
 export function buildSeedanceReferencePrompt(card: SeedanceCard) {
   if (!card.asset_bindings.length) return strengthenSeedancePrompt(card.prompt)
-  const imageBindings = sortImageBindingsByPromptReferences(
-    card.prompt,
+  const normalizedAssetPrompt = normalizeSequencePromptAssets(card.prompt).prompt
+  const imageBindings = referencedImageBindingsByPrompt(
+    normalizedAssetPrompt,
     card.asset_bindings.filter((binding) => binding.type !== 'audio')
   )
   const audioBindings = card.asset_bindings.filter((binding) => binding.type === 'audio')
@@ -762,7 +824,7 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
     const label = `@音频${index + 1}`
     return `${label} 作为“${binding.name}”的声音参考；当镜头中出现“${binding.name}”的角色对白时，优先参考 ${label} 的音色、语气和情绪质感。`
   })
-  let convertedPrompt = card.prompt
+  let convertedPrompt = normalizedAssetPrompt
   for (const [index, binding] of imageBindings.entries()) {
     // 中文说明：用户在卡片里写 @资产名，真正提交给 RunningHub 前转换成 @Image 编号。
     const escaped = binding.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -841,7 +903,7 @@ function poseCategory(value: string | undefined) {
 }
 
 function hasVisiblePoseChangeTransition(value: string | undefined) {
-  return /起身|站起|坐下|躺下|翻身|悬浮|漂浮|飞|移动|走|转身|放下|拿起|收起|递出|交给|取出|进入|离开|从.+(?:到|向)/.test(String(value ?? ''))
+  return /起身|站起|坐下|躺下|翻身|悬浮|漂浮|飞|移动|走|转身|放下|拿起|收起|递出|交给|取出|进入|离开|深呼吸|吸气|呼气|变为|变成|伸|收|转|飘|落|坐|起|躺|立|举|握|抱|松|出|进|跨|踏|踩|点|推|拉|扔|抛|接|握|抓|碰|从.+(?:到|向)|从.+(?:姿态|状态|动作)/.test(String(value ?? ''))
 }
 
 function referencePackCharacterNames(referencePack: Record<string, string> | undefined) {
@@ -859,6 +921,29 @@ function shotListSection(prompt: string) {
 function shotListMentionsCharacter(shotList: string, character: string) {
   const normalizedShotList = normalizeRoleName(shotList)
   return normalizedShotList.includes(character)
+}
+
+// 中文说明：LLM 偶尔会把 character_states 写成对象（{角色名: {...}}）或字符串（被二次 stringify），
+// 之前直接 (state.character_states ?? []).map 会抛 "not a function"。这里统一归一化为数组。
+function toCharacterStatesArray(value: unknown): Array<Record<string, unknown> & { character?: string }> {
+  if (Array.isArray(value)) return value as Array<Record<string, unknown> & { character?: string }>
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return []
+    try {
+      const parsed = JSON.parse(trimmed)
+      return toCharacterStatesArray(parsed)
+    } catch {
+      return []
+    }
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).map(([character, data]) => ({
+      character,
+      ...(data && typeof data === 'object' ? (data as object) : {}),
+    }))
+  }
+  return []
 }
 
 function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], knownAssetNames: string[] = []) {
@@ -895,7 +980,7 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
     if (invalidExiting.length) issues.push(`${sequenceId} 的离场角色 ${invalidExiting.join('、')} 未列入 characters_present。`)
     if (invalidOffscreen.length) issues.push(`${sequenceId} 的画外角色 ${invalidOffscreen.join('、')} 未列入 characters_present。`)
     const characterStates = new Map(
-      (state.character_states ?? [])
+      toCharacterStatesArray(state.character_states)
         .map((item) => [normalizeRoleName(item.character), item] as const)
         .filter(([name]) => Boolean(name))
     )
@@ -937,7 +1022,7 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
       const previousPresent = normalizedRoleSet(previousState.characters_present)
       const previousExit = normalizedRoleSet(previousState.characters_exit)
       const previousCharacterStates = new Map(
-        (previousState.character_states ?? [])
+        toCharacterStatesArray(previousState.character_states)
           .map((item) => [normalizeRoleName(item.character), item] as const)
           .filter(([name]) => Boolean(name))
       )
@@ -956,8 +1041,8 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
           continue
         }
         const previousItem = previousCharacterStates.get(character)
-        const previousPose = poseCategory(previousItem?.closing_pose)
-        const openingPose = poseCategory(item?.opening_pose)
+        const previousPose = poseCategory(previousItem?.closing_pose as string | undefined)
+        const openingPose = poseCategory(item?.opening_pose as string | undefined)
         if (previousPose && openingPose && previousPose !== openingPose && !hasVisiblePoseChangeTransition(transition)) {
           issues.push(
             `${sequenceId} 的角色“${character}”从上一段 ${previousItem?.closing_pose} 变为 ${item?.opening_pose}，但 transition_from_previous 没有可见的过渡动作。`
@@ -1039,6 +1124,56 @@ async function writeSeedanceFailedWorkflowReport(projectId: string, script: stri
   await fs.promises.writeFile(path.join(root, `seedance_failed_workflow_report_${stamp}.md`), content, 'utf-8')
 }
 
+async function writeSeedanceRawStepFailureReport(projectId: string, script: string, input: {
+  stepName: string
+  issues: string[]
+  rawContent: string
+  extractedJson?: string
+  repairedJson?: string
+}) {
+  const root = path.join(config.projectsDir, projectId, '_seedance')
+  await fs.promises.mkdir(root, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const content = [
+    '# Seedance 拆解失败报告',
+    '',
+    `- 项目 ID：${projectId}`,
+    `- 失败时间：${new Date().toISOString()}`,
+    `- 失败步骤：${input.stepName}`,
+    '',
+    '## 失败原因',
+    '',
+    ...input.issues.map((issue) => `- ${issue}`),
+    '',
+    '## 剧本原文',
+    '',
+    '```text',
+    script,
+    '```',
+    '',
+    '## 模型原始响应',
+    '',
+    '```text',
+    input.rawContent,
+    '```',
+    '',
+    '## 提取出的 JSON',
+    '',
+    '```json',
+    input.extractedJson ?? '',
+    '```',
+    '',
+    '## 修复后的 JSON',
+    '',
+    '```json',
+    input.repairedJson ?? '',
+    '```',
+    '',
+  ].join('\n')
+  await fs.promises.writeFile(path.join(root, 'seedance_failed_workflow_report.md'), content, 'utf-8')
+  await fs.promises.writeFile(path.join(root, `seedance_failed_workflow_report_${stamp}.md`), content, 'utf-8')
+}
+
 function fallbackCards(script: string): SeedanceAnalysis {
   const parts = script
     .split(/\n{2,}/)
@@ -1069,6 +1204,93 @@ function extractJsonValue(content: string) {
   return cleaned
 }
 
+class SeedanceStepJsonError extends Error {
+  constructor(
+    message: string,
+    readonly stepName: string,
+    readonly rawContent: string,
+    readonly extractedJson: string,
+    readonly repairedJson?: string
+  ) {
+    super(message)
+    this.name = 'SeedanceStepJsonError'
+  }
+}
+
+function repairCommonSeedanceJsonIssues(value: string) {
+  let next = value
+    .replace(/,\s*([}\]])/g, '$1')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+
+  // 中文说明：模型偶尔把 `"shot_S08": "说明；shot_S09": "说明"` 写成一个字符串，
+  // 这里把分号后的裸 key 拆回独立字段，避免整份 JSON 因一个检查项报废。
+  for (let i = 0; i < 4; i += 1) {
+    const repaired = next.replace(
+      /("[^"]+"\s*:\s*"[^"\n\r{}[\]]*?)；([A-Za-z_][A-Za-z0-9_-]*")\s*:/g,
+      '$1", "$2:'
+    )
+    if (repaired === next) break
+    next = repaired
+  }
+
+  return next
+}
+
+async function repairJsonWithModel(stepName: string, content: string) {
+  const response = await client.chat.completions.create({
+    model: config.llm.model,
+    messages: [
+      {
+        role: 'system',
+        content: '你是 JSON 修复器。只修复语法错误，保留所有字段和中文内容，不新增解释，不输出 markdown，只输出合法 JSON。',
+      },
+      {
+        role: 'user',
+        content: [
+          `下面是步骤“${stepName}”返回的 JSON/类 JSON 文本。`,
+          '请只返回修复后的合法 JSON。不要概括，不要删字段，不要输出 markdown。',
+          '',
+          content,
+        ].join('\n'),
+      },
+    ],
+    temperature: 0,
+    max_tokens: 32000,
+  })
+  return extractJsonValue(response.choices[0]?.message?.content ?? '')
+}
+
+async function parseSeedanceStepJson(stepName: string, rawContent: string) {
+  const extractedJson = extractJsonValue(rawContent)
+  try {
+    return JSON.parse(extractedJson) as Record<string, unknown>
+  } catch (firstError) {
+    const locallyRepaired = repairCommonSeedanceJsonIssues(extractedJson)
+    if (locallyRepaired !== extractedJson) {
+      try {
+        return JSON.parse(locallyRepaired) as Record<string, unknown>
+      } catch {
+        // 继续尝试模型修复。
+      }
+    }
+
+    let modelRepaired = ''
+    try {
+      modelRepaired = await repairJsonWithModel(stepName, extractedJson)
+      return JSON.parse(modelRepaired) as Record<string, unknown>
+    } catch (secondError) {
+      const reason = secondError instanceof Error ? secondError.message : String(secondError)
+      throw new SeedanceStepJsonError(
+        `模型返回 JSON 无法解析，自动修复失败：${reason}`,
+        stepName,
+        rawContent,
+        extractedJson,
+        modelRepaired || locallyRepaired
+      )
+    }
+  }
+}
+
 function isWorkflowSequence(value: unknown): value is SeedanceWorkflowSequence {
   if (!value || typeof value !== 'object') return false
   const item = value as SeedanceWorkflowSequence
@@ -1083,8 +1305,64 @@ function numericKeySequences(value: Record<string, unknown>) {
     .filter((item) => String(item.seedance_prompt ?? '').trim())
 }
 
+// 中文说明：LLM 经常把 opening_props / closing_props 写成单个字符串
+// （如 "手机"、"笔、作业"）甚至空串，校验器要求严格的 string[]。
+// 这里统一归一：null/undefined → []，非空字符串按中文/英文枚举分隔符拆成数组，已是数组则清洗去空。
+function normalizePropsField(value: unknown): string[] {
+  if (value === null || value === undefined) return []
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== null && item !== undefined)
+      .map((item) => String(item).trim())
+      .filter(Boolean)
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? [String(value)] : []
+  }
+  if (typeof value === 'boolean') {
+    return value ? ['true'] : []
+  }
+  const text = String(value).trim()
+  if (!text) return []
+  return text
+    .split(/[、,，;；\/／|｜]+/u)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function normalizeSequenceProps(sequence: SeedanceWorkflowSequence): SeedanceWorkflowSequence {
+  if (!sequence.continuity_state) return sequence
+  const states = toCharacterStatesArray(sequence.continuity_state.character_states)
+  if (!states.length) return sequence
+  const normalizedStates = states.map((state) => ({
+    character: typeof state.character === 'string' ? state.character : undefined,
+    opening_pose: typeof state.opening_pose === 'string' ? state.opening_pose : undefined,
+    opening_position: typeof state.opening_position === 'string' ? state.opening_position : undefined,
+    opening_facing: typeof state.opening_facing === 'string' ? state.opening_facing : undefined,
+    opening_props: normalizePropsField(state.opening_props),
+    closing_pose: typeof state.closing_pose === 'string' ? state.closing_pose : undefined,
+    closing_position: typeof state.closing_position === 'string' ? state.closing_position : undefined,
+    closing_facing: typeof state.closing_facing === 'string' ? state.closing_facing : undefined,
+    closing_props: normalizePropsField(state.closing_props),
+    transition_from_previous: typeof state.transition_from_previous === 'string' ? state.transition_from_previous : undefined,
+  }))
+  return {
+    ...sequence,
+    continuity_state: {
+      ...sequence.continuity_state,
+      character_states: normalizedStates,
+    },
+  }
+}
+
 function normalizeWorkflowResult(raw: unknown): SeedanceWorkflowResult {
-  if (Array.isArray(raw)) return { sequences: raw as SeedanceWorkflowSequence[] }
+  const normalizeSequences = (workflow: SeedanceWorkflowResult): SeedanceWorkflowResult => {
+    if (!Array.isArray(workflow.sequences) || !workflow.sequences.length) return workflow
+    return { ...workflow, sequences: workflow.sequences.map(normalizeSequenceProps) }
+  }
+  if (Array.isArray(raw)) {
+    return normalizeSequences({ sequences: raw as SeedanceWorkflowSequence[] })
+  }
   const value = raw as Record<string, unknown>
   const candidates = [
     value,
@@ -1098,26 +1376,86 @@ function normalizeWorkflowResult(raw: unknown): SeedanceWorkflowResult {
     value.output,
   ].filter(Boolean) as Record<string, unknown>[]
   for (const candidate of candidates) {
-    if (Array.isArray(candidate)) return { sequences: candidate as unknown as SeedanceWorkflowSequence[] }
-    if (Array.isArray(candidate.sequences) || Array.isArray(candidate.shots) || Array.isArray(candidate.cards)) return candidate as SeedanceWorkflowResult
+    if (Array.isArray(candidate)) {
+      return normalizeSequences({ sequences: candidate as unknown as SeedanceWorkflowSequence[] })
+    }
+    if (Array.isArray(candidate.sequences) || Array.isArray(candidate.shots) || Array.isArray(candidate.cards)) {
+      return normalizeSequences(candidate as SeedanceWorkflowResult)
+    }
     const sequences = numericKeySequences(candidate)
     if (sequences.length) {
-      return {
+      return normalizeSequences({
         ...(candidate as SeedanceWorkflowResult),
         sequences,
         sequence_count: Number((candidate as SeedanceWorkflowResult).sequence_count ?? sequences.length),
-      }
+      })
     }
   }
   const sequences = numericKeySequences(value)
   if (sequences.length) {
-    return {
+    return normalizeSequences({
       ...(value as SeedanceWorkflowResult),
       sequences,
       sequence_count: Number((value as SeedanceWorkflowResult).sequence_count ?? sequences.length),
+    })
+  }
+  return normalizeSequences(value as SeedanceWorkflowResult)
+}
+
+// 中文说明：4 步 LLM 管线在最终 step3/step4 重新生成 sequences 时，经常会丢失 step2 已经写好的
+// continuity_state 字段，导致 validateSequenceContinuity 直接判失败。
+// 这里的兜底：从所有 step（包括 retryStep2）的 sequences 中按 sequence_id 抽取 continuity_state，
+// 回填到最终 sequences 的对应项上。优先保留 LLM 已写入的 continuity_state，仅在缺失时回填。
+function extractSequencesFromStep(step: unknown): SeedanceWorkflowSequence[] {
+  if (Array.isArray(step)) {
+    return step.filter(isSeedanceWorkflowSequenceLike)
+  }
+  if (step && typeof step === 'object') {
+    const obj = step as Record<string, unknown>
+    if (Array.isArray(obj.sequences)) return obj.sequences.filter(isSeedanceWorkflowSequenceLike)
+  }
+  return []
+}
+
+function isSeedanceWorkflowSequenceLike(value: unknown): value is SeedanceWorkflowSequence {
+  if (!value || typeof value !== 'object') return false
+  const id = (value as { sequence_id?: unknown }).sequence_id
+  return typeof id === 'string' && id.trim().length > 0
+}
+
+function mergeContinuityStateFromSteps(
+  workflow: SeedanceWorkflowResult,
+  ...stepSources: Array<unknown>
+): SeedanceWorkflowResult {
+  if (!Array.isArray(workflow.sequences) || !workflow.sequences.length) return workflow
+  if (!stepSources.length) return workflow
+
+  const continuityMap = new Map<string, NonNullable<SeedanceWorkflowSequence['continuity_state']>>()
+  for (const source of stepSources) {
+    for (const seq of extractSequencesFromStep(source)) {
+      const id = String(seq.sequence_id || '').trim()
+      const state = seq.continuity_state
+      if (!id || !state) continue
+      if (!continuityMap.has(id)) continuityMap.set(id, state)
     }
   }
-  return value as SeedanceWorkflowResult
+
+  if (!continuityMap.size) return workflow
+
+  let patched = 0
+  const merged = workflow.sequences.map((seq) => {
+    if (seq.continuity_state) return seq
+    const id = String(seq.sequence_id || '').trim()
+    const state = id ? continuityMap.get(id) : undefined
+    if (!state) return seq
+    patched += 1
+    return { ...seq, continuity_state: state }
+  })
+
+  if (patched > 0) {
+    console.warn(`[Seedance] 自动从分组步骤回填 ${patched} 条 continuity_state`)
+  }
+  return { ...workflow, sequences: merged }
 }
 
 function cleanReferenceAssetName(value: string) {
@@ -1126,9 +1464,115 @@ function cleanReferenceAssetName(value: string) {
     .replace(/（[^）]*）/g, '')
     .replace(/\([^)]*\)/g, '')
     .replace(/用户已提供|占位|缺失|建议补充/g, '')
-    .replace(/角色资产图|场景资产图|道具资产图|群像构图资产图|资产图|参考图|角色形象|场景空间|道具外观/g, '')
+    .replace(/人物资产图|角色资产图|场景资产图|道具资产图|群像构图资产图|资产图|参考图|角色形象|人物形象|场景空间|道具外观/g, '')
+    .replace(/^(?:人物|角色|场景|道具)[：:]/g, '')
     .replace(/[：:，,。；;\s]+$/g, '')
     .trim()
+}
+
+function pushUniqueName(target: string[], value: string) {
+  const name = cleanReferenceAssetName(value)
+  if (!name) return
+  const normalized = normalizeName(name)
+  if (!normalized) return
+  if (!target.some((item) => normalizeName(cleanReferenceAssetName(item)) === normalized)) target.push(name)
+}
+
+function assetCatalogTypeForName(name: string, catalog: AssetEntityDetail[]) {
+  const normalized = normalizeName(cleanReferenceAssetName(name))
+  if (!normalized) return undefined
+  const candidates = catalog.filter((entity) => entity.type === 'character' || entity.type === 'scene' || entity.type === 'prop')
+  return candidates.find((entity) => entityNames(entity).some((candidate) => {
+    if (!candidate || candidate.length < 2) return false
+    return candidate === normalized || candidate.includes(normalized) || normalized.includes(candidate)
+  }))?.type as 'character' | 'scene' | 'prop' | undefined
+}
+
+function assetTypeFromLabel(label: string, catalog: AssetEntityDetail[]) {
+  const value = String(label ?? '')
+  if (/场景|地点|空间|环境/.test(value)) return 'scene'
+  if (/道具|物件|物品|装备|卡片|手机|通讯器|通讯卡/.test(value)) return 'prop'
+  if (/人物|角色|精灵|少女|少年|男孩|女孩/.test(value)) return 'character'
+  return assetCatalogTypeForName(value, catalog)
+}
+
+function extractPromptReferenceLabels(prompt: string) {
+  const labels: string[] = []
+  const regex = /^\s*[-*]?\s*@图片\d+\s*[=＝]\s*([^\n]+)/gmu
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(prompt)) !== null) {
+    pushUniqueName(labels, match[1] ?? '')
+  }
+  return labels
+}
+
+function namesFromReferencePackByType(
+  referencePack: Record<string, string> | undefined,
+  prompt: string,
+  type: 'character' | 'scene' | 'prop',
+  catalog: AssetEntityDetail[]
+) {
+  const names: string[] = []
+  const labels = [
+    ...Object.values(referencePack ?? {}),
+    ...extractPromptReferenceLabels(prompt),
+  ]
+  for (const label of labels) {
+    if (assetTypeFromLabel(label, catalog) === type) pushUniqueName(names, label)
+  }
+  return names
+}
+
+function namesFromContinuityProps(sequence: SeedanceWorkflowSequence) {
+  const names: string[] = []
+  const states = Array.isArray(sequence.continuity_state?.character_states)
+    ? sequence.continuity_state.character_states
+    : []
+  for (const state of states) {
+    for (const value of [...normalizePropsField(state.opening_props), ...normalizePropsField(state.closing_props)]) {
+      pushUniqueName(names, value)
+    }
+  }
+  return names
+}
+
+function cleanPromptPropName(value: string) {
+  return cleanReferenceAssetName(value)
+    .replace(/^(?:参考|手持|拿着|拿起|放下|关掉|点燃|合上|打开|重新拿起|抱着|举着|使用|刷|操作|盯着|面向|靠近|剩下|出现|飘满|几只|一只|两只|三只|数)+/g, '')
+    .replace(/^半透明的?/g, '')
+    .replace(/^的+/g, '')
+    .trim()
+}
+
+function namesFromPromptConcreteProps(prompt: string, catalog: AssetEntityDetail[]) {
+  const names: string[] = []
+  for (const entity of catalog.filter((item) => item.type === 'prop')) {
+    const displayName = cleanReferenceAssetName(entity.display_name)
+    if (displayName && prompt.includes(displayName)) pushUniqueName(names, displayName)
+    for (const alias of entity.aliases ?? []) {
+      const aliasName = cleanReferenceAssetName(alias.alias)
+      if (aliasName && prompt.includes(aliasName)) pushUniqueName(names, entity.display_name)
+    }
+  }
+  const squidRegex = /((?:半透明的?)?鱿鱼床|小鱿鱼)/gu
+  let squidMatch: RegExpExecArray | null
+  while ((squidMatch = squidRegex.exec(prompt)) !== null) pushUniqueName(names, cleanPromptPropName(squidMatch[1] ?? ''))
+  return names
+}
+
+function sequencePropNames(
+  sequence: SeedanceWorkflowSequence,
+  referencePack: Record<string, string> | undefined,
+  prompt: string,
+  catalog: AssetEntityDetail[]
+) {
+  const names = namesFromReferencePackByType(referencePack, prompt, 'prop', catalog)
+  for (const name of namesFromContinuityProps(sequence)) pushUniqueName(names, name)
+  for (const name of namesFromPromptConcreteProps(prompt, catalog)) {
+    const type = assetCatalogTypeForName(name, catalog)
+    if (!type || type === 'prop') pushUniqueName(names, name)
+  }
+  return names
 }
 
 function replaceReferenceAliases(prompt: string, referencePack?: Record<string, string>) {
@@ -1250,11 +1694,11 @@ function isNonPhysicalSceneSequence(sequence: SeedanceWorkflowSequence, prompt: 
   return /图鉴|星卡|卡牌UI|特殊UI|内心小剧场|UI展示|界面展示/.test(text)
 }
 
-function sequenceSceneNameFallbacks(sequences: SeedanceWorkflowSequence[], workflowReferencePack?: Record<string, string>) {
+function sequenceSceneNameFallbacks(sequences: SeedanceWorkflowSequence[], workflowReferencePack: Record<string, string> | undefined, catalog: AssetEntityDetail[]) {
   const sceneNamesBySceneId = new Map<string, string[]>()
   for (const sequence of sequences) {
     const normalized = normalizeSequencePromptAssets(String(sequence.seedance_prompt ?? '').trim(), sequence.reference_pack ?? workflowReferencePack)
-    const sceneNames = namesFromReferencePack(normalized.referencePack, '场景')
+    const sceneNames = namesFromReferencePackByType(normalized.referencePack, normalized.prompt, 'scene', catalog)
     const sceneId = String(sequence.scene_id ?? '').trim()
     if (sceneId && sceneNames.length && !isNonPhysicalSceneSequence(sequence, normalized.prompt)) {
       sceneNamesBySceneId.set(sceneId, sceneNames)
@@ -1293,7 +1737,9 @@ function normalizeSequencePromptAssets(prompt: string, originalPack?: Record<str
   const aliasMap: Record<string, string> = {}
   let aliasIndex = 1
   for (const [rawAlias, label] of Object.entries(sourcePack)) {
-    const alias = /^@图片\d+$/u.test(rawAlias) ? rawAlias : `@图片${aliasIndex}`
+    // 中文说明：模型偶尔会继承全片编号，输出 @图片1、@图片3、@图片4 这类跳号。
+    // 这里不信任原编号，按本条 Sequence 的真实引用顺序重新压实为 @图片1、@图片2、@图片3。
+    const alias = `@图片${aliasIndex}`
     inferredPack[alias] = label
     aliasMap[rawAlias] = alias
     aliasIndex += 1
@@ -1306,8 +1752,15 @@ function normalizeSequencePromptAssets(prompt: string, originalPack?: Record<str
   })
 
   let next = prompt
+  const aliasPlaceholders: Array<{ placeholder: string; alias: string }> = []
   for (const [rawAlias, alias] of Object.entries(aliasMap)) {
-    if (rawAlias !== alias && rawAlias.startsWith('@')) next = next.replaceAll(rawAlias, alias)
+    if (rawAlias === alias || !rawAlias.startsWith('@')) continue
+    const placeholder = `__SEEDANCE_ALIAS_${aliasPlaceholders.length}__`
+    aliasPlaceholders.push({ placeholder, alias })
+    next = next.replaceAll(rawAlias, placeholder)
+  }
+  for (const { placeholder, alias } of aliasPlaceholders) {
+    next = next.replaceAll(placeholder, alias)
   }
   const originalAliasLines = prompt.match(/^-\s*@(?!图片)([^\s=＝]+)\s*[=＝]\s*([^\n]+)$/gmu) ?? []
   originalAliasLines.forEach((line, index) => {
@@ -1332,26 +1785,34 @@ function normalizeSequencePromptAssets(prompt: string, originalPack?: Record<str
   return { prompt: next, referencePack: inferredPack }
 }
 
-function analysisFromWorkflow(workflow: SeedanceWorkflowResult, knownAssetNames: string[] = []): SeedanceAnalysis {
+export function normalizeSeedancePromptAssetReferences(prompt: string) {
+  return normalizeSequencePromptAssets(prompt).prompt
+}
+
+function analysisFromWorkflow(workflow: SeedanceWorkflowResult, knownAssetNames: string[] = [], assetCatalog?: AssetEntityDetail[]): SeedanceAnalysis {
+  const catalog = assetCatalog ?? listAssetEntities({ includeArchived: false })
+    .filter((entity) => entity.type === 'character' || entity.type === 'scene' || entity.type === 'prop')
   if (Array.isArray(workflow.sequences) && workflow.sequences.length) {
-    const sceneNamesBySceneId = sequenceSceneNameFallbacks(workflow.sequences, workflow.reference_pack)
+    const sceneNamesBySceneId = sequenceSceneNameFallbacks(workflow.sequences, workflow.reference_pack, catalog)
     return {
       cards: workflow.sequences.map((sequence, index) => {
         const normalized = normalizeSequencePromptAssets(String(sequence.seedance_prompt ?? '').trim(), sequence.reference_pack ?? workflow.reference_pack)
         const prompt = sanitizeUnknownAssetMentions(normalized.prompt, knownAssetNames)
         const referencePack = normalized.referencePack
         const includedShots = Array.isArray(sequence.included_shots) ? sequence.included_shots.join('、') : ''
-        const sceneNames = namesFromReferencePack(referencePack, '场景')
+        const characterNames = namesFromReferencePackByType(referencePack, prompt, 'character', catalog)
+        const sceneNames = namesFromReferencePackByType(referencePack, prompt, 'scene', catalog)
         const inheritedSceneNames = sceneNames.length || isNonPhysicalSceneSequence(sequence, prompt)
           ? sceneNames
           : sceneNamesBySceneId.get(String(sequence.scene_id ?? '').trim()) ?? []
+        const propNames = sequencePropNames(sequence, referencePack, prompt, catalog)
         return {
           title: String(sequence.sequence_id || `SEQ${String(index + 1).padStart(2, '0')}`),
           description: [sequence.sequence_function, includedShots ? `包含镜头：${includedShots}` : ''].filter(Boolean).join('｜'),
           duration: Number(sequence.duration_seconds ?? 8),
-          character_names: namesFromReferencePack(referencePack, '角色'),
+          character_names: characterNames,
           scene_names: inheritedSceneNames,
-          prop_names: namesFromReferencePack(referencePack, '道具'),
+          prop_names: propNames,
           prompt,
         }
       }),
@@ -1434,7 +1895,7 @@ export async function analyzeSeedanceScript(
           max_tokens: 32000,
         })
         const content = response.choices[0]?.message?.content ?? ''
-        return JSON.parse(extractJsonValue(content)) as Record<string, unknown>
+        return parseSeedanceStepJson(stepName, content)
       }
 
       onProgress?.(18, '正在理解剧本、拆分场次和关键节拍')
@@ -1524,6 +1985,7 @@ export async function analyzeSeedanceScript(
           '11. 跨 Sequence 角色在场、姿态、位置、朝向和道具是否承接？是否出现未离场角色在中景/全景无故消失，或无过渡的坐→站、躺→悬浮、位置瞬移、道具消失？有问题必须修正 continuity_state、reference_pack、【连续性承接】和镜头正文。',
           '12. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
           '13. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
+          '14. 【强制】opening_props / closing_props 必须是 JSON 字符串数组，例 ["手机"]、["笔","作业"]、[]；禁止写成单个字符串（如 "手机"）、空串、null 或数字；多道具用逗号/顿号分隔的字符串同样非法，必须展开为数组。',
           '',
           '执行 Skill 第 11 步的完整质量门检查（17 项）和第 11.1 步的剪辑连续性检查（8 项）。',
           '输出最终完整 JSON，保留前面步骤的核心字段。不要为迎合固定段数或时长改写 Skill 规则。',
@@ -1539,6 +2001,9 @@ export async function analyzeSeedanceScript(
         sequences: (step4.sequences ?? step3.sequences) as SeedanceWorkflowSequence[] | undefined,
         workflow_steps: { step1, step2, step3, step4 },
       })
+      // 中文说明：4 步管线常在 step3/step4 重新组装 sequences 时丢失 step2 已写入的 continuity_state，
+      // 这里从 step2/step3 回填到 final sequences，避免重试才有机会补齐。
+      workflowResult = mergeContinuityStateFromSteps(workflowResult, step2, step3)
 
       // 结构校验 + 段数不足时自动重试（最多 2 次）
       let retry = 0
@@ -1614,6 +2079,8 @@ export async function analyzeSeedanceScript(
             CROSS_SEQUENCE_CONTINUITY_RULES,
             '',
             '每条 seedance_prompt 必须包含六模块格式。输出字段详见 Skill 定义。【资产引用】模块必须与本条 reference_pack 完全一致；镜头正文中出现的每个 @图片N 都必须在 reference_pack 中存在。',
+            '【强制】每条 Sequence 输出必须保留从 retryStep2 传入的 continuity_state 字段（characters_present、characters_enter、characters_exit、characters_offscreen、character_states、transition_from_previous），不得在改写 seedance_prompt 时丢弃，否则后续校验会失败。',
+            '【强制】opening_props / closing_props 必须是 JSON 字符串数组，例 ["手机"]、["笔","作业"]、[]；禁止写成单个字符串（如 "手机"）、空串、null 或数字；多道具用半角逗号或中文顿号分隔的字符串同样非法，必须展开为数组。',
           ].join('\n'),
           { script, step1, retryStep2 },
           0.4
@@ -1639,6 +2106,8 @@ export async function analyzeSeedanceScript(
             '11. 否定句改正向描述。表演细节 ≥3 句。',
             `12. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
             '13. 发现问题 → 直接给出修正后的 prompt。',
+            '14. 【强制】每条 Sequence 的最终输出必须保留 retryStep2/retryStep3 传入的 continuity_state 字段（characters_present、characters_enter、characters_exit、characters_offscreen、character_states、transition_from_previous），这是质量门之前的必填项，缺一即失败。',
+            '15. 【强制】opening_props / closing_props 必须是 JSON 字符串数组，例 ["手机"]、["笔","作业"]、[]；禁止写成单个字符串（如 "手机"）、空串、null 或数字；多道具用逗号/顿号分隔的字符串同样非法，必须展开为数组。这是数据格式硬规则，不允许任何例外。',
             '',
             '执行完整质量门检查（17 项）和剪辑连续性检查（8 项）。输出最终完整 JSON。',
           ].join('\n'),
@@ -1662,6 +2131,8 @@ export async function analyzeSeedanceScript(
             retryStep4,
           },
         })
+        // 中文说明：retry 阶段同样会把 step2 的 continuity_state 丢光，从 retryStep2（分组表）回填。
+        workflowResult = mergeContinuityStateFromSteps(workflowResult, retryStep2)
       }
 
       // 最终校验（非段数问题仍会报错）
@@ -1670,11 +2141,20 @@ export async function analyzeSeedanceScript(
         await writeSeedanceFailedWorkflowReport(projectId, script, workflowResult, finalIssues)
         throw new Error(`Seedance Skill 输出结构不完整：${finalIssues.join('；')}`)
       }
-      analysis = analysisFromWorkflow(workflowResult, catalog.map((entity) => entity.display_name))
+      analysis = analysisFromWorkflow(workflowResult, catalog.map((entity) => entity.display_name), catalog)
       const coverage = applyCueCoveragePatch(script, analysis)
       analysis = coverage.analysis
       workflowResult.coverage_audit = coverage.audit
     } catch (error) {
+      if (error instanceof SeedanceStepJsonError) {
+        await writeSeedanceRawStepFailureReport(projectId, script, {
+          stepName: error.stepName,
+          issues: [error.message],
+          rawContent: error.rawContent,
+          extractedJson: error.extractedJson,
+          repairedJson: error.repairedJson,
+        })
+      }
       console.error('Seedance 剧本拆分失败：', error)
       throw error instanceof Error
         ? error

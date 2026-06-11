@@ -7,7 +7,7 @@ import { requireAuthUser } from '../services/authRequest.js'
 import type { AuthUser } from '../services/authDb.js'
 import { readProject, writeProject } from '../services/fileSystem.js'
 import { buildSeedanceEditingPackage } from '../services/seedanceEditingPackage.js'
-import { bindSeedanceCardAssets } from '../services/seedanceParser.js'
+import { bindSeedanceCardAssets, inferSeedanceCardAssetRequirements } from '../services/seedanceParser.js'
 import {
   addSeedanceContinuityReference,
   createSeedanceCard,
@@ -50,8 +50,10 @@ async function readBoardWithFreshBindings(projectId: string) {
   let changed = false
   const cards: SeedanceCard[] = []
   for (const card of board.cards) {
-    const binding = bindSeedanceCardAssets(card)
-    const media = await pruneMissingSeedanceMedia(projectId, { ...card, ...binding })
+    const requirements = inferSeedanceCardAssetRequirements(card)
+    const enriched = { ...card, ...requirements }
+    const binding = bindSeedanceCardAssets(enriched)
+    const media = await pruneMissingSeedanceMedia(projectId, { ...enriched, ...binding })
     const before = JSON.stringify(card)
     const after = JSON.stringify(media)
     if (before !== after) {
@@ -218,7 +220,11 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
       if (!user) return reply
       const updated = await updateSeedanceCard(request.params.id, request.params.cardId, cardPatch(request.body))
       if (!updated) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
-      const rebound = await updateSeedanceCard(request.params.id, request.params.cardId, bindSeedanceCardAssets(updated))
+      const requirements = inferSeedanceCardAssetRequirements(updated)
+      const rebound = await updateSeedanceCard(request.params.id, request.params.cardId, {
+        ...requirements,
+        ...bindSeedanceCardAssets({ ...updated, ...requirements }),
+      })
       broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
       return { card: rebound ?? updated }
     }
