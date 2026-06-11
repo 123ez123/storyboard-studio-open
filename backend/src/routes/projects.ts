@@ -17,11 +17,14 @@ export async function projectsRoutes(fastify: FastifyInstance) {
   fastify.post<{ Body: CreateProjectBody }>('/projects', async (request, reply) => {
     const admin = requireAdmin(request, reply)
     if (!admin) return reply
-    const { title, description } = request.body
+    const { title, description, kind } = request.body
     if (!title?.trim()) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '项目名称不能为空' })
     }
-    const project = await fs.createProject(title.trim(), description?.trim() ?? '')
+    if (kind !== undefined && kind !== 'production' && kind !== 'test') {
+      return reply.code(400).send({ error: 'INVALID_PROJECT_KIND', message: '项目类型不正确' })
+    }
+    const project = await fs.createProject(title.trim(), description?.trim() ?? '', kind ?? 'production')
     recordSystemLog({
       request,
       user: admin,
@@ -31,7 +34,7 @@ export async function projectsRoutes(fastify: FastifyInstance) {
       result: 'success',
       project_id: project.id,
       message: '创建项目成功',
-      cn_message: `管理员创建了项目 ${project.title}。`,
+      cn_message: `管理员创建了${project.kind === 'test' ? '测试' : '正式'}项目 ${project.title}。`,
     })
     return reply.code(201).send(project)
   })
@@ -69,12 +72,20 @@ export async function projectsRoutes(fastify: FastifyInstance) {
           user: admin,
           note: '更新项目信息前自动创建恢复点',
         })
-        const { title, description, script, settings } = request.body
+        const { title, description, script, kind, lifecycle, settings } = request.body
+        if (kind !== undefined && kind !== 'production' && kind !== 'test') {
+          return reply.code(400).send({ error: 'INVALID_PROJECT_KIND', message: '项目类型不正确' })
+        }
+        if (lifecycle !== undefined && lifecycle !== 'active' && lifecycle !== 'archived') {
+          return reply.code(400).send({ error: 'INVALID_PROJECT_LIFECYCLE', message: '项目状态不正确' })
+        }
         const updated = {
           ...project,
           ...(title !== undefined && { title }),
           ...(description !== undefined && { description }),
           ...(script !== undefined && { script }),
+          ...(kind !== undefined && { kind }),
+          ...(lifecycle !== undefined && { lifecycle }),
           ...(settings !== undefined && { settings: { ...project.settings, ...settings } }),
           updated_at: new Date().toISOString(),
         }
@@ -88,7 +99,11 @@ export async function projectsRoutes(fastify: FastifyInstance) {
           result: 'success',
           project_id: request.params.id,
           message: '更新项目信息成功',
-          cn_message: `管理员更新了项目 ${updated.title}。`,
+          cn_message: kind !== undefined && kind !== project.kind
+            ? `管理员将项目 ${updated.title} 转为${kind === 'test' ? '测试项目' : '正式项目'}。`
+            : lifecycle !== undefined && lifecycle !== project.lifecycle
+              ? `管理员将项目 ${updated.title} 标记为${lifecycle === 'archived' ? '已归档' : '进行中'}。`
+              : `管理员更新了项目 ${updated.title}。`,
           detail: { fields: Object.keys(request.body ?? {}) },
         })
         return updated
@@ -99,10 +114,14 @@ export async function projectsRoutes(fastify: FastifyInstance) {
   )
 
   // 删除项目
-  fastify.delete<{ Params: { id: string } }>('/projects/:id', async (request, reply) => {
+  fastify.delete<{ Params: { id: string }; Body: { confirmation_title?: string } }>('/projects/:id', async (request, reply) => {
     try {
       const admin = requireAdmin(request, reply)
       if (!admin) return reply
+      const project = await fs.readProject(request.params.id)
+      if (project.kind === 'production' && request.body?.confirmation_title?.trim() !== project.title) {
+        return reply.code(400).send({ error: 'PROJECT_CONFIRMATION_REQUIRED', message: '删除正式项目需要输入完整项目名称确认' })
+      }
       await createBackup({
         reason: 'project_delete',
         projectId: request.params.id,
@@ -119,7 +138,7 @@ export async function projectsRoutes(fastify: FastifyInstance) {
         result: 'success',
         project_id: request.params.id,
         message: '删除项目成功',
-        cn_message: `管理员删除了项目 ${request.params.id}，删除前已自动创建恢复点。`,
+        cn_message: `管理员删除了${project.kind === 'test' ? '测试' : '正式'}项目 ${project.title}，删除前已自动创建恢复点。`,
       })
       return reply.code(204).send()
     } catch {

@@ -199,8 +199,13 @@ export interface ProjectSettings {
   project_code?: string
 }
 
+export type ProjectKind = 'production' | 'test'
+export type ProjectLifecycle = 'active' | 'archived'
+
 export interface Project {
   id: string
+  kind: ProjectKind
+  lifecycle: ProjectLifecycle
   title: string
   description: string
   script: string
@@ -216,6 +221,8 @@ export interface Project {
 
 export interface ProjectSummary {
   id: string
+  kind: ProjectKind
+  lifecycle: ProjectLifecycle
   title: string
   description: string
   shot_count: number
@@ -228,12 +235,15 @@ export interface ProjectSummary {
 export interface CreateProjectBody {
   title: string
   description?: string
+  kind?: ProjectKind
 }
 
 export interface UpdateProjectBody {
   title?: string
   description?: string
   script?: string
+  kind?: ProjectKind
+  lifecycle?: ProjectLifecycle
   settings?: Partial<ProjectSettings>
 }
 

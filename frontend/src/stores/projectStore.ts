@@ -5,7 +5,7 @@ import { shotsApi, type VideoAspectRatio, type VideoGenerateMode, type VideoGene
 import { aiApi } from '@/api/ai'
 import { entitiesApi } from '@/api/entities'
 import { useTaskStore } from '@/stores/taskStore'
-import type { MaterialSource, Project, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop, ReferenceMode } from '@/types'
+import type { MaterialSource, Project, ProjectKind, Shot, ProjectSummary, ShotType, ShotTableRow, Character, Scene, Prop, ReferenceMode } from '@/types'
 
 function uniqueMaterialSources(materials: MaterialSource[]) {
   const seen = new Set<string>()
@@ -122,10 +122,12 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function createProject(title: string, description = '') {
-    const project = await projectsApi.create(title, description)
+  async function createProject(title: string, description = '', kind: ProjectKind = 'production') {
+    const project = await projectsApi.create(title, description, kind)
     projects.value.unshift({
       id: project.id,
+      kind: project.kind,
+      lifecycle: project.lifecycle,
       title: project.title,
       description: project.description,
       shot_count: 0,
@@ -135,8 +137,8 @@ export const useProjectStore = defineStore('project', () => {
     return project
   }
 
-  async function deleteProject(id: string) {
-    await projectsApi.delete(id)
+  async function deleteProject(id: string, confirmationTitle?: string) {
+    await projectsApi.delete(id, confirmationTitle)
     projects.value = projects.value.filter((p) => p.id !== id)
     if (currentProject.value?.id === id) {
       currentProject.value = null

@@ -28,8 +28,19 @@
 
       <!-- 项目网格 -->
       <div v-else class="space-y-5">
-        <div class="flex items-center justify-between">
-          <h1 class="text-ink-secondary text-sm font-medium">全部项目（{{ store.projects.length }}）</h1>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-for="option in PROJECT_FILTERS"
+              :key="option.value"
+              type="button"
+              class="rounded-full border px-3 py-1.5 text-xs transition-colors"
+              :class="projectFilter === option.value ? 'border-brand-500 bg-brand-50 text-brand-400' : 'border-line bg-bg-elevated text-ink-muted hover:text-ink-primary'"
+              @click="projectFilter = option.value"
+            >
+              {{ option.label }} {{ projectCount(option.value) }}
+            </button>
+          </div>
           <button v-if="auth.isAdmin" class="btn-primary text-sm px-3 py-1.5" @click="showCreate = true">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m-8-8h16"/>
@@ -38,11 +49,15 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div v-if="visibleProjects.length" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           <div
-            v-for="project in store.projects"
+            v-for="project in visibleProjects"
             :key="project.id"
             class="card-hover p-0 overflow-hidden block group relative cursor-pointer"
+            :class="[
+              project.kind === 'test' ? 'border-t-2 border-t-warning' : 'border-t-2 border-t-success',
+              project.lifecycle === 'archived' ? 'opacity-65' : '',
+            ]"
             role="button"
             tabindex="0"
             @click="openProject(project)"
@@ -54,6 +69,7 @@
               class="w-full bg-bg-base border-b border-line overflow-hidden relative"
               style="aspect-ratio:16/9;"
             >
+              <span v-if="project.lifecycle === 'archived'" class="absolute left-2 top-2 z-10 rounded-md border border-line bg-bg-overlay/90 px-2 py-1 text-[11px] text-ink-secondary backdrop-blur">已归档</span>
               <img
                 v-if="project.thumbnail"
                 :src="project.thumbnail"
@@ -71,7 +87,7 @@
             </div>
 
             <!-- 悬停操作 -->
-            <div class="absolute top-2 right-2 flex items-center gap-1.5
+            <div class="absolute bottom-2 right-2 flex items-center gap-1.5
                         opacity-0 group-hover:opacity-100 transition-all duration-150"
                  v-if="auth.isAdmin"
             >
@@ -86,9 +102,23 @@
                 </svg>
               </button>
               <button
+                class="h-6 rounded-full bg-bg-overlay/80 px-2 text-[11px] text-ink-muted backdrop-blur hover:text-brand-400"
+                :title="project.kind === 'test' ? '转为正式项目' : '转为测试项目'"
+                @click.stop="toggleProjectKind(project)"
+              >
+                {{ project.kind === 'test' ? '转正式' : '转测试' }}
+              </button>
+              <button
+                class="h-6 rounded-full bg-bg-overlay/80 px-2 text-[11px] text-ink-muted backdrop-blur hover:text-ink-primary"
+                :title="project.lifecycle === 'archived' ? '恢复项目' : '归档项目'"
+                @click.stop="toggleProjectLifecycle(project)"
+              >
+                {{ project.lifecycle === 'archived' ? '恢复' : '归档' }}
+              </button>
+              <button
                 class="w-6 h-6 rounded-full bg-bg-overlay/80 backdrop-blur
                        flex items-center justify-center text-ink-muted hover:text-danger"
-                @click.stop="deletingId = project.id"
+                @click.stop="openDelete(project)"
               >
                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -123,6 +153,10 @@
             </div>
           </div>
         </div>
+        <div v-else class="card p-10 text-center">
+          <p class="text-sm font-medium text-ink-primary">当前分类下没有项目</p>
+          <p class="mt-2 text-xs text-ink-muted">可以切换上方分类，或创建一个新项目。</p>
+        </div>
       </div>
     </main>
 
@@ -142,6 +176,27 @@
               <label class="label">描述（可选）</label>
               <input v-model="newDesc" type="text" class="input" placeholder="简短说明..."/>
             </div>
+            <div>
+              <label class="label">项目类型</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  class="border px-3 py-2 text-sm transition-colors"
+                  :class="newKind === 'production' ? 'border-success bg-success-bg text-success' : 'border-line bg-bg-elevated text-ink-secondary'"
+                  @click="newKind = 'production'"
+                >
+                  正式制作
+                </button>
+                <button
+                  type="button"
+                  class="border px-3 py-2 text-sm transition-colors"
+                  :class="newKind === 'test' ? 'border-warning bg-warning-bg text-warning' : 'border-line bg-bg-elevated text-ink-secondary'"
+                  @click="newKind = 'test'"
+                >
+                  测试实验
+                </button>
+              </div>
+            </div>
           </div>
           <div v-if="createError" class="mt-2 text-xs text-danger">{{ createError }}</div>
           <div class="flex gap-3 justify-end mt-5">
@@ -158,13 +213,17 @@
     <Transition name="fade">
       <div v-if="deletingId"
            class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-           @click.self="deletingId = null">
+           @click.self="closeDelete">
         <div class="bg-bg-panel border border-line rounded-card p-6 w-full max-w-sm">
           <h3 class="font-semibold text-ink-primary mb-2">删除项目</h3>
-          <p class="text-sm text-ink-secondary mb-5">此操作将删除项目及其所有文件，无法撤销。</p>
-          <div class="flex gap-3 justify-end">
-            <button class="btn-secondary" @click="deletingId = null">取消</button>
-            <button class="btn-danger" @click="doDelete">确认删除</button>
+          <p class="text-sm text-ink-secondary">此操作将删除项目及其所有文件。系统会先创建恢复点，但仍应谨慎操作。</p>
+          <div v-if="deletingProject?.kind === 'production'" class="mt-4">
+            <label class="label">正式项目保护：输入项目名称确认</label>
+            <input v-model="deleteConfirmText" class="input text-sm" :placeholder="deletingProject.title" />
+          </div>
+          <div class="flex gap-3 justify-end mt-5">
+            <button class="btn-secondary" @click="closeDelete">取消</button>
+            <button class="btn-danger" :disabled="!canConfirmDelete" @click="doDelete">确认删除</button>
           </div>
         </div>
       </div>
@@ -173,13 +232,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
+import { computed, ref, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useAuthStore } from '@/stores/authStore'
 import { projectsApi } from '@/api/projects'
-import type { ProjectSummary } from '@/types'
+import type { ProjectKind, ProjectSummary } from '@/types'
 
 const store = useProjectStore()
 const auth = useAuthStore()
@@ -188,11 +247,36 @@ const loading = ref(false)
 const showCreate = ref(false)
 const newTitle = ref('')
 const newDesc = ref('')
+const newKind = ref<ProjectKind>('production')
 const creating = ref(false)
 const createError = ref('')
 const deletingId = ref<string | null>(null)
+const deleteConfirmText = ref('')
 const editingId = ref<string | null>(null)
 const editingTitle = ref('')
+const projectFilter = ref<'all' | 'production' | 'test' | 'archived'>('all')
+
+const PROJECT_FILTERS = [
+  { value: 'all' as const, label: '进行中' },
+  { value: 'production' as const, label: '正式' },
+  { value: 'test' as const, label: '测试' },
+  { value: 'archived' as const, label: '已归档' },
+]
+
+const visibleProjects = computed(() => store.projects.filter((project) => {
+  if (projectFilter.value === 'archived') return project.lifecycle === 'archived'
+  if (project.lifecycle === 'archived') return false
+  return projectFilter.value === 'all' || project.kind === projectFilter.value
+}))
+const deletingProject = computed(() => store.projects.find((project) => project.id === deletingId.value) ?? null)
+const canConfirmDelete = computed(() => Boolean(deletingProject.value) && (
+  deletingProject.value?.kind !== 'production' || deleteConfirmText.value.trim() === deletingProject.value.title
+))
+
+function projectCount(filter: typeof projectFilter.value) {
+  if (filter === 'archived') return store.projects.filter((project) => project.lifecycle === 'archived').length
+  return store.projects.filter((project) => project.lifecycle === 'active' && (filter === 'all' || project.kind === filter)).length
+}
 
 function openProject(project: ProjectSummary) {
   // 中文说明：只有 Seedance 卡片、没有普通分镜的项目，点击封面时直接进入 Seedance 工作台。
@@ -213,8 +297,8 @@ async function handleCreate() {
   if (!newTitle.value.trim()) return
   creating.value = true; createError.value = ''
   try {
-    const p = await store.createProject(newTitle.value.trim(), newDesc.value.trim())
-    showCreate.value = false; newTitle.value = ''; newDesc.value = ''
+    const p = await store.createProject(newTitle.value.trim(), newDesc.value.trim(), newKind.value)
+    showCreate.value = false; newTitle.value = ''; newDesc.value = ''; newKind.value = 'production'
     router.push(`/project/${p.id}`)
   } catch (e) {
     createError.value = e instanceof Error ? e.message : '创建失败'
@@ -222,12 +306,48 @@ async function handleCreate() {
 }
 
 async function doDelete() {
-  if (!deletingId.value) return
+  if (!deletingId.value || !canConfirmDelete.value) return
   try {
-    await store.deleteProject(deletingId.value)
-    deletingId.value = null
+    await store.deleteProject(deletingId.value, deletingProject.value?.kind === 'production' ? deleteConfirmText.value.trim() : undefined)
+    closeDelete()
   } catch (err) {
     createError.value = err instanceof Error ? err.message : '删除失败'
+  }
+}
+
+function openDelete(project: ProjectSummary) {
+  deletingId.value = project.id
+  deleteConfirmText.value = ''
+}
+
+function closeDelete() {
+  deletingId.value = null
+  deleteConfirmText.value = ''
+}
+
+async function toggleProjectKind(project: ProjectSummary) {
+  const nextKind: ProjectKind = project.kind === 'test' ? 'production' : 'test'
+  const label = nextKind === 'test' ? '测试项目' : '正式项目'
+  if (!window.confirm(`将“${project.title}”转为${label}？项目文件和已有成果不会移动或删除。`)) return
+  try {
+    const updated = await projectsApi.update(project.id, { kind: nextKind })
+    project.kind = updated.kind
+    project.updated_at = updated.updated_at
+  } catch (reason) {
+    createError.value = reason instanceof Error ? reason.message : '转换项目类型失败'
+  }
+}
+
+async function toggleProjectLifecycle(project: ProjectSummary) {
+  const nextLifecycle = project.lifecycle === 'archived' ? 'active' : 'archived'
+  const action = nextLifecycle === 'archived' ? '归档' : '恢复'
+  if (!window.confirm(`${action}“${project.title}”？项目数据不会删除。`)) return
+  try {
+    const updated = await projectsApi.update(project.id, { lifecycle: nextLifecycle })
+    project.lifecycle = updated.lifecycle
+    project.updated_at = updated.updated_at
+  } catch (reason) {
+    createError.value = reason instanceof Error ? reason.message : `${action}项目失败`
   }
 }
 

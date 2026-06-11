@@ -1,5 +1,5 @@
 import client from './client'
-import type { Project, ProjectSummary } from '@/types'
+import type { Project, ProjectKind, ProjectLifecycle, ProjectSummary } from '@/types'
 
 export interface EditingPackageSummary {
   projectId: string
@@ -40,13 +40,21 @@ export const projectsApi = {
 
   get: (id: string) => client.get<Project>(`/projects/${id}`).then((r) => r.data),
 
-  create: (title: string, description = '') =>
-    client.post<Project>('/projects', { title, description }).then((r) => r.data),
+  create: (title: string, description = '', kind: ProjectKind = 'production') =>
+    client.post<Project>('/projects', { title, description, kind }).then((r) => r.data),
 
-  update: (id: string, data: Partial<{ title: string; description: string; script: string }>) =>
+  update: (id: string, data: Partial<{
+    title: string
+    description: string
+    script: string
+    kind: ProjectKind
+    lifecycle: ProjectLifecycle
+  }>) =>
     client.patch<Project>(`/projects/${id}`, data).then((r) => r.data),
 
-  delete: (id: string) => client.delete(`/projects/${id}`),
+  delete: (id: string, confirmationTitle?: string) => client.delete(`/projects/${id}`, {
+    data: confirmationTitle ? { confirmation_title: confirmationTitle } : {},
+  }),
 
   reorder: (id: string, shot_order: string[]) =>
     client.patch(`/projects/${id}/reorder`, { shot_order }).then((r) => r.data),

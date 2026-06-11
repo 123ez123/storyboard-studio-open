@@ -111,6 +111,8 @@ function normalizeProject(raw: unknown): Project {
   const p = raw as Partial<Project>
   return {
     id: p.id ?? '',
+    kind: p.kind === 'test' ? 'test' : 'production',
+    lifecycle: p.lifecycle === 'archived' ? 'archived' : 'active',
     title: p.title ?? '',
     description: p.description ?? '',
     script: p.script ?? '',
@@ -261,6 +263,8 @@ export async function listProjects(): Promise<ProjectSummary[]> {
       const seedanceCount = await seedanceCardCount(proj.id)
       summaries.push({
         id: proj.id,
+        kind: proj.kind,
+        lifecycle: proj.lifecycle,
         title: proj.title,
         description: proj.description,
         shot_count: proj.shot_order.length,
@@ -286,11 +290,13 @@ export async function writeProject(project: Project): Promise<void> {
   await withWriteLock(filePath, () => atomicWriteJson(filePath, project))
 }
 
-export async function createProject(title: string, description = ''): Promise<Project> {
+export async function createProject(title: string, description = '', kind: Project['kind'] = 'production'): Promise<Project> {
   const id = generateProjectId(title)
   const now = new Date().toISOString()
   const project: Project = {
     id,
+    kind,
+    lifecycle: 'active',
     title,
     description,
     script: '',
