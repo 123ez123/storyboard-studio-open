@@ -438,6 +438,17 @@ export interface SeedanceAssetBinding {
   public_url?: string
 }
 
+export interface SeedanceLocalReference {
+  id: string
+  name: string
+  filename: string
+  original_name?: string
+  public_url: string
+  uploaded_at: string
+  width?: number
+  height?: number
+}
+
 export interface SeedanceCard {
   id: string
   index: number
@@ -451,6 +462,7 @@ export interface SeedanceCard {
   scene_names: string[]
   prop_names: string[]
   asset_catalog_file_ids: string[]
+  asset_catalog_excluded_file_ids: string[]
   asset_bindings: SeedanceAssetBinding[]
   status: SeedanceCardStatus
   task_id?: string
@@ -461,6 +473,7 @@ export interface SeedanceCard {
   selected_video_version?: number
   reference_frames: SeedanceReferenceFrame[]
   continuity_references: SeedanceContinuityReference[]
+  local_references: SeedanceLocalReference[]
   created_at: string
   updated_at: string
 }

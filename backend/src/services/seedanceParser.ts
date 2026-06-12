@@ -1394,6 +1394,7 @@ async function analyzeSeedanceScriptSegmentedLlm(
 
 export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, 'asset_catalog_file_ids' | 'asset_bindings'> {
   const catalog = listAssetEntities({ includeArchived: false })
+  const excludedFileIds = new Set(card.asset_catalog_excluded_file_ids ?? [])
   const requirements = inferSeedanceCardAssetRequirements(card)
   const context = contextText({ ...card, ...requirements })
   const mentionNames = extractAssetMentions(card.prompt)
@@ -1427,13 +1428,14 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
 
     for (const match of matches) {
       const binding = bindingForEntity(match.entity)
-      if (binding && !bindings.some((item) => item.file_id === binding.file_id || item.entity_id === binding.entity_id || (item.type === binding.type && item.name === binding.name))) {
+      if (binding && !excludedFileIds.has(binding.file_id) && !bindings.some((item) => item.file_id === binding.file_id || item.entity_id === binding.entity_id || (item.type === binding.type && item.name === binding.name))) {
         bindings.push(binding)
       }
     }
   }
 
   const existingIds = new Set(card.asset_catalog_file_ids.filter((fileId) => {
+    if (excludedFileIds.has(fileId)) return false
     const entity = catalog.find((candidate) => candidate.files.some((file) => file.id === fileId))
     if (entity?.type !== 'audio') return true
     return desiredAudioNames.has(normalizeName(entity.display_name))
@@ -1441,6 +1443,7 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
   for (const fileId of card.asset_catalog_file_ids) {
     const entity = catalog.find((candidate) => candidate.files.some((file) => file.id === fileId))
     const file = entity?.files.find((candidate) => candidate.id === fileId)
+    if (excludedFileIds.has(fileId)) continue
     if (!entity || !file || entity.type === 'costume' || entity.type === 'effect' || entity.type === 'video') continue
     if (entity.type === 'audio' && !desiredAudioNames.has(normalizeName(entity.display_name))) continue
     if (entity.type === 'reference' && file.file_type !== 'image' && file.file_type !== 'reference') continue
@@ -1455,7 +1458,9 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
     }
   }
 
-  for (const binding of bindings) existingIds.add(binding.file_id)
+  for (const binding of bindings) {
+    if (!excludedFileIds.has(binding.file_id)) existingIds.add(binding.file_id)
+  }
 
   return {
     asset_catalog_file_ids: Array.from(existingIds),
@@ -2591,6 +2596,8 @@ function inferReferencePackFromPrompt(prompt: string) {
     const existingAlias = cleaned.match(/^(@图片\d+)\s*=\s*(.+)$/u)
     if (existingAlias) {
       pack[existingAlias[1]] = existingAlias[2].trim()
+      const usedIndex = Number(existingAlias[1].replace('@图片', ''))
+      if (Number.isFinite(usedIndex)) index = Math.max(index, usedIndex + 1)
       continue
     }
     const typed = cleaned.match(/^@?(人物|角色|场景|道具|特效|UI)[：:]([^=＝\n]+)(?:[=＝](.+))?$/u)
@@ -2638,11 +2645,24 @@ function normalizeSequencePromptAssets(prompt: string, originalPack?: Record<str
     next = next.replaceAll(placeholder, alias)
   }
   const originalAliasLines = prompt.match(/^-\s*@(?!图片)([^\s=＝]+)\s*[=＝]\s*([^\n]+)$/gmu) ?? []
-  originalAliasLines.forEach((line, index) => {
-    const match = line.match(/^-\s*(@(?!图片)[^\s=＝]+)\s*[=＝]\s*([^\n]+)$/u)
-    const targetAlias = Object.keys(inferredPack)[index]
-    if (match && targetAlias) next = next.replaceAll(match[1], targetAlias)
-  })
+  originalAliasLines
+    .map((line) => {
+      const match = line.match(/^-\s*(@(?!图片)[^\s=＝]+)\s*[=＝]\s*([^\n]+)$/u)
+      if (!match) return undefined
+      const aliasName = cleanReferenceAssetName(match[1].replace(/^@/u, ''))
+      const labelName = cleanReferenceAssetName(match[2] ?? '')
+      const found = replacementEntries.find((item) => (
+        assetReferenceLabelMatches(labelName, item.name)
+        || normalizeName(item.name) === normalizeName(aliasName)
+        || normalizeName(item.name) === normalizeName(labelName)
+      ))
+      return found ? { rawAlias: match[1], targetAlias: found.alias } : undefined
+    })
+    .filter((item): item is { rawAlias: string; targetAlias: string } => Boolean(item))
+    .sort((a, b) => b.rawAlias.length - a.rawAlias.length)
+    .forEach(({ rawAlias, targetAlias }) => {
+      next = next.replaceAll(rawAlias, targetAlias)
+    })
   for (const item of replacementEntries) {
     if (!item.name) continue
     const escapedName = item.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -3120,12 +3140,14 @@ export async function analyzeSeedanceScript(
       scene_names: Array.isArray(item.scene_names) ? item.scene_names.map(String).filter(Boolean) : [],
       prop_names: Array.isArray(item.prop_names) ? item.prop_names.map(String).filter(Boolean) : [],
       asset_catalog_file_ids: [],
+      asset_catalog_excluded_file_ids: [],
       asset_bindings: [],
       status: 'draft',
       preview_versions: [],
       video_versions: [],
       reference_frames: [],
       continuity_references: [],
+      local_references: [],
       created_at: now,
       updated_at: now,
     }

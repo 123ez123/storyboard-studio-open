@@ -75,6 +75,18 @@ export const seedanceApi = {
     client.delete<{ ok: boolean; card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/continuity-references/${referenceId}`)
       .then((response) => response.data.card),
 
+  uploadLocalReference: (projectId: string, cardId: string, file: File, name?: string) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (name?.trim()) form.append('name', name.trim())
+    return client.post<{ card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/local-references`, form)
+      .then((response) => response.data.card)
+  },
+
+  removeLocalReference: (projectId: string, cardId: string, referenceId: string) =>
+    client.delete<{ ok: boolean; card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/local-references/${referenceId}`)
+      .then((response) => response.data.card),
+
   downloadEditingPackage: async (projectId: string) => {
     const res = await client.post<Blob>(
       `/projects/${projectId}/seedance/export/editing-package`,

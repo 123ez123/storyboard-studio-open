@@ -253,7 +253,7 @@
                 >
                   声音 {{ audioAssetBindings(card).length }}
                 </span>
-                <span v-if="!card.asset_bindings.length" class="rounded-full border border-warning/25 bg-warning-bg px-2 py-1 text-[11px] text-warning">
+                <span v-if="!canGenerateVideo(card)" class="rounded-full border border-warning/25 bg-warning-bg px-2 py-1 text-[11px] text-warning">
                   未绑定 @资产
                 </span>
               </div>
@@ -272,7 +272,7 @@
               <button class="btn-secondary text-sm flex-1" :disabled="isBusy(card)" @click="generatePreview(card)">
                 {{ card.preview_versions.length ? '重做预览' : '生成预览' }}
               </button>
-              <button class="btn-primary text-sm flex-1" :disabled="isBusy(card) || !card.asset_bindings.length" @click="generateVideo(card)">
+              <button class="btn-primary text-sm flex-1" :disabled="isBusy(card) || !canGenerateVideo(card)" @click="generateVideo(card)">
                 {{ card.video_versions.length ? '重做视频' : '生成视频' }}
               </button>
             </div>
@@ -393,7 +393,7 @@
                 <button class="btn-secondary text-sm px-4 py-2" :disabled="isBusy(card)" @click="generatePreview(card)">
                   {{ card.preview_versions.length ? '重新生成预览图' : '生成预览图' }}
                 </button>
-                <button class="btn-primary text-sm px-4 py-2" :disabled="isBusy(card) || !card.asset_bindings.length" @click="generateVideo(card)">
+                <button class="btn-primary text-sm px-4 py-2" :disabled="isBusy(card) || !canGenerateVideo(card)" @click="generateVideo(card)">
                   {{ card.video_versions.length ? '重做视频' : '生成视频' }}
                 </button>
                 <span v-if="isBusy(card)" class="text-xs text-ink-muted">当前任务处理中</span>
@@ -423,6 +423,12 @@
                   >
                     已加入
                   </span>
+                  <span
+                    v-else-if="option.kind === 'local'"
+                    class="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] text-brand-300 border border-brand-500/25"
+                  >
+                    本卡图片
+                  </span>
                 </button>
               </div>
 
@@ -450,7 +456,17 @@
                   >
                     {{ continuityAlias(reference.mode, index) }} = {{ continuityReferenceSourceLabel(card, reference.id) }}
                   </button>
-                  <span v-if="!visualAssetBindings(card).length && !card.continuity_references.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
+                  <button
+                    v-for="reference in card.local_references"
+                    :key="`local-map-${reference.id}`"
+                    type="button"
+                    class="rounded-full border border-brand-500/20 bg-brand-50 px-2 py-1 text-xs text-brand-300"
+                    :title="`查看 ${reference.name}`"
+                    @click="openLocalReferencePreview(reference.public_url, reference.name)"
+                  >
+                    @{{ reference.name }} = {{ reference.original_name || '本卡图片' }}
+                  </button>
+                  <span v-if="!visualAssetBindings(card).length && !card.continuity_references.length && !card.local_references?.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
                 </div>
               </div>
 
@@ -519,6 +535,48 @@
                     <p v-else class="text-[11px] text-ink-muted">
                       {{ activeSlotGroup.emptyText }}
                     </p>
+                  </div>
+                </div>
+                <div
+                  class="mt-3 rounded-lg border border-dashed border-line bg-bg-elevated/30 p-3 text-xs transition-colors"
+                  :class="localReferenceUploadingByCard[card.id] ? 'opacity-70' : 'hover:border-brand-500/40'"
+                  @dragover.prevent
+                  @drop.prevent="handleLocalReferenceDrop(card, $event)"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p class="font-medium text-ink-secondary">本卡手动图片</p>
+                      <p class="mt-1 text-[11px] text-ink-muted">拖拽电脑图片到这里，保存到当前项目文件夹；提示词里用 @图片名 调用。</p>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn-secondary px-2.5 py-1 text-xs"
+                      :disabled="localReferenceUploadingByCard[card.id]"
+                      @click="pickLocalReferenceFile(card)"
+                    >
+                      {{ localReferenceUploadingByCard[card.id] ? '上传中...' : '选择图片' }}
+                    </button>
+                  </div>
+                  <div v-if="card.local_references?.length" class="mt-3 flex flex-wrap gap-2">
+                    <div
+                      v-for="reference in card.local_references"
+                      :key="reference.id"
+                      class="group flex max-w-full items-center gap-2 rounded-lg border border-line bg-bg-panel px-2 py-1.5"
+                    >
+                      <img :src="reference.public_url" class="h-9 w-9 rounded object-cover border border-line" :alt="reference.name" />
+                      <div class="min-w-0">
+                        <div class="truncate text-xs text-ink-primary">@{{ reference.name }}</div>
+                        <div class="truncate text-[10px] text-ink-muted">{{ reference.original_name || '项目内图片' }}</div>
+                      </div>
+                      <button
+                        type="button"
+                        class="rounded px-1.5 py-0.5 text-[11px] text-ink-muted hover:bg-danger-bg hover:text-danger"
+                        title="删除本卡图片"
+                        @click="removeLocalReference(card, reference.id)"
+                      >
+                        删除
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <p class="mt-2 text-[11px] leading-5 text-ink-muted">
@@ -902,6 +960,7 @@ const viewerOpen = ref(false)
 const activeViewerCardId = ref('')
 const promptFullscreenCardId = ref('')
 const activeSlotType = ref<SeedanceSlotType>('character')
+const localReferenceUploadingByCard = reactive<Record<string, boolean>>({})
 const promptInputRefs = new Map<string, HTMLTextAreaElement>()
 const cardVideoRefs = new Map<string, HTMLVideoElement>()
 const brokenVideoKeys = ref(new Set<string>())
@@ -973,7 +1032,7 @@ type SeedanceSlotType = 'character' | 'scene' | 'prop' | 'reference' | 'audio'
 type SeedanceSlotAsset = { entity: AssetCatalogEntity; file: AssetCatalogFile }
 type MentionOption = {
   id: string
-  kind: 'asset' | 'continuity'
+  kind: 'asset' | 'continuity' | 'local'
   alias: string
   title: string
   subtitle: string
@@ -1082,7 +1141,15 @@ const mentionOptions = computed(() => {
       }
     })
     .filter(Boolean) as MentionOption[]
-  const source = [...continuityOptions, ...assetOptions]
+  const localOptions: MentionOption[] = (card.local_references ?? []).map((reference) => ({
+    id: `local:${reference.id}`,
+    kind: 'local',
+    alias: `@${reference.name}`,
+    title: reference.name,
+    subtitle: reference.original_name ? `本卡图片 · ${reference.original_name}` : '本卡图片',
+    public_url: reference.public_url,
+  }))
+  const source = [...localOptions, ...continuityOptions, ...assetOptions]
   return (query
     ? source.filter((option) => `${option.alias} ${option.title} ${option.subtitle}`.toLowerCase().includes(query))
     : source
@@ -1118,12 +1185,14 @@ function bindingFromSlotAsset(asset: SeedanceSlotAsset): SeedanceAssetBinding | 
 }
 
 function visualAssetBindings(card: SeedanceCard) {
+  const excludedIds = new Set(card.asset_catalog_excluded_file_ids ?? [])
   const bindings = card.asset_bindings
-    .filter((asset) => asset.type !== 'audio' && Boolean(asset.public_url))
+    .filter((asset) => asset.type !== 'audio' && Boolean(asset.public_url) && !excludedIds.has(asset.file_id))
     .map((asset) => ({ ...asset }))
   const bindingIds = new Set(bindings.map((asset) => asset.file_id))
   // 中文说明：卡槽刚勾选但还没保存时，后端尚未重算 asset_bindings；这里按勾选顺序实时补齐，保证 @图片 弹窗立刻可用。
   for (const fileId of card.asset_catalog_file_ids) {
+    if (excludedIds.has(fileId)) continue
     if (bindingIds.has(fileId)) continue
     const asset = imageAssets.value.find((candidate) => candidate.file.id === fileId)
     if (!asset) continue
@@ -1411,6 +1480,12 @@ function openContinuityReferencePreview(card: SeedanceCard, referenceId: string,
   previewModal.title = `${continuityAlias(card.continuity_references.find((item) => item.id === referenceId)?.mode ?? 'lighting', index)} = ${continuityReferenceSourceLabel(card, referenceId)}`
 }
 
+function openLocalReferencePreview(publicUrl: string, name: string) {
+  if (!publicUrl) return
+  previewModal.url = publicUrl
+  previewModal.title = `@${name}`
+}
+
 function openViewer(cardId: string) {
   if (!viewableCards.value.some((card) => card.id === cardId)) return
   pauseCardVideo(cardId)
@@ -1503,6 +1578,14 @@ function isBusy(card: SeedanceCard) {
   return card.status === 'preview_generating' || card.status === 'video_generating'
 }
 
+function canGenerateVideo(card: SeedanceCard) {
+  return Boolean(
+    visualAssetBindings(card).length
+    || card.continuity_references.length
+    || card.local_references?.length
+  )
+}
+
 function statusLabel(card: SeedanceCard) {
   if (card.status === 'preview_generating') return '预览中'
   if (card.status === 'video_generating') return '视频中'
@@ -1529,6 +1612,7 @@ function editableCardSnapshot(card: SeedanceCard) {
     resolution: card.resolution,
     aspect_ratio: card.aspect_ratio,
     asset_catalog_file_ids: [...card.asset_catalog_file_ids],
+    asset_catalog_excluded_file_ids: [...(card.asset_catalog_excluded_file_ids ?? [])],
     character_names: [...card.character_names],
     scene_names: [...card.scene_names],
     prop_names: [...card.prop_names],
@@ -1549,6 +1633,7 @@ function mergeEditableFields<T extends SeedanceCard>(target: T, source: Seedance
     resolution: source.resolution,
     aspect_ratio: source.aspect_ratio,
     asset_catalog_file_ids: [...source.asset_catalog_file_ids],
+    asset_catalog_excluded_file_ids: [...(source.asset_catalog_excluded_file_ids ?? [])],
     character_names: [...source.character_names],
     scene_names: [...source.scene_names],
     prop_names: [...source.prop_names],
@@ -1751,7 +1836,14 @@ async function recoverRunningTasks() {
         extractStage.value = stage || '正在继续处理剧本'
       } else {
         const payload = task.payload as { cardId?: string }
-        if (payload.cardId) trackedTasks.value.set(task.id, payload.cardId)
+        if (payload.cardId) {
+          trackedTasks.value.set(task.id, payload.cardId)
+          const card = cards.value.find((item) => item.id === payload.cardId)
+          if (card) {
+            const status = task.type === 'seedance.preview.generate' ? 'preview_generating' : 'video_generating'
+            replaceCard({ ...card, status, task_id: task.id, error: undefined })
+          }
+        }
       }
     }
   } catch {
@@ -1814,6 +1906,7 @@ async function saveCard(card: SeedanceCard) {
       resolution: snapshot.resolution,
       aspect_ratio: snapshot.aspect_ratio,
       asset_catalog_file_ids: snapshot.asset_catalog_file_ids,
+      asset_catalog_excluded_file_ids: snapshot.asset_catalog_excluded_file_ids,
       character_names: snapshot.character_names,
       scene_names: snapshot.scene_names,
       prop_names: snapshot.prop_names,
@@ -2029,10 +2122,66 @@ async function downloadEditingPackage() {
 
 function toggleAsset(card: SeedanceCard, fileId: string) {
   const ids = new Set(card.asset_catalog_file_ids)
-  if (ids.has(fileId)) ids.delete(fileId)
-  else ids.add(fileId)
+  const excludedIds = new Set(card.asset_catalog_excluded_file_ids ?? [])
+  if (ids.has(fileId)) {
+    ids.delete(fileId)
+    excludedIds.add(fileId)
+  } else {
+    ids.add(fileId)
+    excludedIds.delete(fileId)
+  }
   card.asset_catalog_file_ids = Array.from(ids)
+  card.asset_catalog_excluded_file_ids = Array.from(excludedIds)
   scheduleAutoSave(card)
+}
+
+function pickLocalReferenceFile(card: SeedanceCard) {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = () => {
+    const file = input.files?.[0]
+    if (file) uploadLocalReference(card, file)
+  }
+  input.click()
+}
+
+function handleLocalReferenceDrop(card: SeedanceCard, event: DragEvent) {
+  const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => file.type.startsWith('image/'))
+  if (!files.length) {
+    error.value = '请拖入图片文件'
+    return
+  }
+  uploadLocalReference(card, files[0])
+}
+
+async function uploadLocalReference(card: SeedanceCard, file: File) {
+  if (!file.type.startsWith('image/')) {
+    error.value = '只支持上传图片文件'
+    return
+  }
+  localReferenceUploadingByCard[card.id] = true
+  error.value = ''
+  message.value = ''
+  try {
+    const updated = await seedanceApi.uploadLocalReference(projectId.value, card.id, file)
+    replaceCard(updated)
+    message.value = `已上传本卡图片，提示词里输入 @ 可以选择 @${updated.local_references.at(-1)?.name ?? file.name}。`
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '上传本卡图片失败'
+  } finally {
+    localReferenceUploadingByCard[card.id] = false
+  }
+}
+
+async function removeLocalReference(card: SeedanceCard, referenceId: string) {
+  error.value = ''
+  try {
+    const updated = await seedanceApi.removeLocalReference(projectId.value, card.id, referenceId)
+    replaceCard(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '删除本卡图片失败'
+  }
 }
 
 async function viewFailedReport() {

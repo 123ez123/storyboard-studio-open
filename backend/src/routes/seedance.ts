@@ -15,7 +15,9 @@ import {
   getSeedanceCardDir,
   readSeedanceBoard,
   removeSeedanceContinuityReference,
+  removeSeedanceLocalReference,
   saveSeedanceReferenceFrame,
+  saveSeedanceLocalReference,
   updateSeedanceCard,
   writeSeedanceBoard,
 } from '../services/seedanceStore.js'
@@ -90,7 +92,7 @@ async function pruneMissingSeedanceMedia(projectId: string, card: SeedanceCard):
     ? card.selected_video_version
     : video_versions[video_versions.length - 1]?.version
   let status = card.status
-  if (!video_versions.length && (status === 'video_ready' || status === 'video_generating')) {
+  if (!video_versions.length && status === 'video_ready') {
     status = preview_versions.length ? 'preview_ready' : 'draft'
   }
   if (!preview_versions.length && status === 'preview_ready') status = 'draft'
@@ -114,6 +116,7 @@ function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
     scene_names: body.scene_names,
     prop_names: body.prop_names,
     asset_catalog_file_ids: body.asset_catalog_file_ids,
+    asset_catalog_excluded_file_ids: body.asset_catalog_excluded_file_ids,
     selected_preview_version: body.selected_preview_version,
     selected_video_version: body.selected_video_version,
     // 中文说明：默认仍是 720p，但保留接口入口，方便测试或后续单卡片改成 480p/其他规格。
@@ -254,6 +257,66 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
         detail: { card_id: request.params.cardId, title: result.deleted.title },
       })
       return { ok: true, board: result.board }
+    }
+  )
+
+  fastify.post<{ Params: { id: string; cardId: string } }>(
+    '/projects/:id/seedance/cards/:cardId/local-references',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      await readProject(request.params.id)
+      const parts = request.parts()
+      let fileBuffer: Buffer | null = null
+      let mime = ''
+      let originalName = ''
+      const fields: Record<string, string> = {}
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          if (!part.mimetype?.startsWith('image/')) {
+            return reply.code(400).send({ error: 'INVALID_IMAGE', message: '只支持上传图片文件' })
+          }
+          const chunks: Buffer[] = []
+          for await (const chunk of part.file) chunks.push(chunk)
+          fileBuffer = Buffer.concat(chunks)
+          mime = part.mimetype
+          originalName = part.filename || 'reference.png'
+        } else {
+          fields[part.fieldname] = String(part.value ?? '')
+        }
+      }
+      if (!fileBuffer) return reply.code(400).send({ error: 'IMAGE_REQUIRED', message: '请先选择或拖入一张图片' })
+      const result = await saveSeedanceLocalReference(request.params.id, request.params.cardId, {
+        buffer: fileBuffer,
+        mime,
+        originalName,
+        name: fields.name,
+      })
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'system',
+        action: 'upload_seedance_local_reference',
+        result: 'success',
+        project_id: request.params.id,
+        message: '上传 Seedance 卡片内图片',
+        cn_message: `${user.name} 给 Seedance 卡片上传了一张项目内图片。`,
+        detail: { card_id: request.params.cardId, reference_id: result.reference.id, name: result.reference.name },
+      })
+      return reply.code(201).send(result)
+    }
+  )
+
+  fastify.delete<{ Params: { id: string; cardId: string; referenceId: string } }>(
+    '/projects/:id/seedance/cards/:cardId/local-references/:referenceId',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      const card = await removeSeedanceLocalReference(request.params.id, request.params.cardId, request.params.referenceId)
+      broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+      return { ok: true, card }
     }
   )
 

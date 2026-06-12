@@ -8,6 +8,7 @@ import type {
   SeedanceBoard,
   SeedanceCard,
   SeedanceContinuityReference,
+  SeedanceLocalReference,
   SeedancePreviewVersion,
   SeedanceReferenceFrame,
   SeedanceVideoVersion,
@@ -144,6 +145,23 @@ function normalizeContinuityReferences(references: unknown): SeedanceContinuityR
     }))
 }
 
+function normalizeLocalReferences(references: unknown): SeedanceLocalReference[] {
+  if (!Array.isArray(references)) return []
+  return references
+    .map((item) => item && typeof item === 'object' ? item as Partial<SeedanceLocalReference> : null)
+    .filter((item): item is Partial<SeedanceLocalReference> => Boolean(item?.id && item.name && item.filename && item.public_url))
+    .map((item) => ({
+      id: String(item.id),
+      name: String(item.name).trim(),
+      filename: String(item.filename),
+      original_name: item.original_name ? String(item.original_name) : undefined,
+      public_url: String(item.public_url),
+      uploaded_at: item.uploaded_at ?? nowIso(),
+      width: item.width,
+      height: item.height,
+    }))
+}
+
 function seedanceCardDraftFromSource(source: SeedanceCard | undefined): Partial<SeedanceCard> {
   if (!source) return {}
   return {
@@ -157,6 +175,7 @@ function seedanceCardDraftFromSource(source: SeedanceCard | undefined): Partial<
     scene_names: [...source.scene_names],
     prop_names: [...source.prop_names],
     asset_catalog_file_ids: [...source.asset_catalog_file_ids],
+    asset_catalog_excluded_file_ids: [...source.asset_catalog_excluded_file_ids],
     asset_bindings: source.asset_bindings.map((binding) => ({ ...binding })),
     continuity_references: source.continuity_references.map((reference) => ({ ...reference })),
   }
@@ -192,6 +211,9 @@ function normalizeCard(card: Partial<SeedanceCard>, index: number): SeedanceCard
     asset_catalog_file_ids: Array.isArray(card.asset_catalog_file_ids)
       ? Array.from(new Set(card.asset_catalog_file_ids.map(String).filter(Boolean)))
       : [],
+    asset_catalog_excluded_file_ids: Array.isArray(card.asset_catalog_excluded_file_ids)
+      ? Array.from(new Set(card.asset_catalog_excluded_file_ids.map(String).filter(Boolean)))
+      : [],
     asset_bindings: Array.isArray(card.asset_bindings) ? card.asset_bindings : [],
     status: card.status ?? 'draft',
     task_id: card.task_id,
@@ -202,6 +224,7 @@ function normalizeCard(card: Partial<SeedanceCard>, index: number): SeedanceCard
     selected_video_version: card.selected_video_version,
     reference_frames: normalizeReferenceFrames(card.reference_frames),
     continuity_references: normalizeContinuityReferences(card.continuity_references),
+    local_references: normalizeLocalReferences(card.local_references),
     created_at: card.created_at ?? timestamp,
     updated_at: card.updated_at ?? timestamp,
   }
@@ -401,6 +424,8 @@ export async function createSeedanceCard(projectId: string, patch: Partial<Seeda
       selected_preview_version: undefined,
       selected_video_version: undefined,
       reference_frames: [],
+      local_references: [],
+      asset_catalog_excluded_file_ids: [],
     }, index)
     const cards = [...board.cards]
     cards.splice(insertIndex, 0, card)
@@ -543,6 +568,116 @@ export async function removeSeedanceContinuityReference(projectId: string, cardI
     const next = await writeSeedanceBoardUnlocked(board)
     return next.cards[index] ?? board.cards[index]
   })
+}
+
+function localReferenceBaseName(value: string, fallback = '图片') {
+  const withoutExtension = value.replace(/\.[a-zA-Z0-9]{1,8}$/, '')
+  const cleaned = withoutExtension
+    .replace(/[@#]/g, '')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 32)
+  return cleaned || fallback
+}
+
+function uniqueLocalReferenceName(baseName: string, card: SeedanceCard) {
+  const used = new Set([
+    ...card.local_references.map((item) => item.name.trim().toLowerCase()),
+    ...card.asset_bindings.map((item) => item.name.trim().toLowerCase()),
+  ].filter(Boolean))
+  let name = baseName
+  let index = 2
+  while (used.has(name.toLowerCase())) {
+    name = `${baseName}${index}`
+    index += 1
+  }
+  return name
+}
+
+function promptMentionsLocalReference(prompt: string, name: string) {
+  if (!prompt || !name) return false
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[\\s\\n，。；;、：:（(\\[])(@${escaped})(?=$|[\\s\\n，。；;、：:）)\\],.!?！？])`).test(prompt)
+}
+
+export async function saveSeedanceLocalReference(
+  projectId: string,
+  cardId: string,
+  input: {
+    buffer: Buffer
+    mime: string
+    originalName?: string
+    name?: string
+  }
+) {
+  if (!input.mime.startsWith('image/')) throw new Error('INVALID_LOCAL_REFERENCE_IMAGE')
+  const ext = detectFrameExtension(input.mime || detectImageExtension(input.buffer))
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((candidate) => candidate.id === cardId)
+    const card = board.cards[index]
+    if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    const referenceId = `local_ref_${nanoid(10)}`
+    const displayBase = localReferenceBaseName(input.name?.trim() || input.originalName || referenceId)
+    const name = uniqueLocalReferenceName(displayBase, card)
+    const filename = `local_refs/${referenceId}.${ext}`
+    await ensureDir(path.join(cardDir(projectId, cardId), 'local_refs'))
+    await fs.writeFile(path.join(cardDir(projectId, cardId), filename), input.buffer)
+    const reference: SeedanceLocalReference = {
+      id: referenceId,
+      name,
+      filename,
+      original_name: input.originalName,
+      public_url: `/images/${projectId}/_seedance/${cardId}/${filename}`,
+      uploaded_at: nowIso(),
+    }
+    board.cards[index] = normalizeCard({
+      ...card,
+      local_references: [...card.local_references, reference],
+      updated_at: nowIso(),
+    }, card.index)
+    const next = await writeSeedanceBoardUnlocked(board)
+    return { reference, card: next.cards[index] ?? board.cards[index] }
+  })
+}
+
+export async function removeSeedanceLocalReference(projectId: string, cardId: string, referenceId: string) {
+  return withWriteLock(boardLockKey(projectId), async () => {
+    const board = await readSeedanceBoard(projectId)
+    const index = board.cards.findIndex((candidate) => candidate.id === cardId)
+    const card = board.cards[index]
+    if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
+    const reference = card.local_references.find((item) => item.id === referenceId)
+    if (reference) {
+      await fs.rm(path.join(cardDir(projectId, cardId), reference.filename), { force: true })
+    }
+    board.cards[index] = normalizeCard({
+      ...card,
+      local_references: card.local_references.filter((item) => item.id !== referenceId),
+      updated_at: nowIso(),
+    }, card.index)
+    const next = await writeSeedanceBoardUnlocked(board)
+    return next.cards[index] ?? board.cards[index]
+  })
+}
+
+export async function loadSeedanceLocalReferenceImages(projectId: string, card: SeedanceCard, prompt?: string) {
+  const loaded = []
+  for (const reference of card.local_references) {
+    if (prompt !== undefined && !promptMentionsLocalReference(prompt, reference.name)) continue
+    const filePath = path.join(cardDir(projectId, card.id), reference.filename)
+    const buffer = await fs.readFile(filePath)
+    loaded.push({
+      id: reference.id,
+      localAlias: `@${reference.name}`,
+      localName: reference.name,
+      filename: path.basename(reference.filename),
+      mime: imageMimeByFrameFile(reference.filename),
+      buffer,
+    })
+  }
+  return loaded
 }
 
 export async function loadSeedanceContinuityReferenceImages(
