@@ -38,7 +38,7 @@ const PROJECT_SEEDANCE_WORKFLOW_RULES = [
   '4. 构图和机位要有变化：可使用三分构图、前景遮挡、过肩视角、低角度、高角度、侧逆光轮廓、慢推到眼神、轻微环绕、跟拍后稳定停住。不要平均分布机位，不要所有主体都居中站定。',
   '5. 场景稳定规则：同一 Sequence 内背景空间结构必须锁定，门窗、柜台、花架、道路、光源和主要陈设的位置不改变；角色只在同一场景前中景内表演，不把背景变成另一个地点。',
   '6. 资产引用规则：@图片 角色只作为角色外观、服装、比例和身份参考；@图片 场景只作为空间布局、背景光影和陈设参考；@图片 道具只作为外形比例参考。不得因为资产图重新设计剧情、背景或角色关系。',
-  '7. 所有对白、旁白 OS、音效必须进入【镜头列表】对应时间段和【声音总设计】；对白写“角色对白（口型同步）”，内心信息或通讯消息写“旁白OS（不要求角色张嘴）”。',
+  '7. 所有对白、旁白 OS、音效必须进入【镜头列表】对应时间段；【声音总设计】只总结环境音、动作音、魔法音、呼吸节奏和整体声音策略，不重复逐句对白原文。对白写“角色对白（口型同步）”，内心信息或通讯消息写“旁白OS（不要求角色张嘴）”。',
   '8. 剧本中任何屏幕文字、输入栏文字、收到的消息内容，因为画面禁止可读文字，必须完整转写为旁白OS或画外音VO，不能省略、概括或吞掉。画面只表现角色看到消息后的表情和动作。',
   '9. 每条对白、旁白OS、画外音VO 都必须写清说话人，格式如“角色对白（口型同步）：冰麒麟「……」”“画外音VO（不要求角色张嘴）：桃子「……」”；不能只写 cue 编号或省略说话人。',
   '',
@@ -95,6 +95,48 @@ interface SeedanceAnalysis {
   cards: SeedanceAnalysisCard[]
 }
 
+function replaceDeclaredPromptDuration(prompt: string, duration: number) {
+  return prompt.replace(/总时长\s*\d+\s*秒/g, `总时长 ${duration} 秒`)
+}
+
+function stretchSegmentDurationsToTarget(
+  cards: SeedanceAnalysisCard[],
+  sequences: SeedanceWorkflowSequence[],
+  targetDuration: number
+) {
+  const target = Math.ceil(Number(targetDuration || 0))
+  if (!target || !cards.length) return
+  let currentTotal = cards.reduce((sum, card) => sum + Number(card.duration || 0), 0)
+  let deficit = target - currentTotal
+  if (deficit <= 0) return
+
+  const order = cards
+    .map((card, index) => ({ index, duration: Number(card.duration || 0) }))
+    .sort((a, b) => a.duration - b.duration)
+    .map((item) => item.index)
+
+  for (const index of order) {
+    if (deficit <= 0) break
+    const current = Math.min(15, Math.max(4, Math.round(Number(cards[index].duration || 0))))
+    const room = 15 - current
+    if (room <= 0) continue
+    const add = Math.min(room, deficit)
+    const nextDuration = current + add
+    cards[index] = {
+      ...cards[index],
+      duration: nextDuration,
+      prompt: replaceDeclaredPromptDuration(cards[index].prompt, nextDuration),
+    }
+    sequences[index] = {
+      ...sequences[index],
+      duration_seconds: nextDuration,
+      seedance_prompt: replaceDeclaredPromptDuration(String(sequences[index]?.seedance_prompt ?? ''), nextDuration),
+    }
+    currentTotal += add
+    deficit -= add
+  }
+}
+
 interface ScriptCue {
   id: string
   type: 'dialogue' | 'os' | 'vo' | 'message'
@@ -130,6 +172,7 @@ interface SeedanceWorkflowSequence {
   scene_id?: string
   reference_pack?: Record<string, string>
   sequence_function?: string
+  source_cues?: Array<Record<string, unknown> | string>
   prompt_format?: string
   seedance_prompt?: string
   continuity_state?: {
@@ -160,6 +203,8 @@ interface SeedanceWorkflowResult {
   beats?: unknown[]
   director_beats?: unknown[]
   shot_table?: unknown[]
+  source_cues?: Array<Record<string, unknown>>
+  required_special_sections?: string[]
   sequence_grouping?: unknown[]
   estimated_total_duration_seconds?: number
   duration_style?: string
@@ -348,6 +393,22 @@ export function extractScriptCues(script: string): ScriptCue[] {
       continue
     }
 
+    // 中文说明：正式剧本最常见的是“角色（动作/VO/OS）：台词”同行格式。
+    // 旧逻辑只识别角色名独占一行，导致整集对白覆盖检查形同虚设。
+    const dialogueCandidate = line.replace(/^△\s*/u, '')
+    const inlineSpeaker = dialogueCandidate.match(/^([^△\d\s][\p{L}\p{N}·]{0,15})(?:（([^）]+)）)?\s*[:：]\s*(.+)$/u)
+    const speakerName = inlineSpeaker?.[1] ?? ''
+    const actionLineDialogue = line.startsWith('△')
+      ? /^(?:[\p{L}\p{N}·]{1,8}精灵|萤石|黑曜石|贝壳|冬眠|琥珀|水晶|手机|桃子)$/u.test(speakerName)
+      : true
+    if (inlineSpeaker?.[3] && actionLineDialogue && !/^(人物|地点|时间|场景|精灵图鉴)$/u.test(speakerName)) {
+      const note = inlineSpeaker[2] ?? ''
+      const type = note.includes('OS') ? 'os' : note.includes('VO') ? 'vo' : 'dialogue'
+      addCue(cues, { type, speaker: speakerName, text: inlineSpeaker[3], index })
+      currentSpeaker = undefined
+      continue
+    }
+
     if (isSpeakerLine(line)) {
       currentSpeaker = extractSpeaker(line)
       continue
@@ -380,6 +441,190 @@ function cueAudioLine(cue: ScriptCue) {
   if (cue.type === 'dialogue') return `角色对白（口型同步）：${speaker}「${cue.text}」`
   if (cue.type === 'vo') return `画外音VO（不要求角色张嘴）：${speaker}「${cue.text}」`
   return `旁白OS（画外音，不要求角色张嘴）：${speaker}「${cue.text}」`
+}
+
+function cueMinimumDurationSeconds(cue: Pick<ScriptCue, 'text' | 'type'>) {
+  const text = String(cue.text ?? '').trim()
+  const spokenCharacters = (text.match(/[\p{L}\p{N}]/gu) ?? []).length
+  const pauseCount = (text.match(/[，。！？；…—]/gu) ?? []).length
+  // 中文动画对白按约 4 字/秒估算，并给停顿、口型起落和剪辑各留少量余量。
+  const speechSeconds = spokenCharacters / 4 + pauseCount * 0.18
+  return Math.max(cue.type === 'message' ? 1.5 : 2, speechSeconds + 0.8)
+}
+
+function deterministicScriptDuration(script: string, cues = extractScriptCues(script)) {
+  const spoken = cues.reduce((sum, cue) => sum + cueMinimumDurationSeconds(cue), 0)
+  const actionLines = script.split(/\r?\n/).filter((line) => line.trim().startsWith('△')).length
+  const sceneChanges = script.split(/\r?\n/).filter((line) => /^\s*\d{1,3}\s*[^\n]+/u.test(line)).length
+  return Math.ceil(spoken + actionLines * 1.35 + Math.max(0, sceneChanges - 1) * 1.5)
+}
+
+function splitScriptPlanningSections(script: string) {
+  const lines = script.split(/\r?\n/)
+  const sections: Array<{ title: string; text: string; start: number }> = []
+  let current: { title: string; lines: string[]; start: number } | undefined
+  let offset = 0
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    const isSceneHeading = /^\d{1,3}\s*[^\n]*(?:日|夜|晨|清晨|黄昏|傍晚|午后)\s*(?:内|外|内\/外|外\/内)?(?:\s|$)/u.test(line)
+    const isSpecialHeading = /^(?:精灵|人物|角色)图鉴[:：]?$/u.test(line)
+    if (isSceneHeading || isSpecialHeading) {
+      if (current?.lines.some((item) => item.trim())) {
+        sections.push({ title: current.title, text: current.lines.join('\n').trim(), start: current.start })
+      }
+      current = { title: line, lines: [rawLine], start: offset }
+    } else if (current) {
+      current.lines.push(rawLine)
+    }
+    offset += rawLine.length + 1
+  }
+  if (current?.lines.some((item) => item.trim())) {
+    sections.push({ title: current.title, text: current.lines.join('\n').trim(), start: current.start })
+  }
+  return sections.length ? sections : [{ title: '完整剧本', text: script, start: 0 }]
+}
+
+function shouldBreakCueGroup(sectionText: string, previous: ScriptCue | undefined, cue: ScriptCue, sectionStart = 0) {
+  if (!previous) return false
+  const from = Math.max(0, previous.index - sectionStart)
+  const to = Math.max(0, cue.index - sectionStart)
+  const between = sectionText.slice(from, to)
+  if (/^\s*切\s*$/mu.test(between)) return true
+  if (/^\s*\d{1,3}\s*[^\n]*(?:日|夜|晨|清晨|黄昏|傍晚|午后)\s*(?:内|外|内\/外|外\/内)?\s*$/mu.test(between)) return true
+  if (/精灵图鉴[:：]?/u.test(between)) return true
+  return false
+}
+
+function groupSectionCues(sectionText: string, cues: ScriptCue[], sectionStart = 0) {
+  if (!cues.length) return [[] as ScriptCue[]]
+  const groups: ScriptCue[][] = []
+  let current: ScriptCue[] = []
+  const flush = () => {
+    if (current.length) groups.push(current)
+    current = []
+  }
+  for (const cue of cues) {
+    const previous = current[current.length - 1]
+    const currentMinimum = current.reduce((sum, item) => sum + cueMinimumDurationSeconds(item), 0)
+    const nextMinimum = currentMinimum + cueMinimumDurationSeconds(cue)
+    const wouldExceed = Math.ceil(nextMinimum + 3) > 15
+    const tooMany = current.length >= 3
+    if (current.length && (wouldExceed || tooMany || shouldBreakCueGroup(sectionText, previous, cue, sectionStart))) flush()
+    current.push(cue)
+  }
+  flush()
+  return groups
+}
+
+function inferSectionSceneName(title: string, text: string) {
+  const source = `${title}\n${text}`
+  if (/广场/u.test(title)) return '宝石村广场'
+  if (/小桥|村口/u.test(title)) return '宝石村小桥'
+  if (/茶饮店/u.test(title)) return '茶饮店门口'
+  if (/花店/u.test(title)) return '花店门口'
+  if (/图鉴|卡牌/u.test(source)) return '图鉴空间'
+  if (/茶饮店/u.test(source)) return '茶饮店门口'
+  if (/花店|贝壳手串|贝壳皇冠|贝壳精灵/u.test(source)) return '花店门口'
+  if (/小桥|村口/u.test(source)) return '宝石村小桥'
+  if (/广场|摊位/u.test(source)) return '宝石村广场'
+  return title.replace(/^\d+\s*/u, '').replace(/\s*(日|夜|内|外).*$/u, '').trim() || '场景'
+}
+
+function inferPropsFromText(text: string) {
+  const props = ['手机', '琉璃珠', '荧光石胸针', '水晶球', '贝壳手串', '碎钻发绳', '木牌', '凳子', '枯叶', '奶茶', '贝壳皇冠', '碎钻项链', '手绘招牌', '故事小卡片', '珍珠耳环']
+  return props.filter((prop) => text.includes(prop))
+}
+
+function nearbyActionText(sectionText: string, cue: ScriptCue, sectionStart = 0) {
+  const relativeIndex = Math.max(0, cue.index - sectionStart)
+  const before = sectionText.slice(0, relativeIndex).split(/\r?\n/).reverse()
+  const line = before.find((item) => item.trim().startsWith('△'))
+  return line?.replace(/^△/u, '').trim() || ''
+}
+
+function deterministicSeedanceAnalysis(script: string): { analysis: SeedanceAnalysis; workflow: SeedanceWorkflowResult } {
+  const cues = extractScriptCues(script)
+  const sections = splitScriptPlanningSections(script)
+  const cards: SeedanceAnalysisCard[] = []
+  const sequences: SeedanceWorkflowSequence[] = []
+  let cueCursor = 0
+  for (const [sectionIndex, section] of sections.entries()) {
+    const nextStart = sections[sectionIndex + 1]?.start ?? script.length + 1
+    const sectionCues = cues.filter((cue) => cue.index >= section.start && cue.index < nextStart)
+    const sceneName = inferSectionSceneName(section.title, section.text)
+    const props = inferPropsFromText(section.text)
+    const isSpecial = /图鉴|卡牌/u.test(section.title + section.text)
+    const actionLines = section.text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith('△'))
+    const cueGroups = groupSectionCues(section.text, sectionCues, section.start)
+    for (const group of cueGroups) {
+      const cue = group[0]
+      const id = `SEQ${String(cards.length + 1).padStart(2, '0')}`
+      const action = cue ? nearbyActionText(section.text, cue, section.start) : (actionLines[0]?.replace(/^△/u, '').trim() || section.title)
+      const localSceneName = inferSectionSceneName(section.title, [action, cue?.text].filter(Boolean).join('\n'))
+      const duration = Math.min(15, Math.max(5, Math.ceil((group.reduce((sum, item) => sum + cueMinimumDurationSeconds(item), 0) || 4) + 2)))
+      const speaker = cue?.speaker ?? ''
+      const speakers = Array.from(new Set(group.map((item) => item.speaker).filter(Boolean))) as string[]
+      const characters = Array.from(new Set([...speakers, ...((section.text.match(/[\p{L}\p{N}]+精灵/gu) ?? []) as string[])].filter(Boolean)))
+      const dialogueLines = group.map(cueAudioLine)
+      const prompt = cleanSeedanceVisiblePrompt([
+        '【视觉风格】',
+        '- 类型：三维动画风格，国产少儿奇幻冒险动画质感，明亮梦幻，角色有体积感，柔和全局光照。',
+        '- 世界观：精灵角色默认悬浮、漂浮、滑行、绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
+        '',
+        '【资产引用】',
+        '- 根据卡槽自动绑定本段需要的人物、场景和道具资产。',
+        '',
+        '【连续性承接】',
+        `本段发生在${localSceneName}。${action || '承接剧本当前段落的表演状态。'}`,
+        '',
+        `【镜头列表】（共 2 个镜头，总时长 ${duration} 秒）`,
+        `镜头1（0-${Math.max(2, Math.floor(duration / 2))}秒） 中景 平视·轻微推进 — 在${localSceneName}建立当前表演关系。${action || '角色按剧本行动，表情和身体节奏清楚。'}`,
+        `镜头2（${Math.max(2, Math.floor(duration / 2))}-${duration}秒） 近景/特写 平视·固定 — 聚焦${speaker || '主要角色'}的表情变化和关键动作，保留情绪停顿。`,
+        ...dialogueLines.map((line) => `        ${line}`),
+        '',
+        '【声音总设计】',
+        '无背景音乐，以环境音、动作音、轻微魔法音效为主。对白与旁白按镜头分项保留，不在此重复。',
+        '',
+        '【禁止项】',
+        '禁止非剧情需要的文字、字幕、水印、Logo、角标；画面不新增剧情、不改变角色关系。',
+        '',
+        '【强制声明】',
+        '画面仅包含剧情所需内容；所有对白/OS/VO 按剧本原文保留。',
+      ].join('\n'))
+      cards.push({
+        title: id,
+        description: `${isSpecial ? '精灵图鉴' : action || section.title}${group.length ? `｜${speakers.join('、') || '声音'}${group.length > 1 ? `等${group.length}句` : (cue?.type === 'dialogue' ? '对白' : cue?.type.toUpperCase())}` : ''}`,
+        prompt,
+        duration,
+        character_names: characters,
+        scene_names: isSpecial ? [] : [localSceneName],
+        prop_names: props,
+      })
+      sequences.push({
+        sequence_id: id,
+        included_shots: [`SH${String(++cueCursor).padStart(2, '0')}`],
+        duration_seconds: duration,
+        scene_id: `S${sectionIndex + 1}`,
+        sequence_function: action || section.title,
+        seedance_prompt: prompt,
+        source_cues: group.map((cue) => cue.id),
+        reference_pack: {},
+        continuity_state: isSpecial
+          ? { scene_continuity_id: `${id}_ui`, is_non_physical_scene: true, characters_present: [], characters_enter: [], characters_exit: [], characters_offscreen: [], character_states: [] }
+          : undefined,
+      })
+    }
+  }
+  const workflow: SeedanceWorkflowResult = {
+    sequences,
+    sequence_count: sequences.length,
+    source_cues: cues.map((cue, index) => ({ cue_id: cue.id, speaker: cue.speaker, type: cue.type, text: cue.text, source_order: index + 1, source_index: cue.index })),
+    estimated_total_duration_seconds: cards.reduce((sum, card) => sum + card.duration, 0),
+    duration_style: 'deterministic_planning',
+    duration_reason: '由本地剧本解析器按对白自然时长、场次和图鉴段落确定性拆分。',
+    required_special_sections: /精灵图鉴[:：]/u.test(script) ? ['精灵图鉴'] : [],
+  }
+  return { analysis: { cards }, workflow }
 }
 
 function chooseCueCardIndex(cue: ScriptCue, scriptLength: number, cards: SeedanceAnalysisCard[]) {
@@ -517,7 +762,7 @@ function scoreEntity(entity: AssetEntityDetail, context: string, explicitNames: 
   let score = 0
   for (const name of entityExplicitNames(entity)) {
     if (!name || name.length < 2) continue
-    if (explicit.some((item) => item === name || item.includes(name) || name.includes(item))) score = Math.max(score, 100)
+    if (explicit.some((item) => item === name)) score = Math.max(score, 100)
   }
   if (allowContextMatch) {
     for (const name of entityNames(entity)) {
@@ -624,6 +869,28 @@ function buildAssetReferenceLine(binding: SeedanceAssetBinding, index: number) {
   return `@Image ${index + 1} 作为“${binding.name}”的道具外观参考：锁定外形、比例和材质，不改变用途${cardRule}。${ruleText}`
 }
 
+function assetReferenceTypeLabel(type: SeedanceAssetBinding['type']) {
+  if (type === 'character') return '角色资产图'
+  if (type === 'scene') return '场景资产图'
+  if (type === 'prop') return '道具资产图'
+  if (type === 'reference') return '参考图'
+  return '资产图'
+}
+
+function writeVisibleAssetReferencesToPrompt(prompt: string, bindings: SeedanceAssetBinding[]) {
+  const imageBindings = bindings.filter((binding) => binding.type !== 'audio' && binding.public_url)
+  if (!imageBindings.length) return prompt
+  const ordered = referencedImageBindingsByPrompt(prompt, imageBindings)
+  const lines = ordered.map((binding, index) => (
+    `- @图片${index + 1} = ${binding.name}${assetReferenceTypeLabel(binding.type)}`
+  ))
+  const section = `【资产引用】\n${lines.join('\n')}`
+  if (/【资产引用】[\s\S]*?(?=\n【|$)/u.test(prompt)) {
+    return cleanSeedanceVisiblePrompt(prompt.replace(/【资产引用】[\s\S]*?(?=\n【|$)/u, section))
+  }
+  return cleanSeedanceVisiblePrompt(`${section}\n\n${prompt}`)
+}
+
 function normalizeCommunicationCardPrompt(prompt: string) {
   if (!hasCommunicationCard(prompt)) return prompt
   return prompt
@@ -681,11 +948,43 @@ export function stripSeedancePromptGuards(prompt: string) {
 }
 
 export function cleanSeedanceVisiblePrompt(prompt: string) {
-  return normalizeAudioCuePrompt(normalizeCommunicationCardPrompt(stripSeedancePromptGuards(prompt)))
+  return stripInternalCueCoverageLines(normalizeAudioCuePrompt(normalizeCommunicationCardPrompt(stripSeedancePromptGuards(prompt))))
+}
+
+function stripInternalCueCoverageLines(prompt: string) {
+  return prompt
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim()
+      if (/^cue_coverage\s*:/i.test(trimmed)) return false
+      if (/^cue_\d+(?:_part\d+)?(?:\s*,\s*cue_\d+(?:_part\d+)?)*$/i.test(trimmed)) return false
+      return true
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function normalizeSoundDesignSection(prompt: string) {
+  const match = prompt.match(/【声音总设计】([\s\S]*?)(?=\n【|$)/u)
+  if (!match) return prompt
+  const body = match[1]?.trim() ?? ''
+  if (!body || !/角色对白|旁白OS|通讯消息旁白OS|画外音VO/u.test(body)) return prompt
+
+  const hasMagicCue = /灵力|魔法|电流|冰晶|能量|悬浮|发光/u.test(prompt)
+  const hasBreathCue = /呼吸|叹气|停顿|抽泣/u.test(prompt)
+  const summary = [
+    '无背景音乐，以环境音、动作音为主。',
+    hasMagicCue ? '保留轻微魔法与灵力音效，声音服务情绪变化。' : '保留必要环境氛围与动作细节，声音服务情绪变化。',
+    hasBreathCue ? '呼吸、停顿、叹气等细节要清晰，但不要抢对白。' : '整体声音层次轻一点，不要抢对白和表演。',
+  ].join('')
+  return cleanSeedanceVisiblePrompt(
+    prompt.replace(/【声音总设计】[\s\S]*?(?=\n【|$)/u, `【声音总设计】\n${summary}`)
+  )
 }
 
 export function strengthenSeedancePrompt(prompt: string) {
-  const normalizedPrompt = cleanSeedanceVisiblePrompt(prompt)
+  const normalizedPrompt = normalizeSoundDesignSection(cleanSeedanceVisiblePrompt(prompt))
   const sections = [normalizedPrompt]
   if (!normalizedPrompt.includes('【Seedance2.0 最终生成守门规则】')) {
     sections.push(SEEDANCE_FINAL_PROMPT_GUARD)
@@ -710,6 +1009,387 @@ export function strengthenSeedancePrompt(prompt: string) {
     ].join('\n'))
   }
   return sections.filter(Boolean).join('\n\n')
+}
+
+function sequenceCueIds(sequence: SeedanceWorkflowSequence) {
+  return (sequence.source_cues ?? [])
+    .map((item) => typeof item === 'string' ? item : String(item?.cue_id ?? item?.id ?? ''))
+    .filter(Boolean)
+}
+
+function sequenceCuesFromIds(sequence: SeedanceWorkflowSequence, cueMap: Map<string, ScriptCue>) {
+  return sequenceCueIds(sequence)
+    .map((id) => cueMap.get(id))
+    .filter((cue): cue is ScriptCue => Boolean(cue))
+}
+
+function appendMandatoryCueLines(prompt: string, cues: ScriptCue[]) {
+  const missingLines = cues
+    .filter((cue) => !normalizeCueText(prompt).includes(normalizeCueText(cue.text)))
+    .map((cue) => `- ${cue.id}: ${cueAudioLine(cue)}`)
+  const parts = [
+    prompt.trim(),
+    '',
+    missingLines.length ? '【原文声音保留】' : '',
+    ...missingLines,
+  ].filter(Boolean)
+  return cleanSeedanceVisiblePrompt(parts.join('\n'))
+}
+
+function splitCueTextForSeedance(cue: ScriptCue) {
+  const text = cue.text.trim()
+  if (cueMinimumDurationSeconds(cue) <= 14.5) return [text]
+  const pieces = text
+    .split(/(?<=[。！？!?……])/u)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const chunks: string[] = []
+  let current = ''
+  for (const piece of pieces.length ? pieces : Array.from(text.match(/.{1,32}/gu) ?? [text])) {
+    const next = `${current}${piece}`.trim()
+    if (current && next.length > 34) {
+      chunks.push(current)
+      current = piece
+    } else {
+      current = next
+    }
+  }
+  if (current) chunks.push(current)
+  return chunks.length ? chunks : [text]
+}
+
+function rebuildSegmentIds(cards: SeedanceAnalysisCard[], sequences: SeedanceWorkflowSequence[]) {
+  for (let index = 0; index < cards.length; index += 1) {
+    const id = `SEQ${String(index + 1).padStart(2, '0')}`
+    cards[index].title = id
+    sequences[index].sequence_id = id
+    sequences[index].included_shots = [`SH${String(index + 1).padStart(2, '0')}`]
+  }
+}
+
+function expandLongCueSkeleton(skeleton: { analysis: SeedanceAnalysis; workflow: SeedanceWorkflowResult }) {
+  const cueRecords = workflowCueRecords(skeleton.workflow) as ScriptCue[]
+  const cueMap = new Map(cueRecords.map((cue) => [cue.id, cue]))
+  const cards: SeedanceAnalysisCard[] = []
+  const sequences: SeedanceWorkflowSequence[] = []
+  const expandedCues: ScriptCue[] = []
+
+  for (const [index, card] of skeleton.analysis.cards.entries()) {
+    const sequence = skeleton.workflow.sequences?.[index]
+    const sequenceCues = sequence ? sequenceCuesFromIds(sequence, cueMap) : []
+    if (sequence && sequenceCues.length === 1) {
+      const cue = sequenceCues[0]
+      const chunks = splitCueTextForSeedance(cue)
+      if (chunks.length > 1) {
+        chunks.forEach((chunk, chunkIndex) => {
+          const partCue: ScriptCue = {
+            ...cue,
+            id: `${cue.id}_part${chunkIndex + 1}`,
+            text: chunk,
+          }
+          const duration = Math.min(15, Math.max(5, Math.ceil(cueMinimumDurationSeconds(partCue) + 2)))
+          expandedCues.push(partCue)
+          cards.push({
+            ...card,
+            description: `${card.description}（${chunkIndex + 1}/${chunks.length}）`,
+            duration,
+            prompt: appendMandatoryCueLines(card.prompt, [partCue]),
+          })
+          sequences.push({
+            ...sequence,
+            duration_seconds: duration,
+            source_cues: [partCue.id],
+            seedance_prompt: appendMandatoryCueLines(String(sequence.seedance_prompt ?? card.prompt), [partCue]),
+          })
+        })
+        continue
+      }
+    }
+    cards.push({ ...card })
+    sequences.push(sequence ? { ...sequence } : {})
+    expandedCues.push(...sequenceCues)
+  }
+
+  rebuildSegmentIds(cards, sequences)
+  return {
+    analysis: { cards },
+    workflow: {
+      ...skeleton.workflow,
+      sequences,
+      sequence_count: sequences.length,
+      source_cues: expandedCues.map((cue, index) => ({
+        cue_id: cue.id,
+        speaker: cue.speaker,
+        type: cue.type,
+        text: cue.text,
+        source_order: index + 1,
+        source_index: cue.index,
+      })),
+    },
+  }
+}
+
+function ensureSegmentContinuityStates(sequences: SeedanceWorkflowSequence[], cards: SeedanceAnalysisCard[], cueMap: Map<string, ScriptCue>) {
+  const genericRoles = new Set(['几个', '众', '游客', '村民', '人物', '精灵'])
+  const concreteRoleNames = (names: string[]) => Array.from(new Set(
+    names
+      .map(normalizeRoleName)
+      .filter((name) => name && !genericRoles.has(name) && name.length > 1)
+  ))
+  const sceneCharacters = new Map<string, Set<string>>()
+  for (const [index, sequence] of sequences.entries()) {
+    const prompt = String(sequence.seedance_prompt ?? '')
+    if (sequence.continuity_state?.is_non_physical_scene || isNonPhysicalSceneSequence(sequence, prompt)) continue
+    const sceneKey = String(sequence.scene_id || cards[index]?.scene_names?.[0] || `scene_${index + 1}`)
+    const current = concreteRoleNames(cards[index]?.character_names ?? [])
+    sceneCharacters.set(sceneKey, new Set([...(sceneCharacters.get(sceneKey) ?? []), ...current]))
+  }
+  const seenByScene = new Map<string, Set<string>>()
+  return sequences.map((sequence, index) => {
+    const prompt = String(sequence.seedance_prompt ?? '')
+    if (sequence.continuity_state?.is_non_physical_scene || isNonPhysicalSceneSequence(sequence, prompt)) return sequence
+    const sceneKey = String(sequence.scene_id || cards[index]?.scene_names?.[0] || `scene_${index + 1}`)
+    const characters = Array.from(sceneCharacters.get(sceneKey) ?? new Set(concreteRoleNames(cards[index]?.character_names ?? [])))
+    const shotsText = shotListSection(prompt)
+    const cueSpeakers = sequenceCuesFromIds(sequence, cueMap).map((cue) => normalizeRoleName(cue.speaker ?? '')).filter(Boolean)
+    const explicitCharacters = new Set(concreteRoleNames([
+      ...cueSpeakers,
+      ...(cards[index]?.character_names ?? []).filter((name) => shotsText.includes(name) || shotsText.includes(normalizeRoleName(name))),
+    ]))
+    const offscreen = characters.filter((character) => !explicitCharacters.has(character))
+    const previousSeen = seenByScene.get(sceneKey) ?? new Set<string>()
+    const entering = characters.filter((character) => !previousSeen.has(character))
+    seenByScene.set(sceneKey, new Set([...previousSeen, ...characters]))
+    return {
+      ...sequence,
+      continuity_state: {
+        scene_continuity_id: sceneKey,
+        characters_present: characters,
+        characters_enter: entering,
+        characters_exit: [],
+        characters_offscreen: offscreen,
+        character_states: characters.map((character) => ({
+          character,
+          opening_pose: '悬浮表演姿态',
+          opening_position: '当前场景表演区',
+          opening_facing: '面向主要对手或镜头',
+          opening_props: [],
+          closing_pose: '悬浮表演姿态',
+          closing_position: '当前场景表演区',
+          closing_facing: '面向主要对手或镜头',
+          closing_props: [],
+          transition_from_previous: previousSeen.has(character) ? '承接上一段末尾的悬浮位置和表演姿态继续动作。' : '本段按剧本进入当前表演关系。',
+        })),
+      },
+    }
+  })
+}
+
+function normalizeSegmentModelCards(value: unknown) {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  if (Array.isArray(source.cards)) return source.cards as Array<Record<string, unknown>>
+  if (Array.isArray(source.sequences)) return source.sequences as Array<Record<string, unknown>>
+  return numericKeyWorkflowItems(source)
+}
+
+function cardValueString(value: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const item = value[key]
+    if (typeof item === 'string' && item.trim()) return item.trim()
+  }
+  return ''
+}
+
+function cardValueStringArray(value: Record<string, unknown>, keys: string[], fallback: string[] = []) {
+  for (const key of keys) {
+    const item = value[key]
+    if (Array.isArray(item)) return item.map(String).map((text) => text.trim()).filter(Boolean)
+  }
+  return fallback
+}
+
+function stripAssetReferenceSection(prompt: string) {
+  return prompt.replace(/【资产引用】[\s\S]*?(?=\n【|$)/u, '').trim()
+}
+
+function generatedPromptMentionsName(prompt: string, name: string) {
+  const text = normalizeName(stripAssetReferenceSection(prompt))
+  const normalized = normalizeName(name)
+  if (normalized && text.includes(normalized)) return true
+  const role = normalizeRoleName(name)
+  if (!role || role.length < 2) return false
+  const rawText = stripAssetReferenceSection(prompt)
+  const escaped = role.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`${escaped}(?:精灵|面前|身后|从|在|正|站|悬|飘|说|问|看|眼|脸|嘴|身体|手|握|抬|转|停|向|继续|忽然|维持|满意|自豪|凑近|侧脸|瞳孔)`, 'u').test(rawText)
+}
+
+function cleanGeneratedCardAssetNames(card: SeedanceAnalysisCard): SeedanceAnalysisCard {
+  const promptText = stripAssetReferenceSection(`${card.description}\n${card.prompt}`)
+  const isGuidebook = /精灵图鉴|图鉴空间|卡牌/.test(promptText)
+  const genericCharacters = new Set(['几个精灵', '众精灵', '众', '游客', '村民', '人物'])
+  return {
+    ...card,
+    character_names: (card.character_names ?? [])
+      .filter((name) => !genericCharacters.has(name))
+      .filter((name) => generatedPromptMentionsName(promptText, name)),
+    scene_names: isGuidebook
+      ? []
+      : (card.scene_names ?? []).filter((name) => generatedPromptMentionsName(promptText, name)),
+    prop_names: (card.prop_names ?? []).filter((name) => generatedPromptMentionsName(promptText, name)),
+  }
+}
+
+async function requestSegmentCardsWithLlm(input: {
+  script: string
+  sectionId: string
+  sectionCards: SeedanceAnalysisCard[]
+  sectionSequences: SeedanceWorkflowSequence[]
+  sectionCues: ScriptCue[]
+  assetList: string
+}) {
+  const response = await client.chat.completions.create({
+    model: config.llm.seedanceModel,
+    messages: [
+      {
+        role: 'system',
+        content: [
+          '你是动画导演和 Seedance 2.0 提示词设计师。',
+          '你的任务不是重新拆剧本，而是在程序已经拆好的卡片骨架上做导演级提示词润色。',
+          '必须保持输入里的卡片数量、顺序、title、duration、cue_id 覆盖关系，不允许删除、合并或新增卡片。',
+          '输出只能是合法 JSON，不要 markdown。',
+          PROJECT_SEEDANCE_WORKFLOW_RULES,
+          SEEDANCE_FINAL_PROMPT_GUARD,
+          communicationDeviceDirective(input.script),
+        ].join('\n\n'),
+      },
+      {
+        role: 'user',
+        content: [
+          `当前分段：${input.sectionId}`,
+          '',
+          '【可用资产名称】',
+          input.assetList || '暂无资产',
+          '',
+          '【本分段原文 cue】',
+          JSON.stringify(input.sectionCues.map((cue) => ({
+            cue_id: cue.id,
+            speaker: cue.speaker,
+            type: cue.type,
+            text: cue.text,
+          })), null, 2),
+          '',
+          '【程序拆好的卡片骨架】',
+          JSON.stringify(input.sectionCards.map((card, index) => ({
+            title: card.title,
+            description: card.description,
+            duration: card.duration,
+            character_names: card.character_names ?? [],
+            scene_names: card.scene_names ?? [],
+            prop_names: card.prop_names ?? [],
+            source_cues: sequenceCueIds(input.sectionSequences[index]),
+            base_prompt: card.prompt,
+          })), null, 2),
+          '',
+          '请返回 JSON：',
+          '{ "cards": [ { "title": "...", "description": "...", "prompt": "...", "duration": 8, "character_names": [], "scene_names": [], "prop_names": [] } ] }',
+          '',
+          '硬规则：',
+          '1. cards 数量必须和输入完全一致，顺序必须完全一致。',
+          '2. 每张卡 prompt 必须包含六模块：【视觉风格】【资产引用】【连续性承接】【镜头列表】【声音总设计】【禁止项】【强制声明】；至少包含前面六类核心信息。',
+          '3. 【镜头列表】必须写清镜头1、镜头2，并带 0-? 秒时间码，总时长不得超过本卡 duration，duration 不得超过 15 秒。',
+          '4. 每张卡必须保留对应 source_cues 的原文台词/OS/VO，不得改写、漏写或概括。',
+          '5. 精灵角色默认悬浮、漂浮、滑行、绕飞，身体外轮廓有自然克制的轻微灵力边缘发光。',
+          '6. 画面风格是国产少儿 3D 动画、电影级渲染、柔和全局光照、明亮梦幻，不要写实摄影。',
+          '7. 资产引用只写本卡实际需要的角色/场景/道具名称，不要编造 @图片 编号；程序会自动绑定真实资产。',
+        ].join('\n'),
+      },
+    ],
+    temperature: 0.35,
+    max_tokens: 9000,
+    thinking: { type: 'disabled' },
+  } as any) as Awaited<ReturnType<typeof client.chat.completions.create>> & { choices: Array<{ message?: { content?: string | null } }> }
+  return normalizeSegmentModelCards(await parseSeedanceStepJson(`Segment prompt polish ${input.sectionId}`, response.choices[0]?.message?.content ?? ''))
+}
+
+async function analyzeSeedanceScriptSegmentedLlm(
+  script: string,
+  assetList: string,
+  onProgress?: (progress: number, stage: string) => void
+): Promise<{ analysis: SeedanceAnalysis; workflow: SeedanceWorkflowResult }> {
+  const skeleton = expandLongCueSkeleton(deterministicSeedanceAnalysis(script))
+  const cues = workflowCueRecords(skeleton.workflow) as ScriptCue[]
+  const cueMap = new Map(cues.map((cue) => [cue.id, cue]))
+  const cards = skeleton.analysis.cards.map((card) => ({ ...card }))
+  const sequences = (skeleton.workflow.sequences ?? []).map((sequence) => ({ ...sequence }))
+  const sectionIds = Array.from(new Set(sequences.map((sequence) => String(sequence.scene_id ?? 'S1'))))
+
+  for (const [sectionIndex, sectionId] of sectionIds.entries()) {
+    const indexes = sequences
+      .map((sequence, index) => String(sequence.scene_id ?? 'S1') === sectionId ? index : -1)
+      .filter((index) => index >= 0)
+    const sectionCues = indexes.flatMap((index) => sequenceCuesFromIds(sequences[index], cueMap))
+    onProgress?.(
+      18 + Math.round((sectionIndex / Math.max(sectionIds.length, 1)) * 54),
+      `正在用 ${config.llm.seedanceModel} 分段分析 ${sectionIndex + 1}/${sectionIds.length}`
+    )
+    const modelCards = await requestSegmentCardsWithLlm({
+      script,
+      sectionId,
+      sectionCards: indexes.map((index) => cards[index]),
+      sectionSequences: indexes.map((index) => sequences[index]),
+      sectionCues,
+      assetList,
+    })
+
+    for (const [localIndex, cardIndex] of indexes.entries()) {
+      const raw = modelCards[localIndex] ?? {}
+      const sequenceCues = sequenceCuesFromIds(sequences[cardIndex], cueMap)
+      const skeletonDuration = cards[cardIndex].duration
+      const modelDuration = Math.round(Number(raw.duration ?? raw.duration_seconds ?? skeletonDuration))
+      const nextPrompt = appendMandatoryCueLines(
+        cardValueString(raw, ['prompt', 'seedance_prompt']) || cards[cardIndex].prompt,
+        sequenceCues
+      )
+      cards[cardIndex] = cleanGeneratedCardAssetNames({
+        ...cards[cardIndex],
+        title: cardValueString(raw, ['title', 'sequence_id']) || cards[cardIndex].title,
+        description: cardValueString(raw, ['description', 'sequence_function']) || cards[cardIndex].description,
+        prompt: nextPrompt,
+        duration: Math.min(15, Math.max(4, skeletonDuration, Number.isFinite(modelDuration) ? modelDuration : skeletonDuration)),
+        character_names: cardValueStringArray(raw, ['character_names', 'characters'], cards[cardIndex].character_names ?? []),
+        scene_names: cardValueStringArray(raw, ['scene_names', 'scenes'], cards[cardIndex].scene_names ?? []),
+        prop_names: cardValueStringArray(raw, ['prop_names', 'props'], cards[cardIndex].prop_names ?? []),
+      })
+      sequences[cardIndex] = {
+        ...sequences[cardIndex],
+        duration_seconds: cards[cardIndex].duration,
+        sequence_function: cards[cardIndex].description,
+        seedance_prompt: nextPrompt,
+      }
+    }
+  }
+
+  stretchSegmentDurationsToTarget(cards, sequences, deterministicScriptDuration(script, cues))
+  const finalSequences = ensureSegmentContinuityStates(sequences, cards, cueMap)
+  const workflow: SeedanceWorkflowResult = {
+    ...skeleton.workflow,
+    sequences: finalSequences,
+    sequence_count: finalSequences.length,
+    estimated_total_duration_seconds: Math.max(
+      deterministicScriptDuration(script, cues),
+      cards.reduce((sum, card) => sum + card.duration, 0)
+    ),
+    duration_style: `${config.llm.seedanceModel} segmented_prompt_polish`,
+    duration_reason: '程序先按剧本原文稳定拆出 cue 和卡片骨架，再由模型按分段做导演级提示词分析，避免一次性长 JSON 卡死。',
+  }
+  const issues = validateWorkflowStructure(workflow)
+  if (issues.length) {
+    throw new Error(`分段 LLM 拆分后的质量门未通过：${issues.join('；')}`)
+  }
+  return {
+    analysis: { cards },
+    workflow,
+  }
 }
 
 export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, 'asset_catalog_file_ids' | 'asset_bindings'> {
@@ -739,7 +1419,7 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
         entity,
         score: group.type === 'audio'
           ? scoreAudioEntity(entity, group.names)
-          : scoreEntity(entity, context, group.names, group.type === 'scene'),
+          : scoreEntity(entity, context, group.names, group.type === 'scene' && group.names.length > 0),
       }))
       .filter((item) => item.score >= 72)
       .sort((a, b) => b.score - a.score)
@@ -747,7 +1427,7 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
 
     for (const match of matches) {
       const binding = bindingForEntity(match.entity)
-      if (binding && !bindings.some((item) => item.file_id === binding.file_id)) {
+      if (binding && !bindings.some((item) => item.file_id === binding.file_id || item.entity_id === binding.entity_id || (item.type === binding.type && item.name === binding.name))) {
         bindings.push(binding)
       }
     }
@@ -764,7 +1444,7 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
     if (!entity || !file || entity.type === 'costume' || entity.type === 'effect' || entity.type === 'video') continue
     if (entity.type === 'audio' && !desiredAudioNames.has(normalizeName(entity.display_name))) continue
     if (entity.type === 'reference' && file.file_type !== 'image' && file.file_type !== 'reference') continue
-    if (!bindings.some((item) => item.file_id === file.id)) {
+    if (!bindings.some((item) => item.file_id === file.id || item.entity_id === entity.id || (item.type === entity.type && item.name === entity.display_name))) {
       bindings.push({
         file_id: file.id,
         entity_id: entity.id,
@@ -800,6 +1480,10 @@ export function inferSeedanceCardAssetRequirements(card: Pick<SeedanceCard, 'pro
     else if (type === 'prop') pushUniqueName(propNames, label)
   }
 
+  for (const entity of catalog.filter((item) => item.type === 'character')) {
+    if (generatedPromptMentionsName(card.prompt, entity.display_name)) pushUniqueName(characterNames, entity.display_name)
+  }
+
   for (const name of namesFromPromptConcreteProps(card.prompt, catalog)) {
     const type = assetCatalogTypeForName(name, catalog)
     if (!type || type === 'prop') pushUniqueName(propNames, name)
@@ -832,6 +1516,15 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
     convertedPrompt = convertedPrompt.replace(new RegExp(`@${escaped}(?=$|[\\s，,。；;、：:\\n])`, 'g'), `@Image ${index + 1}`)
   }
   convertedPrompt = convertedPrompt.replace(/@图片(\d+)/g, (_match, numberText: string) => `@Image ${numberText}`)
+  const convertedAssetSection = [
+    '【资产引用】',
+    ...imageBindings.map((binding, index) => (
+      `- @Image ${index + 1} = ${binding.name}${assetReferenceTypeLabel(binding.type)}`
+    )),
+  ].join('\n')
+  convertedPrompt = /【资产引用】[\s\S]*?(?=\n【|$)/u.test(convertedPrompt)
+    ? convertedPrompt.replace(/【资产引用】[\s\S]*?(?=\n【|$)/u, `${convertedAssetSection}\n`)
+    : `${convertedAssetSection}\n\n${convertedPrompt}`
   return strengthenSeedancePrompt([
     '全局参考素材：',
     ...lines,
@@ -844,33 +1537,23 @@ export function buildSeedanceReferencePrompt(card: SeedanceCard) {
 }
 
 function seedanceSystemPrompt(script: string) {
-  const mainSkill = fs.existsSync(MAIN_SKILL_PATH)
-    ? fs.readFileSync(MAIN_SKILL_PATH, 'utf-8')
-    : PROJECT_SEEDANCE_WORKFLOW_RULES
-  const seedanceSkill = fs.existsSync(SEEDANCE_SKILL_PATH)
-    ? fs.readFileSync(SEEDANCE_SKILL_PATH, 'utf-8')
-    : [
-      'Seedance 2.0 提示词应清晰描述主体、动作、场景、镜头语言、光线、节奏和声音。',
-      '视频提示词要按时间顺序写动作链，避免一整段泛泛描述；每个镜头只安排可在对应秒数内完成的动作。',
-      '参考图只用于身份、外观、场景和道具一致性，不用于新增剧情。',
-    ].join('\n')
   return [
-    '你是 Seedance 2.0 分镜工作流引擎。严格按下附 Skill 执行，不跳步、不自创规则。',
+    '你是 Seedance 2.0 动画剧本分镜工作流引擎。只执行当前用户消息指定的步骤，输出合法 JSON。',
+    '核心优先级：剧情完整性 > 对白可说完 > 表演与剪辑节奏 > 连续性 > 资产引用 > 时长紧凑。',
+    '不得新增剧情、删除原文信息、跨地点串动作，或为了减少 Sequence 把无法在 15 秒内完成的内容硬塞在一起。',
     '',
-    '【主 Skill】',
-    mainSkill,
+    PROJECT_SEEDANCE_WORKFLOW_RULES,
     '',
-    '【参考：Seedance 2.0 提示词指南】',
-    seedanceSkill,
+    SEEDANCE_FINAL_PROMPT_GUARD,
     '',
-    '【执行约束】',
-    '- 资产引用统一使用 @图片 编号体系。',
-    '- 必须遵守项目内置规则里的景别、构图、背景稳定和声音表达要求。',
-    '- 通讯卡规则是条件规则，不是全局道具替换规则。以下通讯道具判定的优先级高于主 Skill 中的通讯卡示例和通用说明。',
     communicationDeviceDirective(script),
     '',
     CROSS_SEQUENCE_CONTINUITY_RULES,
-    '- 只输出合法 JSON，不输出解释或 markdown。',
+    '',
+    '每条 Sequence 必须小于等于 15 秒；不同实体地点、图鉴/卡牌、闪回必须独立分段。',
+    '所有对白、OS、VO 必须原文保留并明确说话人；中文对白按约 4 字/秒估算，另留表演停顿。',
+    '资产引用统一使用本条 Sequence 内从 @图片1 开始的连续编号，只引用真实可用资产。',
+    '只输出合法 JSON，不输出解释或 markdown。',
   ].join('\n')
 }
 
@@ -1079,6 +1762,38 @@ function validateSequenceContinuity(sequences: SeedanceWorkflowSequence[], known
   return issues
 }
 
+function workflowCueRecords(workflow: SeedanceWorkflowResult) {
+  return (workflow.source_cues ?? []).map((item, index) => ({
+    id: String(item.cue_id ?? item.id ?? `cue_${index + 1}`),
+    speaker: item.speaker ? String(item.speaker) : undefined,
+    type: String(item.type ?? 'dialogue') as ScriptCue['type'],
+    text: String(item.text ?? '').trim(),
+  })).filter((item) => item.text)
+}
+
+function sequenceResolvedCues(sequence: SeedanceWorkflowSequence, cueMap: Map<string, ReturnType<typeof workflowCueRecords>[number]>) {
+  const resolved: ReturnType<typeof workflowCueRecords> = []
+  for (const raw of sequence.source_cues ?? []) {
+    if (typeof raw === 'string') {
+      const mapped = cueMap.get(raw)
+      if (mapped) resolved.push(mapped)
+      continue
+    }
+    const id = String(raw.cue_id ?? raw.id ?? '')
+    const mapped = id ? cueMap.get(id) : undefined
+    if (mapped) resolved.push(mapped)
+    else if (raw.text) {
+      resolved.push({
+        id: id || `inline_${resolved.length + 1}`,
+        speaker: raw.speaker ? String(raw.speaker) : undefined,
+        type: String(raw.type ?? 'dialogue') as ScriptCue['type'],
+        text: String(raw.text),
+      })
+    }
+  }
+  return resolved
+}
+
 export function validateWorkflowStructure(workflow: SeedanceWorkflowResult, knownAssetNames: string[] = []) {
   const sequences = Array.isArray(workflow.sequences) ? workflow.sequences : []
   const prompts = sequences.map((item) => String(item.seedance_prompt ?? ''))
@@ -1090,12 +1805,49 @@ export function validateWorkflowStructure(workflow: SeedanceWorkflowResult, know
   if (!sequences.length) issues.push('缺少最终 sequences 数组')
   if (missingModules.length) issues.push(`${missingModules.length} 条 seedance_prompt 缺少六模块格式`)
   if (missingShotList.length) issues.push(`${missingShotList.length} 条 seedance_prompt 缺少带时间码的镜头列表`)
-  if (estimatedTotal > 0 && sequenceCount > 0 && sequenceCount * 12 < estimatedTotal) {
+  if (estimatedTotal > 0 && sequenceCount > 0 && sequenceCount * 14 < estimatedTotal) {
     issues.push(
-      `Sequence 段数不足：${sequenceCount} 段 × 12s/段 = ${sequenceCount * 12}s，无法覆盖预估总时长 ${estimatedTotal}s。` +
-      `至少需要 ${Math.ceil(estimatedTotal / 12)} 段（按平均 12s/段计算，为 15s 上限留安全余量）。` +
-      `请回到第 8 步拆分长 Sequence，确保段数底线满足：sequence_count × 12 ≥ estimated_total_duration_seconds。`
+      `Sequence 段数不足：${sequenceCount} 段 × 14s/段 = ${sequenceCount * 14}s，无法覆盖预估总时长 ${estimatedTotal}s。` +
+      `至少需要 ${Math.ceil(estimatedTotal / 14)} 段（按平均 14s/段计算，仍保留 15s 单条上限）。` +
+      `请回到第 8 步拆分长 Sequence，确保段数底线满足：sequence_count × 14 ≥ estimated_total_duration_seconds。`
     )
+  }
+  const sequenceDurationTotal = sequences.reduce((sum, sequence) => sum + Number(sequence.duration_seconds ?? extractDeclaredDuration(String(sequence.seedance_prompt ?? '')) ?? 0), 0)
+  if (estimatedTotal > 0 && sequenceDurationTotal + 1 < estimatedTotal) {
+    issues.push(`Sequence 总时长不足：当前 ${sequenceDurationTotal}s，低于剧本自然时长下限 ${estimatedTotal}s。请增加卡片或重新分配对白与表演时长。`)
+  }
+
+  const shotIds = (workflow.shot_table ?? [])
+    .map((shot) => String((shot as Record<string, unknown>)?.shot_id ?? '').trim())
+    .filter(Boolean)
+  if (shotIds.length) {
+    const included = new Set(sequences.flatMap((sequence) => sequence.included_shots ?? []).map(String))
+    const missingShots = shotIds.filter((id) => !included.has(id))
+    if (missingShots.length) issues.push(`最终 Sequence 漏掉镜头：${missingShots.join('、')}。`)
+  }
+
+  const cues = workflowCueRecords(workflow)
+  if (cues.length) {
+    const cueMap = new Map(cues.map((cue) => [cue.id, cue]))
+    const allPromptText = normalizeCueText(prompts.join('\n'))
+    const missingCues = cues.filter((cue) => !allPromptText.includes(normalizeCueText(cue.text)))
+    if (missingCues.length) {
+      issues.push(`最终 Prompt 漏掉声音 cue：${missingCues.map((cue) => `${cue.id}${cue.speaker ? `(${cue.speaker})` : ''}`).join('、')}。`)
+    }
+    for (const sequence of sequences) {
+      const sequenceCues = sequenceResolvedCues(sequence, cueMap)
+      if (!sequenceCues.length) continue
+      const minimum = sequenceCues.reduce((sum, cue) => sum + cueMinimumDurationSeconds(cue), 0)
+      const duration = Number(sequence.duration_seconds ?? extractDeclaredDuration(String(sequence.seedance_prompt ?? '')) ?? 0)
+      if (duration > 0 && duration + 0.5 < minimum) {
+        issues.push(`${sequence.sequence_id || '?'} 对白/旁白至少需要 ${Math.ceil(minimum)}s，当前仅 ${duration}s，无法自然说完。`)
+      }
+    }
+  }
+
+  for (const section of workflow.required_special_sections ?? []) {
+    const matchingSequences = sequences.filter((sequence) => [sequence.sequence_function, sequence.seedance_prompt].some((value) => String(value ?? '').includes(section)))
+    if (!matchingSequences.length) issues.push(`缺少独立“${section}”Sequence。`)
   }
   // 检查每条 Sequence 的 prompt 内声明时长是否超过 Seedance 2.0 的 15s 硬上限
   const over15sSeqs = sequences.filter((seq, idx) => {
@@ -1262,7 +2014,7 @@ function repairCommonSeedanceJsonIssues(value: string) {
 
 async function repairJsonWithModel(stepName: string, content: string) {
   const response = await client.chat.completions.create({
-    model: config.llm.model,
+    model: config.llm.seedanceModel,
     messages: [
       {
         role: 'system',
@@ -1280,7 +2032,8 @@ async function repairJsonWithModel(stepName: string, content: string) {
     ],
     temperature: 0,
     max_tokens: 32000,
-  })
+    thinking: { type: 'disabled' },
+  } as any) as Awaited<ReturnType<typeof client.chat.completions.create>> & { choices: Array<{ message?: { content?: string | null } }> }
   return extractJsonValue(response.choices[0]?.message?.content ?? '')
 }
 
@@ -1327,6 +2080,104 @@ function numericKeySequences(value: Record<string, unknown>) {
     .sort(([left], [right]) => Number(left) - Number(right))
     .map(([, item]) => item as SeedanceWorkflowSequence)
     .filter((item) => String(item.seedance_prompt ?? '').trim())
+}
+
+function numericKeyWorkflowItems(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  return Object.entries(value as Record<string, unknown>)
+    .filter(([key, item]) => /^\d+$/.test(key) && item && typeof item === 'object')
+    .sort(([left], [right]) => Number(left) - Number(right))
+    .map(([, item]) => item as Record<string, unknown>)
+}
+
+function normalizeStepOneResult(value: unknown): SeedanceWorkflowResult {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const modules = numericKeyWorkflowItems(source)
+  const merged: Record<string, unknown> = { ...source }
+  for (const module of modules) {
+    for (const [key, item] of Object.entries(module)) {
+      if (key !== 'step') merged[key] = item
+    }
+  }
+  return {
+    ...merged,
+    story_understanding: merged.story_understanding ?? merged.script_understanding,
+    beats: (merged.beats ?? merged.key_beat_analysis) as unknown[] | undefined,
+    director_beats: (merged.director_beats ?? merged.director_beat_breakdown) as unknown[] | undefined,
+    shot_table: (merged.shot_table ?? merged.shots) as unknown[] | undefined,
+    source_cues: Array.isArray(merged.source_cues) ? merged.source_cues as Array<Record<string, unknown>> : undefined,
+  }
+}
+
+function sequencesFromStep(value: unknown) {
+  if (Array.isArray(value)) return value.filter(isWorkflowSequence)
+  if (!value || typeof value !== 'object') return []
+  const source = value as Record<string, unknown>
+  if (Array.isArray(source.sequences)) return source.sequences.filter(isWorkflowSequence)
+  return numericKeyWorkflowItems(source).filter(isWorkflowSequence) as SeedanceWorkflowSequence[]
+}
+
+function normalizeSequenceStep(value: unknown): SeedanceWorkflowResult {
+  const source = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  return normalizeWorkflowResult({
+    ...source,
+    sequences: sequencesFromStep(value),
+  })
+}
+
+function shotDurationSeconds(shot: unknown) {
+  const value = Number((shot as Record<string, unknown>)?.duration_seconds ?? (shot as Record<string, unknown>)?.duration ?? 5)
+  return Number.isFinite(value) && value > 0 ? Math.max(4, Math.round(value)) : 5
+}
+
+function shotLocation(shot: unknown) {
+  const item = shot as Record<string, unknown>
+  return String(item.physical_location ?? item.location ?? item.scene_id ?? '').trim()
+}
+
+function autoGroupSequencesFromShots(step1: SeedanceWorkflowResult): SeedanceWorkflowSequence[] {
+  const shots = (step1.shot_table ?? []).filter((shot) => shot && typeof shot === 'object') as Array<Record<string, unknown>>
+  const sequences: SeedanceWorkflowSequence[] = []
+  let current: Array<Record<string, unknown>> = []
+  let currentLocation = ''
+  let currentDuration = 0
+  const flush = () => {
+    if (!current.length) return
+    const first = current[0]
+    const id = `SEQ${String(sequences.length + 1).padStart(2, '0')}`
+    const location = currentLocation || String(first.scene_id ?? '')
+    const cueIds = current.flatMap((shot) => Array.isArray(shot.source_cue_ids) ? shot.source_cue_ids.map(String) : [])
+    const functionText = current.map((shot) => String(shot.shot_function ?? shot.description ?? '')).filter(Boolean).join('；')
+    sequences.push({
+      sequence_id: id,
+      included_shots: current.map((shot, index) => String(shot.shot_id ?? `SH${String(index + 1).padStart(2, '0')}`)),
+      duration_seconds: Math.min(15, Math.max(4, currentDuration)),
+      scene_id: String(first.scene_id ?? id),
+      sequence_function: functionText.slice(0, 180),
+      source_cues: cueIds,
+      reference_pack: {},
+      continuity_state: /图鉴|卡牌|UI|非物理/u.test(location + functionText)
+        ? { scene_continuity_id: `${id}_ui`, is_non_physical_scene: true, characters_present: [], characters_enter: [], characters_exit: [], characters_offscreen: [], character_states: [] }
+        : undefined,
+    })
+    current = []
+    currentLocation = ''
+    currentDuration = 0
+  }
+  for (const shot of shots) {
+    const duration = shotDurationSeconds(shot)
+    const location = shotLocation(shot)
+    if (current.length && ((location && currentLocation && normalizeName(location) !== normalizeName(currentLocation)) || currentDuration + duration > 15)) {
+      flush()
+    }
+    if (!current.length) currentLocation = location
+    current.push(shot)
+    currentDuration += duration
+  }
+  flush()
+  return sequences
 }
 
 // 中文说明：LLM 经常把 opening_props / closing_props 写成单个字符串
@@ -1878,13 +2729,27 @@ export async function analyzeSeedanceScript(
     .map((entity) => `${entity.type === 'character' ? '人物' : entity.type === 'scene' ? '场景' : '道具'}：${entity.display_name}`)
     .slice(0, 120)
     .join('\n')
+  const deterministicCues = extractScriptCues(script)
+  const deterministicCuePayload = deterministicCues.map((cue, index) => ({
+    cue_id: cue.id,
+    speaker: cue.speaker,
+    type: cue.type,
+    text: cue.text,
+    source_order: index + 1,
+    source_index: cue.index,
+  }))
+  const deterministicDuration = deterministicScriptDuration(script, deterministicCues)
   if (!config.llm.apiKey || config.llm.apiKey === 'your_api_key_here') {
     analysis = fallbackCards(script)
+  } else if (process.env.SEEDANCE_DETERMINISTIC_PLANNING === 'true') {
+    const deterministic = deterministicSeedanceAnalysis(script)
+    analysis = deterministic.analysis
+    workflowResult = deterministic.workflow
   } else {
     try {
       const requestStep = async (stepName: string, instruction: string, input: unknown, temperature = 0.25) => {
         const response = await client.chat.completions.create({
-          model: config.llm.model,
+          model: config.llm.seedanceModel,
           messages: [
             { role: 'system', content: seedanceSystemPrompt(script) },
             {
@@ -1907,6 +2772,8 @@ export async function analyzeSeedanceScript(
                 '3. 缺失资产、抽象特效、UI 设想、文字说明不能占用 @图片 编号；只能在资产映射表中用文字标注缺失，不得进入 reference_pack 或 seedance_prompt。',
                 '4. 物理场景 Sequence 必须引用当前场景资产；如果资产库中存在对应场景，reference_pack、【资产引用】和镜头正文都必须包含该场景 @图片。',
                 '5. 最终质量门发现幽灵引用、跳号、场景漏引用时，必须直接修正 JSON 和 prompt，不允许只写 PASS。',
+                `6. 程序已从原剧本确定性提取 ${deterministicCuePayload.length} 条声音 cue；不得删减、合并或改写原文。`,
+                `7. 程序估算自然成片时长下限为 ${deterministicDuration} 秒。模型可以增加必要表演停顿，但不得低于此下限。`,
                 '',
                 '输入数据：',
                 typeof input === 'string' ? input : JSON.stringify(input, null, 2),
@@ -1916,54 +2783,92 @@ export async function analyzeSeedanceScript(
             },
           ],
           temperature,
-          max_tokens: 32000,
-        })
+          max_tokens: stepName.includes('场次镜头规划') ? 3000 : stepName.includes('第 1-7 步') ? 6000 : 18000,
+          thinking: { type: 'disabled' },
+        } as any) as Awaited<ReturnType<typeof client.chat.completions.create>> & { choices: Array<{ message?: { content?: string | null } }> }
         const content = response.choices[0]?.message?.content ?? ''
         return parseSeedanceStepJson(stepName, content)
       }
 
+      if (process.env.SEEDANCE_SEGMENTED_LLM !== 'false') {
+        const segmented = await analyzeSeedanceScriptSegmentedLlm(script, assetList, onProgress)
+        analysis = segmented.analysis
+        workflowResult = segmented.workflow
+      } else {
       onProgress?.(18, '正在理解剧本、拆分场次和关键节拍')
-      const step1 = await requestStep(
-        '第 1-7 步：剧本理解、场次拆分、关键节拍、导演节拍、镜头表、资产映射、逐镜头资产引用',
-        [
-          '执行原 Skill 第 1 步到第 7 步。输出字段详见 Skill 定义。',
-          '',
-          '【拆分密度底线 — 必须遵守】',
-          '1. 1 拍 ≈ 2.5 秒。预估总时长 T 秒的剧本，导演节拍数 ≥ T/3 个。不同叙事目的的节拍不要合并。',
-          '2. 时长参考：单动作/单表情 ≈ 5s，连贯动作组 ≈ 8s，含镜头转换叙事 ≈ 10s，完整叙事 ≤ 15s。',
-          '3. 节拍计算：一个物理动作 = 1 拍；一次镜头运动 = 1 拍；一句短台词(≤10字) = 1 拍；同时发生的事合并为 1 拍。',
-          '4. 拆分后自问：节拍内是否包含两个独立叙事目的？（是→拆）相邻节拍是否服务同一目的？（是→合并）当前总节拍数×平均时长是否覆盖剧本内容？（否→继续拆）',
-          '5. 必须输出 source_cues：逐条列出剧本中的所有角色对白、OS、VO、通讯卡输入文字、收到的消息文字和关键音效；每条包含 cue_id、speaker、type、text、source_order。后续镜头和 Sequence 必须引用这些 cue_id。',
-          '6. 镜头表必须为每个镜头追踪 characters_present、characters_enter、characters_exit，以及每个在场角色的姿态、位置、朝向和所持道具。只有剧本明确离场或转场才能从在场名单删除角色。',
-          '',
-          '不要生成最终 Seedance Prompt 或视频卡片。',
-        ].join('\n'),
-        { script }
+      const planningSections = splitScriptPlanningSections(script)
+      const plannedSections = await Promise.all(planningSections.map(async (section, sectionIndex) => {
+        const nextStart = planningSections[sectionIndex + 1]?.start ?? script.length + 1
+        const sectionCues = deterministicCuePayload.filter((cue) => Number(cue.source_index) >= section.start && Number(cue.source_index) < nextStart)
+        const raw = await requestStep(
+          `场次镜头规划 ${sectionIndex + 1}/${planningSections.length}：${section.title}`,
+          [
+            '只规划当前剧本段落，输出紧凑 JSON，不处理其他段落。',
+            '顶层字段固定为：story_understanding、scene_breakdown、shot_table、estimated_total_duration_seconds、duration_reason。',
+            'shot_table 每项只保留：physical_location、duration_seconds、shot_function、description、dialogue_os、source_cue_ids、characters、required_assets。',
+            '中文对白按约 4 字/秒并增加至少 0.8 秒表演停顿；长对白需要拆镜头或增加时长。',
+            '当前段落若含多个实体地点（例如小桥、茶饮店、花店），必须按地点分别建立镜头，动作不得串位。',
+            '图鉴/卡牌介绍必须保留画面和完整 VO。',
+          ].join('\n'),
+          { script_section: section.text, source_cues: sectionCues }
+        )
+        return normalizeStepOneResult(raw)
+      }))
+      let globalShotIndex = 0
+      const step1: SeedanceWorkflowResult = {
+        story_understanding: plannedSections[0]?.story_understanding,
+        scene_breakdown: plannedSections.flatMap((item) => item.scene_breakdown ?? []),
+        shot_table: plannedSections.flatMap((item, sectionIndex) => (item.shot_table ?? []).map((shot) => ({
+          ...(shot as Record<string, unknown>),
+          shot_id: `SH${String(++globalShotIndex).padStart(2, '0')}`,
+          scene_id: `S${sectionIndex + 1}`,
+        }))),
+        estimated_total_duration_seconds: plannedSections.reduce((sum, item) => sum + Number(item.estimated_total_duration_seconds ?? 0), 0),
+        duration_style: '按场次与对白自然时长规划',
+        duration_reason: plannedSections.map((item) => item.duration_reason).filter(Boolean).join('；'),
+      }
+      step1.source_cues = deterministicCuePayload
+      step1.required_special_sections = [
+        /精灵图鉴[:：]/u.test(script) ? '精灵图鉴' : '',
+      ].filter(Boolean)
+      step1.estimated_total_duration_seconds = Math.max(
+        deterministicDuration,
+        Number(step1.estimated_total_duration_seconds ?? 0)
       )
 
       onProgress?.(40, '正在合并 Sequence 分组')
-      const step2 = await requestStep(
+      const rawStep2 = await requestStep(
         '第 8 步：Sequence 分组表',
         [
           '基于上一步的导演节拍表和镜头表，执行原 Skill 第 8 步。',
           '',
           '【段数硬约束】',
-          '1. 段数底线：sequence_count × 12 ≥ estimated_total_duration_seconds。不满足则优先拆分超过 12s 的长 Sequence。',
+          '1. 段数底线：sequence_count × 14 ≥ estimated_total_duration_seconds。不满足则优先拆分超过 14s 的长 Sequence。',
           '2. 每条 Sequence ≤ 15s（Seedance 2.0 硬上限）。普通 8-15s；强情绪/闪回/图鉴卡独立 5-8s；连续动作链 12-15s。',
           '3. 需要 > 15s 的内容必须拆成 2 段。',
           '4. 不为凑时长把无关镜头硬塞进同一 Sequence。',
           '5. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 因包含太多 cue 导致信息拥挤，拆成更多 Sequence。',
           '6. 每条物理场景 Sequence 必须输出 continuity_state。分组跨过新角色入场、角色离场或重要姿态转换时，必须在相邻段的首尾状态和 transition_from_previous 中明确承接。',
+          '7. 每条 Sequence 的 duration_seconds 必须不小于其全部对白/OS/VO 的自然朗读时长；无法在 15 秒内说完时必须拆分。',
+          '8. 精灵图鉴、人物图鉴、卡牌介绍、闪回和不同实体地点必须独立分段，禁止仅把漏掉的 VO 追加到其他场景卡片末尾。',
           '',
           CROSS_SEQUENCE_CONTINUITY_RULES,
           '',
-          'duration_check_result 必须验证：① sequence_count × 12 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。',
+          'duration_check_result 必须验证：① sequence_count × 14 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。',
         ].join('\n'),
         { script, previous_result: step1 }
       )
+      let step2 = normalizeSequenceStep(rawStep2)
+      if (!step2.sequences?.length) {
+        const autoSequences = autoGroupSequencesFromShots(step1)
+        if (autoSequences.length) {
+          console.warn(`[Seedance] 模型未返回 Sequence 分组，已根据 shot_table 自动生成 ${autoSequences.length} 条 Sequence`)
+          step2 = { ...step2, sequences: autoSequences, sequence_count: autoSequences.length }
+        }
+      }
 
       onProgress?.(56, '正在撰写导演执行版 Seedance Prompt')
-      const step3 = await requestStep(
+      const rawStep3 = await requestStep(
         '第 9-10 步：Sequence Prompt 草稿与 Seedance 2.0 专项优化',
         [
           '基于前两步结果，执行原 Skill 第 9 步和第 10 步。',
@@ -1988,9 +2893,10 @@ export async function analyzeSeedanceScript(
         { script, step1, step2 },
         0.4
       )
+      const step3 = normalizeSequenceStep(rawStep3)
 
       onProgress?.(72, '正在进行质量门检查和脑内预演')
-      const step4 = await requestStep(
+      const rawStep4 = await requestStep(
         '第 11-13 步：质量门检查、最终 JSON、可复制 Prompt 列表',
         [
           '基于前三步结果，执行原 Skill 第 11 步到第 13 步。',
@@ -2016,6 +2922,7 @@ export async function analyzeSeedanceScript(
         ].join('\n'),
         { script, step1, step2, step3 }
       )
+      const step4 = normalizeSequenceStep(rawStep4)
 
       workflowResult = normalizeWorkflowResult({
         ...step1,
@@ -2049,7 +2956,12 @@ export async function analyzeSeedanceScript(
           i.includes('首尾姿态/位置/朝向') ||
           i.includes('无故消失') ||
           i.includes('在场角色') ||
-          i.includes('关系镜头')
+          i.includes('关系镜头') ||
+          i.includes('总时长不足') ||
+          i.includes('无法自然说完') ||
+          i.includes('漏掉镜头') ||
+          i.includes('漏掉声音 cue') ||
+          i.includes('缺少独立')
         ))
         if (!hasRetryableIssue) {
           // 非可重试问题（如缺六模块），直接报错
@@ -2061,21 +2973,23 @@ export async function analyzeSeedanceScript(
         retry += 1
         const estimatedTotal = Number(workflowResult.estimated_total_duration_seconds ?? 0)
         const currentCount = Number(workflowResult.sequence_count ?? 0)
-        const minRequired = Math.ceil(estimatedTotal / 12)
+        const minRequired = Math.ceil(estimatedTotal / 14)
         const over15sCount = issues.filter((i) => i.includes('超过 Seedance 2.0 的 15s 硬上限')).length
         console.error(`Seedance 结构校验失败，自动重试 (${retry}/2)：${issues.join('；')}`)
         onProgress?.(40, `结构校验未通过，自动修正重试 (${retry}/2)`)
-        const retryStep2 = await requestStep(
+        const rawRetryStep2 = await requestStep(
           `第 8 步（修正重试 ${retry}）：Sequence 分组表 — 必须 ≥ ${minRequired} 段，每条 ≤ 15s`,
           [
             `上一次问题：${issues.join('；')}`,
             '',
             '重新执行分组，必须满足：',
-            `1. Sequence 总数 ≥ ${minRequired} 段（${estimatedTotal}s ÷ 12s/段）`,
+            `1. Sequence 总数 ≥ ${minRequired} 段（${estimatedTotal}s ÷ 14s/段）`,
             '2. 每条 Sequence ≤ 15s。超过则拆成 2 段。',
             '3. 强情绪/闪回/图鉴卡独立 5-8s；不合并不同场景的镜头。',
             '4. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 信息太拥挤，继续拆分。',
             '5. 修正所有跨段连续性问题：每条物理场景 Sequence 输出完整 continuity_state，同场景未离场角色必须继续列入 characters_present，并保留首尾姿态、位置、朝向和道具状态。',
+            '6. 按程序给出的自然时长下限重新分配时长；任何一条对白无法在 15 秒内自然说完时，拆成多个 Sequence。',
+            '7. 精灵图鉴、人物图鉴、卡牌介绍以及不同实体地点必须独立分段，并覆盖镜头表中的全部 shot_id。',
             '',
             CROSS_SEQUENCE_CONTINUITY_RULES,
             '',
@@ -2083,9 +2997,10 @@ export async function analyzeSeedanceScript(
           ].join('\n'),
           { script, previous_result: step1 }
         )
+        const retryStep2 = normalizeSequenceStep(rawRetryStep2)
 
         onProgress?.(56, `正在重新撰写 Seedance Prompt（修正重试 ${retry}/2）`)
-        const retryStep3 = await requestStep(
+        const rawRetryStep3 = await requestStep(
           '第 9-10 步：Sequence Prompt 草稿与 Seedance 2.0 专项优化',
           [
             '基于新的分组结果，重新生成所有 Sequence Prompt。',
@@ -2109,9 +3024,10 @@ export async function analyzeSeedanceScript(
           { script, step1, retryStep2 },
           0.4
         )
+        const retryStep3 = normalizeSequenceStep(rawRetryStep3)
 
         onProgress?.(72, `正在进行质量门检查（修正重试 ${retry}/2）`)
-        const retryStep4 = await requestStep(
+        const rawRetryStep4 = await requestStep(
           '第 11-13 步：质量门检查、最终 JSON、可复制 Prompt 列表',
           [
             '基于前三步结果，执行原 Skill 第 11 步到第 13 步。',
@@ -2128,7 +3044,7 @@ export async function analyzeSeedanceScript(
             '9. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
             '10. 跨 Sequence 角色在场、姿态、位置、朝向和道具是否承接？修正未离场角色消失、坐站躺跳变、位置瞬移和道具凭空消失，同步更新 continuity_state、reference_pack、【连续性承接】和镜头正文。',
             '11. 否定句改正向描述。表演细节 ≥3 句。',
-            `12. 验证 sequence_count × 12 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
+            `12. 验证 sequence_count × 14 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
             '13. 发现问题 → 直接给出修正后的 prompt。',
             '14. 【强制】每条 Sequence 的最终输出必须保留 retryStep2/retryStep3 传入的 continuity_state 字段（characters_present、characters_enter、characters_exit、characters_offscreen、character_states、transition_from_previous），这是质量门之前的必填项，缺一即失败。',
             '15. 【强制】opening_props / closing_props 必须是 JSON 字符串数组，例 ["手机"]、["笔","作业"]、[]；禁止写成单个字符串（如 "手机"）、空串、null 或数字；多道具用逗号/顿号分隔的字符串同样非法，必须展开为数组。这是数据格式硬规则，不允许任何例外。',
@@ -2137,6 +3053,7 @@ export async function analyzeSeedanceScript(
           ].join('\n'),
           { script, step1, retryStep2, retryStep3 }
         )
+        const retryStep4 = normalizeSequenceStep(rawRetryStep4)
 
         workflowResult = normalizeWorkflowResult({
           ...step1,
@@ -2169,6 +3086,7 @@ export async function analyzeSeedanceScript(
       const coverage = applyCueCoveragePatch(script, analysis)
       analysis = coverage.analysis
       workflowResult.coverage_audit = coverage.audit
+      }
     } catch (error) {
       if (error instanceof SeedanceStepJsonError) {
         await writeSeedanceRawStepFailureReport(projectId, script, {
@@ -2187,13 +3105,14 @@ export async function analyzeSeedanceScript(
   }
 
   const now = new Date().toISOString()
-  const cards = (analysis.cards ?? []).map((item, index) => {
+  const cards = (analysis.cards ?? []).map((rawItem, index) => {
+    const item = cleanGeneratedCardAssetNames(rawItem)
     const card: SeedanceCard = {
       id: `seedance_${nanoid(10)}`,
       index: index + 1,
       title: String(item.title ?? `视频片段 ${index + 1}`).trim() || `视频片段 ${index + 1}`,
       description: String(item.description ?? '').trim(),
-      prompt: cleanSeedanceVisiblePrompt(String(item.prompt ?? '').trim()),
+      prompt: normalizeSoundDesignSection(cleanSeedanceVisiblePrompt(String(item.prompt ?? '').trim())),
       duration: Math.min(15, Math.max(4, Math.round(Number(item.duration ?? 5)))),
       aspect_ratio: '16:9',
       resolution: '480p',
@@ -2210,7 +3129,11 @@ export async function analyzeSeedanceScript(
       created_at: now,
       updated_at: now,
     }
-    return { ...card, ...bindSeedanceCardAssets(card) }
+    const boundCard = { ...card, ...bindSeedanceCardAssets(card) }
+    return {
+      ...boundCard,
+      prompt: writeVisibleAssetReferencesToPrompt(boundCard.prompt, boundCard.asset_bindings),
+    }
   })
 
   return {
