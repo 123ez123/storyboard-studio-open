@@ -25,7 +25,7 @@
 
     <div v-else class="grid grid-cols-3 gap-2 max-h-[calc(100vh-12rem)] overflow-y-auto pr-1">
       <button
-        v-for="item in visibleFileCards"
+        v-for="item in pagedVisibleFileCards"
         :key="item.file.id"
         class="group relative overflow-hidden rounded-lg border bg-bg-base text-left transition-all"
         :class="canAssignFile(item.file)
@@ -39,7 +39,7 @@
       >
         <img
           v-if="item.file.public_url && canPreviewFile(item.file)"
-          :src="item.file.public_url"
+          :src="filePreviewUrl(item.file)"
           :alt="item.file.display_name"
           class="w-full h-full object-cover"
           loading="lazy"
@@ -58,6 +58,14 @@
         >
           <span class="px-2 py-1 rounded-full bg-white/10 text-[10px] text-white/90">投放</span>
         </div>
+      </button>
+      <button
+        v-if="visibleFileCards.length > visibleLimit"
+        type="button"
+        class="col-span-3 rounded-lg border border-line bg-bg-elevated px-3 py-2 text-xs text-ink-secondary transition-colors hover:border-brand-500/40 hover:text-brand-400"
+        @click="visibleLimit += PAGE_SIZE"
+      >
+        加载更多（{{ Math.min(PAGE_SIZE, visibleFileCards.length - visibleLimit) }}）
       </button>
     </div>
 
@@ -212,6 +220,8 @@ const emit = defineEmits<{
 
 const activeType = ref<AssetCatalogType>('character')
 const keyword = ref('')
+const PAGE_SIZE = 36
+const visibleLimit = ref(PAGE_SIZE)
 const uploadEntityId = ref('')
 const newEntityName = ref('')
 const uploadError = ref('')
@@ -245,12 +255,19 @@ const visibleFileCards = computed(() => (
   ))
 ))
 
+const pagedVisibleFileCards = computed(() => visibleFileCards.value.slice(0, visibleLimit.value))
+
 const assignableFiles = computed(() => props.catalogAssets.flatMap((entity) => entity.files).filter(canAssignFile))
 
 watch(activeType, () => {
   uploadEntityId.value = ''
   uploadError.value = ''
   uploadMessage.value = ''
+  visibleLimit.value = PAGE_SIZE
+})
+
+watch(keyword, () => {
+  visibleLimit.value = PAGE_SIZE
 })
 
 function typeLabel(type: AssetCatalogType) {
@@ -291,6 +308,10 @@ function canPreviewFile(file: AssetCatalogFile) {
 
 function canAssignFile(file: AssetCatalogFile) {
   return canPreviewFile(file) && Boolean(file.public_url)
+}
+
+function filePreviewUrl(file: AssetCatalogFile) {
+  return file.thumbnail_url || file.public_url || ''
 }
 
 function buildMaterial(fileId: string): MaterialSource {

@@ -481,7 +481,7 @@
                   <div class="mt-2 max-h-44 overflow-y-auto rounded-lg border border-line/70 bg-bg-elevated/35 p-2">
                     <div v-if="activeSlotGroup.assets.length" class="grid gap-2 sm:grid-cols-2">
                     <label
-                      v-for="asset in activeSlotGroup.assets"
+                      v-for="asset in visibleActiveSlotAssets"
                       :key="asset.file.id"
                       class="flex min-w-0 items-center gap-2 rounded border border-transparent px-1.5 py-1 text-xs text-ink-secondary transition-colors hover:border-line hover:bg-bg-panel"
                     >
@@ -493,8 +493,10 @@
                       />
                       <img
                         v-if="asset.file.file_type === 'image'"
-                        :src="asset.file.public_url"
+                        :src="assetFilePreviewUrl(asset.file)"
                         class="w-8 h-8 rounded object-cover border border-line"
+                        loading="lazy"
+                        decoding="async"
                         :alt="asset.entity.display_name"
                       />
                       <span
@@ -505,6 +507,14 @@
                       </span>
                       <span class="min-w-0 flex-1 truncate">@{{ asset.entity.display_name }}</span>
                     </label>
+                    <button
+                      v-if="activeSlotGroup.assets.length > slotVisibleLimit"
+                      type="button"
+                      class="sm:col-span-2 rounded border border-line bg-bg-panel px-2 py-1.5 text-xs text-ink-secondary hover:border-brand-500/40 hover:text-brand-400"
+                      @click="slotVisibleLimit += SLOT_PAGE_SIZE"
+                    >
+                      加载更多（{{ Math.min(SLOT_PAGE_SIZE, activeSlotGroup.assets.length - slotVisibleLimit) }}）
+                    </button>
                     </div>
                     <p v-else class="text-[11px] text-ink-muted">
                       {{ activeSlotGroup.emptyText }}
@@ -1022,6 +1032,13 @@ const slotAssetGroups = computed(() => [
   },
 ])
 const activeSlotGroup = computed(() => slotAssetGroups.value.find((group) => group.type === activeSlotType.value) ?? slotAssetGroups.value[0])
+const SLOT_PAGE_SIZE = 40
+const slotVisibleLimit = ref(SLOT_PAGE_SIZE)
+const visibleActiveSlotAssets = computed(() => activeSlotGroup.value.assets.slice(0, slotVisibleLimit.value))
+
+watch(activeSlotType, () => {
+  slotVisibleLimit.value = SLOT_PAGE_SIZE
+})
 const mentionOptions = computed(() => {
   const card = cards.value.find((item) => item.id === mentionState.cardId)
   if (!card) return []
@@ -1079,6 +1096,10 @@ function typeLabel(type: AssetCatalogEntity['type']) {
   if (type === 'reference') return '参考图'
   if (type === 'audio') return '声音'
   return '资产'
+}
+
+function assetFilePreviewUrl(file: AssetCatalogFile) {
+  return file.thumbnail_url || file.public_url || ''
 }
 
 function bindingFromSlotAsset(asset: SeedanceSlotAsset): SeedanceAssetBinding | null {

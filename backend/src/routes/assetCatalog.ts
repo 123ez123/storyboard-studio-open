@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fs from 'fs/promises'
 import path from 'path'
+import sharp from 'sharp'
 import { config } from '../config.js'
 import * as fsService from '../services/fileSystem.js'
 import { requireAuthUser } from '../services/authRequest.js'
@@ -16,7 +17,10 @@ import {
   getAssetEntity,
   listAssetEntities,
   replaceAssetFileContent,
+  updateAssetFileThumbnail,
   updateAssetEntity,
+  type AssetEntityDetail,
+  type AssetFile,
   type AssetCatalogType,
   type AssetFileType,
   type AssetVariantType,
@@ -107,6 +111,55 @@ function managedPublicUrl(entityType: AssetCatalogType, entityId: string, fileNa
   return `/managed-assets/${entityType}/${entityId}/${fileName}`
 }
 
+function managedThumbnailPublicUrl(entityType: AssetCatalogType, entityId: string, fileName: string) {
+  return `/managed-assets/_thumbs/${entityType}/${entityId}/${fileName}`
+}
+
+function canCreateThumbnail(fileType: AssetFileType) {
+  return fileType === 'image' || fileType === 'reference'
+}
+
+async function createManagedThumbnail(input: {
+  buffer: Buffer
+  entityType: AssetCatalogType
+  entityId: string
+  fileId: string
+}) {
+  const fileName = `${input.fileId}.webp`
+  const targetDir = path.join(managedAssetDir(), '_thumbs', input.entityType, input.entityId)
+  await fs.mkdir(targetDir, { recursive: true })
+  const targetPath = path.join(targetDir, fileName)
+  await sharp(input.buffer)
+    .rotate()
+    .resize({ width: 360, height: 360, fit: 'cover', withoutEnlargement: true })
+    .webp({ quality: 76 })
+    .toFile(targetPath)
+  return managedThumbnailPublicUrl(input.entityType, input.entityId, fileName)
+}
+
+async function ensureAssetFileThumbnail(entity: AssetEntityDetail, file: AssetFile) {
+  if (!file.public_url || !canCreateThumbnail(file.file_type)) return file
+  if (file.thumbnail_url) return file
+  try {
+    const buffer = await fs.readFile(file.file_path)
+    const thumbnailUrl = await createManagedThumbnail({
+      buffer,
+      entityType: entity.type,
+      entityId: entity.id,
+      fileId: file.id,
+    })
+    updateAssetFileThumbnail(file.id, thumbnailUrl)
+    return { ...file, thumbnail_url: thumbnailUrl }
+  } catch {
+    return file
+  }
+}
+
+async function withAssetThumbnails(entity: AssetEntityDetail) {
+  const files = await Promise.all(entity.files.map((file) => ensureAssetFileThumbnail(entity, file)))
+  return { ...entity, files }
+}
+
 async function removeManagedFileIfSafe(filePath: string | undefined, nextFilePath: string) {
   if (!filePath) return
   const root = path.resolve(managedAssetDir())
@@ -135,14 +188,30 @@ async function copyLegacyRefToManaged(ref: RefAsset, entityId: string, entityTyp
 }
 
 export async function assetCatalogRoutes(fastify: FastifyInstance) {
-  fastify.get<{ Querystring: { type?: string; q?: string } }>('/asset-catalog/entities', async (request, reply) => {
+  fastify.get<{ Querystring: { type?: string; q?: string; summary?: string; limit?: string; offset?: string } }>('/asset-catalog/entities', async (request, reply) => {
     const user = requireAuthUser(request, reply)
     if (!user) return reply
     const type = request.query.type ? normalizeAssetType(request.query.type) : undefined
     if (request.query.type && !type) {
       return reply.code(400).send({ error: 'INVALID_ASSET_TYPE', message: '资产类型不正确' })
     }
-    return { entities: listAssetEntities({ type: type ?? undefined, q: request.query.q }) }
+    const summary = request.query.summary === '1' || request.query.summary === 'true'
+    const entities = listAssetEntities({
+      type: type ?? undefined,
+      q: request.query.q,
+      includeFiles: !summary,
+      limit: request.query.limit ? Number(request.query.limit) : undefined,
+      offset: request.query.offset ? Number(request.query.offset) : undefined,
+    })
+    return { entities: summary ? entities : await Promise.all(entities.map(withAssetThumbnails)) }
+  })
+
+  fastify.get<{ Params: { id: string } }>('/asset-catalog/entities/:id', async (request, reply) => {
+    const user = requireAuthUser(request, reply)
+    if (!user) return reply
+    const entity = getAssetEntity(request.params.id)
+    if (!entity) return reply.code(404).send({ error: 'ASSET_NOT_FOUND', message: '资产不存在' })
+    return { entity: await withAssetThumbnails(entity) }
   })
 
   fastify.post<{
@@ -332,12 +401,17 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
     await fs.writeFile(filePath, fileBuffer)
 
     const relativeUrl = managedPublicUrl(entity.type, entity.id, fileName)
+    const fileType = normalizeFileType(fields.file_type)
+    const thumbnailUrl = canCreateThumbnail(fileType)
+      ? await createManagedThumbnail({ buffer: fileBuffer, entityType: entity.type, entityId: entity.id, fileId }).catch(() => undefined)
+      : undefined
     const file = createAssetFileRecord({
       entity_id: entity.id,
       variant_id: fields.variant_id?.trim() || undefined,
-      file_type: normalizeFileType(fields.file_type),
+      file_type: fileType,
       file_path: filePath,
       public_url: relativeUrl,
+      thumbnail_url: thumbnailUrl,
       original_name: originalName,
       display_name: fields.display_name,
       note: fields.note,
@@ -395,12 +469,19 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
     await fs.mkdir(targetDir, { recursive: true })
     const filePath = path.join(targetDir, fileName)
     await fs.writeFile(filePath, fileBuffer)
+    const thumbnailUrl = await createManagedThumbnail({
+      buffer: fileBuffer,
+      entityType: entity.type,
+      entityId: entity.id,
+      fileId: existing.id,
+    }).catch(() => existing.thumbnail_url)
 
     const file = replaceAssetFileContent({
       id: existing.id,
       file_type: 'image',
       file_path: filePath,
       public_url: managedPublicUrl(entity.type, entity.id, fileName),
+      thumbnail_url: thumbnailUrl,
       original_name: originalName,
       uploaded_by: user.id,
     })
@@ -449,11 +530,20 @@ export async function assetCatalogRoutes(fastify: FastifyInstance) {
         })
 
         const copied = await copyLegacyRefToManaged(ref, entity.id, entity.type)
+        const fileType = inferFileType(ref.filename)
+        const fileId = `legacy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+        const thumbnailUrl = canCreateThumbnail(fileType)
+          ? await fs.readFile(copied.filePath)
+            .then((buffer) => createManagedThumbnail({ buffer, entityType: entity.type, entityId: entity.id, fileId }))
+            .catch(() => undefined)
+          : undefined
         createAssetFileRecord({
+          id: fileId,
           entity_id: entity.id,
-          file_type: inferFileType(ref.filename),
+          file_type: fileType,
           file_path: copied.filePath,
           public_url: copied.publicUrl,
+          thumbnail_url: thumbnailUrl,
           original_name: ref.name || ref.filename,
           display_name: cleanDisplayName(ref.name, ref.filename),
           note: `由旧项目资产库迁移。legacy_ref:${ref.id}`,

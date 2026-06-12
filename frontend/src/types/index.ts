@@ -118,6 +118,7 @@ export interface AssetCatalogFile {
   file_type: AssetFileType
   file_path: string
   public_url?: string
+  thumbnail_url?: string
   original_name: string
   display_name: string
   version: number

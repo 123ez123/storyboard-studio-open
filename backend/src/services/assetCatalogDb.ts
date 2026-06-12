@@ -49,6 +49,7 @@ export interface AssetFile {
   file_type: AssetFileType
   file_path: string
   public_url?: string
+  thumbnail_url?: string
   original_name: string
   display_name: string
   version: number
@@ -154,6 +155,7 @@ function migrateAssetCatalog(database: Database.Database) {
       file_type TEXT NOT NULL DEFAULT 'image',
       file_path TEXT NOT NULL,
       public_url TEXT,
+      thumbnail_url TEXT,
       original_name TEXT NOT NULL,
       display_name TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1,
@@ -171,6 +173,11 @@ function migrateAssetCatalog(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_asset_files_entity ON asset_files(entity_id);
     CREATE INDEX IF NOT EXISTS idx_asset_files_variant ON asset_files(variant_id);
   `)
+
+  const fileColumns = database.prepare("PRAGMA table_info(asset_files)").all() as Array<{ name: string }>
+  if (!fileColumns.some((column) => column.name === 'thumbnail_url')) {
+    database.exec('ALTER TABLE asset_files ADD COLUMN thumbnail_url TEXT')
+  }
 
   const entitiesSchema = database
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'asset_entities'")
@@ -204,8 +211,9 @@ function migrateAssetCatalog(database: Database.Database) {
 
 }
 
-function hydrateEntities(rows: AssetEntityRow[]): AssetEntityDetail[] {
+function hydrateEntities(rows: AssetEntityRow[], options: { includeFiles?: boolean } = {}): AssetEntityDetail[] {
   if (rows.length === 0) return []
+  const includeFiles = options.includeFiles !== false
   const ids = rows.map((row) => row.id)
   const placeholders = ids.map(() => '?').join(',')
   const aliases = db()
@@ -214,19 +222,28 @@ function hydrateEntities(rows: AssetEntityRow[]): AssetEntityDetail[] {
   const variants = db()
     .prepare(`SELECT * FROM asset_variants WHERE entity_id IN (${placeholders}) ORDER BY is_default DESC, created_at ASC`)
     .all(...ids) as AssetVariantRow[]
-  const files = db()
-    .prepare(`SELECT * FROM asset_files WHERE entity_id IN (${placeholders}) ORDER BY uploaded_at DESC`)
-    .all(...ids) as AssetFileRow[]
+  const files = includeFiles
+    ? db()
+      .prepare(`SELECT * FROM asset_files WHERE entity_id IN (${placeholders}) ORDER BY uploaded_at DESC`)
+      .all(...ids) as AssetFileRow[]
+    : []
 
   return rows.map((row) => ({
     ...toEntity(row),
     aliases: aliases.filter((item) => item.entity_id === row.id),
     variants: variants.filter((item) => item.entity_id === row.id).map(toVariant),
-    files: files.filter((item) => item.entity_id === row.id),
+    files: includeFiles ? files.filter((item) => item.entity_id === row.id) : [],
   }))
 }
 
-export function listAssetEntities(input: { type?: AssetCatalogType; q?: string; includeArchived?: boolean } = {}) {
+export function listAssetEntities(input: {
+  type?: AssetCatalogType
+  q?: string
+  includeArchived?: boolean
+  includeFiles?: boolean
+  limit?: number
+  offset?: number
+} = {}) {
   const conditions = input.includeArchived ? ['1 = 1'] : ['archived = 0']
   const params: unknown[] = []
   if (input.type) {
@@ -242,10 +259,13 @@ export function listAssetEntities(input: { type?: AssetCatalogType; q?: string; 
     const keyword = `%${input.q.trim()}%`
     params.push(keyword, keyword, keyword)
   }
+  const limit = Number.isFinite(input.limit) ? Math.max(1, Math.min(500, Math.round(Number(input.limit)))) : undefined
+  const offset = Number.isFinite(input.offset) ? Math.max(0, Math.round(Number(input.offset))) : undefined
+  const pageSql = limit ? ` LIMIT ${limit} OFFSET ${offset ?? 0}` : ''
   const rows = db()
-    .prepare(`SELECT * FROM asset_entities WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC`)
+    .prepare(`SELECT * FROM asset_entities WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC${pageSql}`)
     .all(...params) as AssetEntityRow[]
-  return hydrateEntities(rows)
+  return hydrateEntities(rows, { includeFiles: input.includeFiles })
 }
 
 export function getAssetEntity(entityId: string) {
@@ -374,11 +394,13 @@ export function createAssetVariant(input: {
 }
 
 export function createAssetFileRecord(input: {
+  id?: string
   entity_id: string
   variant_id?: string
   file_type: AssetFileType
   file_path: string
   public_url?: string
+  thumbnail_url?: string
   original_name: string
   display_name?: string
   note?: string
@@ -389,13 +411,14 @@ export function createAssetFileRecord(input: {
     .prepare("SELECT MAX(version) AS version FROM asset_files WHERE entity_id = ? AND COALESCE(variant_id, '') = COALESCE(?, '')")
     .get(input.entity_id, input.variant_id ?? '') as { version?: number | null }).version ?? 0) + 1
   const row: AssetFile = {
-    id: `file_${nanoid(12)}`,
+    id: input.id ?? `file_${nanoid(12)}`,
     entity_id: input.entity_id,
     variant_id: input.variant_id,
     file_type: input.file_type,
-    file_path: input.file_path,
-    public_url: input.public_url,
-    original_name: input.original_name,
+      file_path: input.file_path,
+      public_url: input.public_url,
+      thumbnail_url: input.thumbnail_url,
+      original_name: input.original_name,
     display_name: input.display_name?.trim() || input.original_name,
     version,
     // 美术上传的是可直接用于生产的最终素材，所以新文件默认进入可用状态。
@@ -405,9 +428,9 @@ export function createAssetFileRecord(input: {
     note: input.note?.trim() ?? '',
   }
   db().prepare(`
-    INSERT INTO asset_files (id, entity_id, variant_id, file_type, file_path, public_url, original_name, display_name, version, status, uploaded_by, uploaded_at, note)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(row.id, row.entity_id, row.variant_id, row.file_type, row.file_path, row.public_url, row.original_name, row.display_name, row.version, row.status, row.uploaded_by, row.uploaded_at, row.note)
+    INSERT INTO asset_files (id, entity_id, variant_id, file_type, file_path, public_url, thumbnail_url, original_name, display_name, version, status, uploaded_by, uploaded_at, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(row.id, row.entity_id, row.variant_id, row.file_type, row.file_path, row.public_url, row.thumbnail_url, row.original_name, row.display_name, row.version, row.status, row.uploaded_by, row.uploaded_at, row.note)
   db().prepare('UPDATE asset_entities SET updated_at = ? WHERE id = ?').run(timestamp, row.entity_id)
   return row
 }
@@ -417,6 +440,7 @@ export function replaceAssetFileContent(input: {
   file_type: AssetFileType
   file_path: string
   public_url?: string
+  thumbnail_url?: string
   original_name: string
   uploaded_by?: string
 }) {
@@ -428,6 +452,7 @@ export function replaceAssetFileContent(input: {
     file_type: input.file_type,
     file_path: input.file_path,
     public_url: input.public_url,
+    thumbnail_url: input.thumbnail_url,
     original_name: input.original_name,
     // 中文说明：替换图片只换文件内容，不改资产文件显示名，避免用户重新录入模卡名称。
     version: existing.version + 1,
@@ -437,9 +462,13 @@ export function replaceAssetFileContent(input: {
   }
   db().prepare(`
     UPDATE asset_files
-    SET file_type = ?, file_path = ?, public_url = ?, original_name = ?, version = ?, status = ?, uploaded_by = ?, uploaded_at = ?
+    SET file_type = ?, file_path = ?, public_url = ?, thumbnail_url = ?, original_name = ?, version = ?, status = ?, uploaded_by = ?, uploaded_at = ?
     WHERE id = ?
-  `).run(row.file_type, row.file_path, row.public_url, row.original_name, row.version, row.status, row.uploaded_by, row.uploaded_at, row.id)
+  `).run(row.file_type, row.file_path, row.public_url, row.thumbnail_url, row.original_name, row.version, row.status, row.uploaded_by, row.uploaded_at, row.id)
   db().prepare('UPDATE asset_entities SET updated_at = ? WHERE id = ?').run(timestamp, row.entity_id)
   return row
+}
+
+export function updateAssetFileThumbnail(fileId: string, thumbnailUrl: string) {
+  db().prepare('UPDATE asset_files SET thumbnail_url = ? WHERE id = ?').run(thumbnailUrl, fileId)
 }

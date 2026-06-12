@@ -10,8 +10,11 @@ import type {
 } from '@/types'
 
 export const assetCatalogApi = {
-  listEntities: (params?: { type?: AssetCatalogType; q?: string }) =>
+  listEntities: (params?: { type?: AssetCatalogType; q?: string; summary?: boolean; limit?: number; offset?: number }) =>
     client.get<{ entities: AssetCatalogEntity[] }>('/asset-catalog/entities', { params }).then((res) => res.data.entities),
+
+  getEntity: (id: string) =>
+    client.get<{ entity: AssetCatalogEntity }>(`/asset-catalog/entities/${id}`).then((res) => res.data.entity),
 
   createEntity: (data: { type: AssetCatalogType; display_name: string; description?: string }) =>
     client.post<{ entity: AssetCatalogEntity }>('/asset-catalog/entities', data).then((res) => res.data.entity),

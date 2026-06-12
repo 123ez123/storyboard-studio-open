@@ -154,7 +154,7 @@
                   @keydown.enter.prevent="openFilePreview(file)"
                 >
                   <div v-if="file.public_url && file.file_type === 'image'" class="h-full w-full bg-bg-panel">
-                    <img :src="file.public_url" class="w-full h-full object-cover" :alt="file.display_name" />
+                    <img :src="fileThumbnailUrl(file)" class="w-full h-full object-cover" :alt="file.display_name" loading="lazy" decoding="async" />
                   </div>
                   <div v-else-if="file.public_url && file.file_type === 'audio'" class="flex h-full w-full flex-col items-center justify-center gap-2 bg-bg-panel p-3">
                     <span class="flex h-12 w-12 items-center justify-center rounded-full border border-brand-500/30 bg-brand-50 text-sm text-brand-400">声音</span>
@@ -451,6 +451,7 @@ const variantTypes: { value: AssetVariantType; label: string }[] = [
 ]
 
 const entities = ref<AssetCatalogEntity[]>([])
+const selectedEntityDetail = ref<AssetCatalogEntity | null>(null)
 const selectedEntityId = ref('')
 const selectedType = ref<AssetCatalogType>('character')
 const keyword = ref('')
@@ -499,18 +500,28 @@ const uploadForm = reactive({
   note: '',
 })
 
-const selectedEntity = computed(() => entities.value.find((entity) => entity.id === selectedEntityId.value) ?? entities.value[0] ?? null)
+const selectedEntity = computed(() => {
+  if (selectedEntityDetail.value?.id === selectedEntityId.value) return selectedEntityDetail.value
+  return entities.value.find((entity) => entity.id === selectedEntityId.value) ?? entities.value[0] ?? null
+})
 const selectedDescriptionParts = computed(() => splitSeedanceReferenceRule(selectedEntity.value?.description ?? ''))
 const selectedBaseDescription = computed(() => selectedDescriptionParts.value.description)
 const selectedSeedanceRule = computed(() => selectedDescriptionParts.value.seedance_reference_rule)
 
 watch(selectedType, async () => {
   selectedEntityId.value = ''
+  selectedEntityDetail.value = null
   await loadEntities()
 })
 
 watch(selectedEntity, (entity) => {
   if (entity && selectedEntityId.value !== entity.id) selectedEntityId.value = entity.id
+})
+
+watch(selectedEntityId, async (entityId) => {
+  selectedEntityDetail.value = null
+  if (!entityId) return
+  await loadSelectedEntity(entityId)
 })
 
 function splitSeedanceReferenceRule(value: string) {
@@ -544,13 +555,24 @@ function typeCount(type: AssetCatalogType) {
 async function loadEntities() {
   loading.value = true
   try {
-    entities.value = await assetCatalogApi.listEntities({ type: selectedType.value, q: keyword.value.trim() || undefined })
+    entities.value = await assetCatalogApi.listEntities({
+      type: selectedType.value,
+      q: keyword.value.trim() || undefined,
+      summary: true,
+    })
     if (!entities.value.some((entity) => entity.id === selectedEntityId.value)) {
       selectedEntityId.value = entities.value[0]?.id ?? ''
+    } else if (selectedEntityId.value) {
+      await loadSelectedEntity(selectedEntityId.value)
     }
   } finally {
     loading.value = false
   }
+}
+
+async function loadSelectedEntity(entityId = selectedEntityId.value) {
+  if (!entityId) return
+  selectedEntityDetail.value = await assetCatalogApi.getEntity(entityId)
 }
 
 async function migrateLegacyReferences() {
@@ -619,6 +641,7 @@ async function saveEntity() {
     selectedType.value = saved.type
     await loadEntities()
     selectedEntityId.value = saved.id
+    await loadSelectedEntity(saved.id)
     closeEntityDialog()
   } catch (err) {
     dialogError.value = err instanceof Error ? err.message : '保存失败'
@@ -662,6 +685,7 @@ async function saveAlias() {
     await assetCatalogApi.createAlias(selectedEntity.value.id, aliasForm.alias.trim())
     aliasDialogOpen.value = false
     await loadEntities()
+    await loadSelectedEntity()
   } catch (err) {
     dialogError.value = err instanceof Error ? err.message : '新增别名失败'
   } finally {
@@ -695,6 +719,7 @@ async function saveVariant() {
     })
     variantDialogOpen.value = false
     await loadEntities()
+    await loadSelectedEntity()
   } catch (err) {
     dialogError.value = err instanceof Error ? err.message : '保存变体失败'
   } finally {
@@ -723,6 +748,10 @@ function openFilePreview(file: AssetCatalogEntity['files'][number]) {
   previewFile.value = file
 }
 
+function fileThumbnailUrl(file: AssetCatalogEntity['files'][number]) {
+  return file.thumbnail_url || file.public_url || ''
+}
+
 function openReplaceFile(file: AssetCatalogEntity['files'][number]) {
   if (file.file_type !== 'image' && file.file_type !== 'reference') return
   replaceFileTarget.value = file
@@ -744,6 +773,7 @@ async function handleReplaceFileChange(event: Event) {
     await assetCatalogApi.replaceFile(targetFile.id, file)
     if (previewFile.value?.id === targetFile.id) previewFile.value = null
     await loadEntities()
+    await loadSelectedEntity()
   } catch (err) {
     fileUploadError.value = err instanceof Error ? err.message : '替换图片失败'
   } finally {
@@ -779,6 +809,7 @@ async function handleFileDrop(event: DragEvent) {
       })
     }
     await loadEntities()
+    await loadSelectedEntity()
   } catch (err) {
     fileUploadError.value = err instanceof Error ? err.message : '拖拽上传失败'
   } finally {
@@ -804,6 +835,7 @@ async function uploadFile() {
     })
     uploadDialogOpen.value = false
     await loadEntities()
+    await loadSelectedEntity()
   } catch (err) {
     dialogError.value = err instanceof Error ? err.message : '上传失败'
   } finally {
