@@ -358,6 +358,13 @@
                     </div>
                   </aside>
                   <div class="min-h-0 overflow-y-auto p-4 space-y-3" @wheel.stop>
+              <div
+                v-if="card.quality_warnings?.length"
+                class="rounded-lg border border-warning/35 bg-warning-bg px-3 py-2 text-xs leading-5 text-warning"
+              >
+                <div class="font-medium">需要检查</div>
+                <div v-for="warning in card.quality_warnings" :key="warning">{{ warning }}</div>
+              </div>
               <div class="grid grid-cols-[1fr_5rem_5.5rem] gap-2">
                 <input v-model="card.title" class="input text-sm" placeholder="标题" @input="scheduleAutoSave(card)" />
                 <input v-model.number="card.duration" type="number" min="4" max="15" class="input text-sm" @input="scheduleAutoSave(card)" />
@@ -446,6 +453,16 @@
                     @图片{{ index + 1 }} = {{ binding.name }}
                   </button>
                   <button
+                    v-for="(binding, index) in visualAssetBindings(card)"
+                    :key="`crop-map-${binding.file_id}`"
+                    type="button"
+                    class="rounded-full border border-brand-500/20 bg-bg-panel px-2 py-1 text-xs text-ink-secondary hover:border-brand-500/40 hover:text-brand-400"
+                    :title="`裁切 ${binding.name}`"
+                    @click="openAssetBindingCropper(card, binding)"
+                  >
+                    裁切@图片{{ index + 1 }}
+                  </button>
+                  <button
                     v-for="(reference, index) in card.continuity_references"
                     :key="`continuity-map-${reference.id}`"
                     type="button"
@@ -456,16 +473,28 @@
                   >
                     {{ continuityAlias(reference.mode, index) }} = {{ continuityReferenceSourceLabel(card, reference.id) }}
                   </button>
-                  <button
+                  <span
                     v-for="reference in card.local_references"
                     :key="`local-map-${reference.id}`"
-                    type="button"
-                    class="rounded-full border border-brand-500/20 bg-brand-50 px-2 py-1 text-xs text-brand-300"
-                    :title="`查看 ${reference.name}`"
-                    @click="openLocalReferencePreview(reference.public_url, reference.name)"
+                    class="inline-flex overflow-hidden rounded-full border border-brand-500/20 bg-brand-50 text-xs text-brand-300"
                   >
-                    @{{ reference.name }} = {{ reference.original_name || '本卡图片' }}
-                  </button>
+                    <button
+                      type="button"
+                      class="px-2 py-1 hover:bg-brand-500/10"
+                      :title="`查看 ${reference.name}`"
+                      @click="openLocalReferencePreview(reference.public_url, reference.name)"
+                    >
+                      @{{ reference.name }} = {{ reference.original_name || '本卡图片' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="border-l border-brand-500/20 px-2 py-1 text-danger hover:bg-danger-bg"
+                      title="删除这张本卡图片"
+                      @click="removeLocalReference(card, reference.id)"
+                    >
+                      删除
+                    </button>
+                  </span>
                   <span v-if="!visualAssetBindings(card).length && !card.continuity_references.length && !card.local_references?.length" class="text-xs text-ink-muted">在提示词里输入 @ 选择资产图或已引用参考帧，系统会自动插入对应编号。</span>
                 </div>
               </div>
@@ -508,7 +537,7 @@
                         @change="toggleAsset(card, asset.file.id)"
                       />
                       <img
-                        v-if="asset.file.file_type === 'image'"
+                        v-if="asset.file.file_type === 'image' || asset.file.file_type === 'reference'"
                         :src="assetFilePreviewUrl(asset.file)"
                         class="w-8 h-8 rounded object-cover border border-line"
                         loading="lazy"
@@ -522,6 +551,15 @@
                         声音
                       </span>
                       <span class="min-w-0 flex-1 truncate">@{{ asset.entity.display_name }}</span>
+                      <button
+                        v-if="asset.file.file_type === 'image' || asset.file.file_type === 'reference'"
+                        type="button"
+                        class="rounded border border-line bg-bg-panel px-2 py-1 text-[11px] text-ink-secondary hover:border-brand-500/40 hover:text-brand-400"
+                        title="裁切出当前卡片专用参考图，不修改原资产"
+                        @click.prevent.stop="openAssetCropper(card, asset)"
+                      >
+                        裁切
+                      </button>
                     </label>
                     <button
                       v-if="activeSlotGroup.assets.length > slotVisibleLimit"
@@ -740,6 +778,82 @@
       :title="previewModal.title"
       @close="previewModal.url = ''"
     />
+    <Teleport to="body">
+      <div
+        v-if="cropModal.open"
+        class="fixed inset-0 z-[168] bg-black/82 p-5 backdrop-blur-sm"
+        @click.self="closeAssetCropper"
+      >
+        <div class="mx-auto flex h-full max-w-[min(96vw,1280px)] flex-col rounded-2xl border border-line bg-bg-panel shadow-2xl">
+          <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <div class="min-w-0">
+              <p class="truncate text-sm font-medium text-ink-primary">裁切当前卡片资产图</p>
+              <p class="text-xs text-ink-muted">只生成本卡片专用参考图，不修改资产库原图。</p>
+            </div>
+            <button
+              class="flex h-9 w-9 items-center justify-center rounded-lg border border-line text-ink-muted transition-colors hover:border-brand-500/40 hover:text-brand-400"
+              title="关闭"
+              @click="closeAssetCropper"
+            >
+              <svg class="h-4.5 w-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+            <div class="flex min-h-0 items-center justify-center overflow-auto rounded-xl border border-line bg-black/80 p-4">
+              <div class="relative inline-block max-h-full max-w-full select-none">
+                <img
+                  ref="cropImageRef"
+                  :src="cropModal.url"
+                  :alt="cropModal.assetName"
+                  class="block max-h-[calc(100vh-13rem)] max-w-full rounded-lg object-contain"
+                  draggable="false"
+                  @load="ensureDefaultCrop"
+                  @pointerdown.prevent="startCropDrag"
+                />
+                <div class="pointer-events-none absolute inset-0 rounded-lg ring-1 ring-white/20" />
+                <div
+                  v-if="cropModal.crop.width > 0 && cropModal.crop.height > 0"
+                  class="pointer-events-none absolute border-2 border-brand-400 bg-brand-500/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+                  :style="cropBoxStyle"
+                />
+              </div>
+            </div>
+
+            <aside class="flex min-h-0 flex-col rounded-xl border border-line bg-bg-elevated/50 p-3">
+              <div class="min-w-0">
+                <p class="truncate text-sm font-medium text-ink-primary">{{ cropModal.assetName }}</p>
+                <p class="mt-1 text-xs leading-5 text-ink-muted">在左侧图片上拖拽矩形区域，保存后会出现在“本卡手动图片”里，提示词输入 @ 即可选择。</p>
+              </div>
+              <label class="mt-4 block text-xs text-ink-secondary">
+                本卡图片名称
+                <input
+                  v-model="cropModal.name"
+                  class="input mt-1 h-9 text-sm"
+                  placeholder="例如：角色正视图"
+                />
+              </label>
+              <div class="mt-4 rounded-lg border border-line bg-bg-panel px-3 py-2 text-xs text-ink-muted">
+                当前裁切：{{ cropPercentLabel }}
+              </div>
+              <div class="mt-auto flex flex-wrap gap-2 pt-4">
+                <button class="btn-secondary flex-1 text-sm" type="button" @click="resetCropSelection">重置</button>
+                <button
+                  class="btn-primary flex-1 text-sm"
+                  type="button"
+                  :disabled="cropModal.saving || !canSaveCrop"
+                  @click="saveAssetCrop"
+                >
+                  {{ cropModal.saving ? '保存中...' : '保存裁切图' }}
+                </button>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </Teleport>
     <Teleport to="body">
       <div
         v-if="promptFullscreenCard"
@@ -961,6 +1075,7 @@ const activeViewerCardId = ref('')
 const promptFullscreenCardId = ref('')
 const activeSlotType = ref<SeedanceSlotType>('character')
 const localReferenceUploadingByCard = reactive<Record<string, boolean>>({})
+const cropImageRef = ref<HTMLImageElement | null>(null)
 const promptInputRefs = new Map<string, HTMLTextAreaElement>()
 const cardVideoRefs = new Map<string, HTMLVideoElement>()
 const brokenVideoKeys = ref(new Set<string>())
@@ -1022,6 +1137,17 @@ const canViewerPrev = computed(() => activeViewerIndex.value > 0)
 const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < viewableCards.value.length - 1)
 const promptFullscreenCard = computed(() => cards.value.find((card) => card.id === promptFullscreenCardId.value) ?? null)
 const promptFullscreenPreview = computed(() => promptFullscreenCard.value ? latestPreview(promptFullscreenCard.value) : undefined)
+const cropBoxStyle = computed(() => ({
+  left: `${cropModal.crop.x * 100}%`,
+  top: `${cropModal.crop.y * 100}%`,
+  width: `${cropModal.crop.width * 100}%`,
+  height: `${cropModal.crop.height * 100}%`,
+}))
+const canSaveCrop = computed(() => cropModal.crop.width >= 0.02 && cropModal.crop.height >= 0.02)
+const cropPercentLabel = computed(() => {
+  if (!canSaveCrop.value) return '请拖拽选择区域'
+  return `${Math.round(cropModal.crop.width * 100)}% x ${Math.round(cropModal.crop.height * 100)}%`
+})
 const extractDisabledReason = computed(() => {
   if (loading.value || extracting.value) return ''
   if (!currentProject.value) return ''
@@ -1030,6 +1156,7 @@ const extractDisabledReason = computed(() => {
 })
 type SeedanceSlotType = 'character' | 'scene' | 'prop' | 'reference' | 'audio'
 type SeedanceSlotAsset = { entity: AssetCatalogEntity; file: AssetCatalogFile }
+type CropRect = { x: number; y: number; width: number; height: number }
 type MentionOption = {
   id: string
   kind: 'asset' | 'continuity' | 'local'
@@ -1040,6 +1167,18 @@ type MentionOption = {
   file?: AssetCatalogFile
   entity?: AssetCatalogEntity
 }
+
+const cropModal = reactive({
+  open: false,
+  cardId: '',
+  fileId: '',
+  assetName: '',
+  url: '',
+  name: '',
+  saving: false,
+  crop: { x: 0.05, y: 0.05, width: 0.45, height: 0.9 } as CropRect,
+  dragStart: null as null | { x: number; y: number },
+})
 
 const imageAssets = computed<SeedanceSlotAsset[]>(() => catalog.value
   .filter((entity) => ['character', 'scene', 'prop', 'reference'].includes(entity.type))
@@ -1167,6 +1306,98 @@ function typeLabel(type: AssetCatalogEntity['type']) {
 
 function assetFilePreviewUrl(file: AssetCatalogFile) {
   return file.thumbnail_url || file.public_url || ''
+}
+
+function clampPercent(value: number) {
+  return Math.min(1, Math.max(0, value))
+}
+
+function normalizeCropFromPoints(start: { x: number; y: number }, end: { x: number; y: number }): CropRect {
+  const left = clampPercent(Math.min(start.x, end.x))
+  const top = clampPercent(Math.min(start.y, end.y))
+  const right = clampPercent(Math.max(start.x, end.x))
+  const bottom = clampPercent(Math.max(start.y, end.y))
+  return {
+    x: left,
+    y: top,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
+  }
+}
+
+function pointerPercent(event: PointerEvent) {
+  const image = cropImageRef.value
+  if (!image) return null
+  const rect = image.getBoundingClientRect()
+  if (!rect.width || !rect.height) return null
+  return {
+    x: clampPercent((event.clientX - rect.left) / rect.width),
+    y: clampPercent((event.clientY - rect.top) / rect.height),
+  }
+}
+
+function resetCropSelection() {
+  cropModal.crop = { x: 0.05, y: 0.05, width: 0.45, height: 0.9 }
+}
+
+function ensureDefaultCrop() {
+  if (!canSaveCrop.value) resetCropSelection()
+}
+
+function stopCropDrag() {
+  cropModal.dragStart = null
+  window.removeEventListener('pointermove', moveCropDrag)
+  window.removeEventListener('pointerup', stopCropDrag)
+}
+
+function moveCropDrag(event: PointerEvent) {
+  if (!cropModal.dragStart) return
+  const current = pointerPercent(event)
+  if (!current) return
+  cropModal.crop = normalizeCropFromPoints(cropModal.dragStart, current)
+}
+
+function startCropDrag(event: PointerEvent) {
+  const point = pointerPercent(event)
+  if (!point) return
+  cropModal.dragStart = point
+  cropModal.crop = { x: point.x, y: point.y, width: 0, height: 0 }
+  window.addEventListener('pointermove', moveCropDrag)
+  window.addEventListener('pointerup', stopCropDrag)
+}
+
+function openAssetCropper(card: SeedanceCard, asset: SeedanceSlotAsset) {
+  const url = asset.file.public_url || ''
+  if (!url) {
+    error.value = '该资产图没有可用原图地址，不能裁切。'
+    return
+  }
+  cropModal.open = true
+  cropModal.cardId = card.id
+  cropModal.fileId = asset.file.id
+  cropModal.assetName = asset.entity.display_name
+  cropModal.url = url
+  cropModal.name = `${asset.entity.display_name}_正视图`
+  cropModal.saving = false
+  resetCropSelection()
+  mentionState.open = false
+}
+
+function openAssetBindingCropper(card: SeedanceCard, binding: SeedanceAssetBinding) {
+  const asset = imageAssets.value.find((candidate) => candidate.file.id === binding.file_id)
+  if (!asset) {
+    error.value = '没有找到这张已绑定资产图，可能资产库已更新，请刷新后再试。'
+    return
+  }
+  openAssetCropper(card, asset)
+}
+
+function closeAssetCropper() {
+  stopCropDrag()
+  cropModal.open = false
+  cropModal.cardId = ''
+  cropModal.fileId = ''
+  cropModal.url = ''
 }
 
 function bindingFromSlotAsset(asset: SeedanceSlotAsset): SeedanceAssetBinding | null {
@@ -2101,10 +2332,17 @@ async function generatePreviewBatch() {
 }
 
 async function generateVideo(card: SeedanceCard) {
-  await saveCard(card)
-  const task = await seedanceApi.generateVideo(projectId.value, card.id)
-  trackedTasks.value.set(task.taskId, card.id)
-  replaceCard({ ...card, status: 'video_generating', task_id: task.taskId })
+  error.value = ''
+  message.value = ''
+  try {
+    await saveCard(card)
+    if (autoSaveStatusByCard[card.id] === 'error') return
+    const task = await seedanceApi.generateVideo(projectId.value, card.id)
+    trackedTasks.value.set(task.taskId, card.id)
+    replaceCard({ ...card, status: 'video_generating', task_id: task.taskId })
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '提交视频生成任务失败'
+  }
 }
 
 async function downloadEditingPackage() {
@@ -2174,7 +2412,33 @@ async function uploadLocalReference(card: SeedanceCard, file: File) {
   }
 }
 
+async function saveAssetCrop() {
+  if (!cropModal.cardId || !cropModal.fileId || !canSaveCrop.value) return
+  cropModal.saving = true
+  error.value = ''
+  message.value = ''
+  try {
+    const updated = await seedanceApi.cropAssetReference(projectId.value, cropModal.cardId, {
+      file_id: cropModal.fileId,
+      name: cropModal.name,
+      crop: { ...cropModal.crop },
+    })
+    replaceCard(updated)
+    const latest = updated.local_references.at(-1)
+    message.value = `已保存裁切图${latest?.name ? ` @${latest.name}` : ''}，提示词里输入 @ 可以选择它。`
+    closeAssetCropper()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '保存裁切图失败'
+  } finally {
+    cropModal.saving = false
+  }
+}
+
 async function removeLocalReference(card: SeedanceCard, referenceId: string) {
+  const reference = card.local_references.find((item) => item.id === referenceId)
+  const referenceName = reference?.name ? `@${reference.name}` : '这张本卡图片'
+  const confirmed = window.confirm(`确认删除 ${referenceName} 吗？\n\n如果提示词里还写着 ${referenceName}，删除后需要手动替换，否则生成时不会再引用这张图。`)
+  if (!confirmed) return
   error.value = ''
   try {
     const updated = await seedanceApi.removeLocalReference(projectId.value, card.id, referenceId)
@@ -2262,6 +2526,7 @@ onBeforeUnmount(() => {
   autoSaveTimers.forEach((timer) => window.clearTimeout(timer))
   autoSaveTimers.clear()
   window.removeEventListener('keydown', handleViewerKeydown)
+  stopCropDrag()
 })
 </script>
 

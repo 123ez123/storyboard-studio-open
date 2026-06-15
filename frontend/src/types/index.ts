@@ -334,6 +334,7 @@ export interface SeedanceCard {
   status: SeedanceCardStatus
   task_id?: string
   error?: string
+  quality_warnings?: string[]
   preview_versions: SeedancePreviewVersion[]
   video_versions: SeedanceVideoVersion[]
   selected_preview_version?: number

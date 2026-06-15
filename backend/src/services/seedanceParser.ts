@@ -34,28 +34,33 @@ const PROJECT_SEEDANCE_WORKFLOW_RULES = [
   '【项目内置 Seedance 2.0 工作流规则】',
   '1. 每条 seedance_prompt 必须按六模块输出：【视觉风格】、【资产引用】、【镜头列表】、【声音总设计】、【禁止项】、【强制声明】。',
   '2. 镜头设计先服务剧情情绪，再选择景别；不要把所有镜头写成中景、平视、固定和中心构图。',
-  '3. 景别选择规则：建立空间用远景/全景；动作推进用中景/中近景；犹豫、紧张、震惊、决心、伤心等情绪节点优先使用近景、特写、眼睛大特写、嘴角/指尖/呼吸细节特写；道具特写只用于推进动作，不展示可读文字。',
+  '3. 景别选择规则：建立空间用远景/全景；动作推进用中景/中近景；犹豫、紧张、震惊、决心、伤心等情绪节点优先使用近景、特写、眼睛大特写、嘴角/指尖/呼吸细节特写；但表演描写必须只写当前景别能看到的内容，脸部特写不强行写手部动作，远景不强行写眼神细节。道具特写只用于推进动作，不展示可读文字。',
   '4. 构图和机位要有变化：可使用三分构图、前景遮挡、过肩视角、低角度、高角度、侧逆光轮廓、慢推到眼神、轻微环绕、跟拍后稳定停住。不要平均分布机位，不要所有主体都居中站定。',
   '5. 场景稳定规则：同一 Sequence 内背景空间结构必须锁定，门窗、柜台、花架、道路、光源和主要陈设的位置不改变；角色只在同一场景前中景内表演，不把背景变成另一个地点。',
   '6. 资产引用规则：@图片 角色只作为角色外观、服装、比例和身份参考；@图片 场景只作为空间布局、背景光影和陈设参考；@图片 道具只作为外形比例参考。不得因为资产图重新设计剧情、背景或角色关系。',
   '7. 所有对白、旁白 OS、音效必须进入【镜头列表】对应时间段；【声音总设计】只总结环境音、动作音、魔法音、呼吸节奏和整体声音策略，不重复逐句对白原文。对白写“角色对白（口型同步）”，内心信息或通讯消息写“旁白OS（不要求角色张嘴）”。',
   '8. 剧本中任何屏幕文字、输入栏文字、收到的消息内容，因为画面禁止可读文字，必须完整转写为旁白OS或画外音VO，不能省略、概括或吞掉。画面只表现角色看到消息后的表情和动作。',
   '9. 每条对白、旁白OS、画外音VO 都必须写清说话人，格式如“角色对白（口型同步）：冰麒麟「……」”“画外音VO（不要求角色张嘴）：桃子「……」”；不能只写 cue 编号或省略说话人。',
+  '10. 原文事实锁定：严格保持“角色主体、动作对象、道具来源、持有/佩戴/递交关系、所在场景”。不得因角色或道具相似、资产缺失或画面更好看而替换人物、转移道具来源或改变动作关系；缺失资产不能用已有资产顶替。',
+  '11. 只有原文明确说出口的文字才能标记为角色对白、OS 或 VO；括号动作、舞台说明、展示道具、哭笑、停顿和神态必须写成画面动作，禁止伪造成口型同步对白。',
   '',
   BASE_FAIRY_WORLD_RULES,
 ].join('\n')
 
 const CINEMATIC_EMOTION_SHOT_RULES = [
   '【情绪驱动镜头语言规则】',
-  '1. 每条 Sequence 必须至少包含一个服务情绪的近景/特写/大特写，除非该段只有纯场景空镜；特写优先给角色眼神、嘴角、指尖、呼吸、身体僵住、冰碴冒出等表演细节，不要只给通讯卡道具。',
-  '2. 情绪和景别匹配：犹豫=眼神游移/嘴角抿住/指尖停顿特写；紧张=指尖颤抖/呼吸停顿/浅景深近景；崩溃=压迫近景/轻微手持感跟摇/冰碴快速增多；下定决心=慢推到眼神/呼吸稳定；震惊=瞳孔放大大特写/环境声瞬间变空；害羞=脸颊泛红近景/眼神躲闪。',
-  '3. 构图必须服务情绪：不要所有主体都居中；可以使用前景花枝遮挡、过肩、侧脸、低角度、俯拍指尖、逆光轮廓、慢推、突然停住、跟随绕飞后定格。',
-  '4. 同一 Sequence 内如果有 3 个镜头，避免“中景-中景-中景”；应形成节奏，例如 建立/近景/特写，或 中景动作/大特写反应/过肩揭示。',
+  '1. 每条 Sequence 原则上要有服务情绪的近景、特写或大特写，除非该段只有纯场景空镜或动作/空间信息明显更重要；特写优先给角色眼神、嘴角、呼吸、指尖、身体僵住、冰碴冒出等画面能看到的表演细节，不要只给通讯卡道具。',
+  '2. 情绪和景别匹配时不要套固定公式：脸部特写重点写眼神游移、嘴角抿住、呼吸停顿、瞳孔放大、脸颊变化；中近景可以写肩膀、上身重心、手指停顿或道具互动；全身/动作镜头重点写姿态、移动方向、节奏和剪影；远景只写位置、运动趋势和氛围反应。',
+  '3. 表演示例只能作为观察方向，严禁原句照搬、严禁每次同一情绪都套同一组动作：难过可参考眼神失焦、嘴角压下、肩膀塌下、手指松开道具、角色与空间拉开距离；害羞可参考视线移开、嘴角想笑又压住、眨眼变多、身体侧开，精灵可改成悬浮高度下降、绕飞轨迹变小、外轮廓光变柔和；紧张可参考嘴唇轻抿、呼吸卡住、肩膀微抬、手指停在半空、道具被攥紧；克制生气可参考眉心收紧、嘴角绷直、视线锁住对方、手指收紧后又松开；惊讶/被发现可参考瞳孔放大、嘴唇微张、身体僵住半拍、手中动作停在半空。',
+  '3a. 使用表演信息预算：每个镜头只选一个主表演信息，必要时最多增加一个辅助反应；不要固定堆叠眼神、眉毛、嘴角、呼吸、肩膀、手指、悬浮高度和外轮廓光，相邻镜头也不要重复同一组微表情。灵力光效不是每次情绪变化的固定尾句。',
+  '3b. 不得擅自补写心理动机。只有台词、动作、上下文或明确角色设定支持时，才可写犹豫、坚定、骄傲、痛苦、怀疑等；证据不足时只写中性可见动作。',
+  '4. 构图必须服务情绪：不要所有主体都居中；可以使用前景花枝遮挡、过肩、侧脸、低角度、俯拍指尖、逆光轮廓、慢推、突然停住、跟随绕飞后定格。',
+  '5. 同一 Sequence 内如果有 3 个镜头，避免“中景-中景-中景”；应形成节奏，例如 建立/近景/特写，或 中景动作/大特写反应/过肩揭示。',
 ].join('\n')
 
 const SEEDANCE_FINAL_PROMPT_GUARD = [
   '【Seedance2.0 最终生成守门规则】',
-  '1. 镜头语言要根据情绪自然变化：中景不能占满全部镜头；关键情绪节点优先用近景、脸部特写、眼睛大特写、指尖动作特写或浅景深反应镜头。',
+  '1. 镜头语言要根据情绪自然变化：中景不能占满全部镜头；关键情绪节点优先考虑近景、脸部特写、眼睛大特写、指尖动作特写或浅景深反应镜头，但只描写该景别真正能看到的表演内容。',
   '2. 构图避免机械中心构图，可使用三分构图、前景遮挡、过肩视角、低/高角度、侧逆光轮廓、慢推、跟拍、轻微环绕，但同一镜头内运镜不要互相矛盾。',
   '3. 背景空间必须稳定：沿用场景参考图的空间布局和光源方向，门窗、柜台、花架、道路、主要陈设不要漂移、变老、换地点或变成无关背景。',
   '',
@@ -143,6 +148,15 @@ interface ScriptCue {
   speaker?: string
   text: string
   index: number
+  speaker_note?: string
+  stage_directions?: string[]
+}
+
+function requiredCueActions(cue: ScriptCue) {
+  const physicalNote = cue.speaker_note && /握|鞠躬|展示|拿|递|戴|佩|指|抱|哭|泪|笑|凑近|转|看|抬|低|跪|坐|站|跑|飞|悬浮|眼睛|眼眶|嘴|手|头|身体/u.test(cue.speaker_note)
+    ? [cue.speaker_note]
+    : []
+  return [...physicalNote, ...(cue.stage_directions ?? [])].filter(Boolean)
 }
 
 interface SeedanceWorkflowShot {
@@ -225,6 +239,7 @@ interface SeedanceWorkflowResult {
     missing_before_patch: ScriptCue[]
     patched_count: number
   }
+  quality_warnings?: string[]
 }
 
 function normalizeName(value: string | undefined) {
@@ -247,7 +262,7 @@ function assetReferenceLabelMatches(referenceLabel: string, bindingName: string)
   return left === right || left.includes(right) || right.includes(left)
 }
 
-function promptImageReferenceLabels(prompt: string) {
+function promptImageReferenceEntries(prompt: string) {
   const refs = new Map<number, string>()
   const patterns = [
     /@图片\s*(\d+)\s*[=＝]\s*([^\n。；;]+)/g,
@@ -260,7 +275,11 @@ function promptImageReferenceLabels(prompt: string) {
       if (Number.isFinite(index) && index > 0 && label && !refs.has(index)) refs.set(index, label)
     }
   }
-  return [...refs.entries()].sort((a, b) => a[0] - b[0]).map(([, label]) => label)
+  return [...refs.entries()].sort((a, b) => a[0] - b[0])
+}
+
+function promptImageReferenceLabels(prompt: string) {
+  return promptImageReferenceEntries(prompt).map(([, label]) => label)
 }
 
 // 中文说明：按 prompt 里的 @图片N = 标签 重排 bindings；buildSeedanceReferencePrompt 和提交参考图顺序必须共用此函数，保证 @Image N 编号与 RunningHub 收到的图片数组一致。
@@ -307,6 +326,94 @@ export function referencedImageBindingsByPrompt(prompt: string, bindings: Seedan
   return ordered
 }
 
+function promptImageReferenceIndexes(prompt: string) {
+  const indexes = new Set<number>()
+  for (const pattern of [/@图片\s*(\d+)/g, /@Image\s*(\d+)/gi]) {
+    for (const match of prompt.matchAll(pattern)) {
+      const index = Number(match[1])
+      if (Number.isFinite(index) && index > 0) indexes.add(index)
+    }
+  }
+  return [...indexes].sort((a, b) => a - b)
+}
+
+function promptMentionsNamedReference(prompt: string, alias: string) {
+  if (!prompt || !alias) return false
+  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[\\s\\n，。；;、：:\\[])(@${escaped})(?=$|[\\s\\n，。；;、：:\\],.!?！？])`, 'u').test(prompt)
+}
+
+function continuityAliasForPreflight(mode: string, index: number) {
+  return mode === 'first_frame' ? `@首帧参考${index + 1}` : `@参考帧${index + 1}`
+}
+
+function normalizePromptPreservingLocalReferences(card: SeedanceCard) {
+  const replacements = card.local_references.map((reference, index) => ({
+    alias: `@${reference.name}`,
+    placeholder: `__SEEDANCE_LOCAL_REFERENCE_${index}__`,
+  }))
+  let protectedPrompt = card.prompt
+  for (const item of replacements) protectedPrompt = protectedPrompt.replaceAll(item.alias, item.placeholder)
+  let normalizedPrompt = normalizeSeedancePromptAssetReferences(protectedPrompt)
+  for (const item of replacements) normalizedPrompt = normalizedPrompt.replaceAll(item.placeholder, item.alias)
+  return normalizedPrompt
+}
+
+export interface SeedanceGenerationPreflightIssue {
+  level: 'error' | 'warning'
+  message: string
+}
+
+export function validateSeedanceGenerationPreflight(card: SeedanceCard): SeedanceGenerationPreflightIssue[] {
+  const issues: SeedanceGenerationPreflightIssue[] = []
+  const normalizedPrompt = normalizePromptPreservingLocalReferences(card)
+  const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
+  const referenceEntries = promptImageReferenceEntries(normalizedPrompt)
+  const declaredIndexes = referenceEntries.map(([index]) => index)
+  const usedIndexes = promptImageReferenceIndexes(normalizedPrompt)
+
+  if (referenceEntries.length) {
+    const expectedIndexes = Array.from({ length: referenceEntries.length }, (_, index) => index + 1)
+    if (declaredIndexes.some((index, position) => index !== expectedIndexes[position])) {
+      issues.push({
+        level: 'error',
+        message: `资产引用编号不连续：当前是 ${declaredIndexes.join('、')}，请从 @图片1 开始连续编号。`,
+      })
+    }
+
+    const declaredIndexSet = new Set(declaredIndexes)
+    const outOfRange = usedIndexes.filter((index) => !declaredIndexSet.has(index))
+    if (outOfRange.length) {
+      issues.push({
+        level: 'error',
+        message: `提示词正文引用了不存在的 ${outOfRange.map((index) => `@图片${index}`).join('、')}，请重新 @ 资产或删除该引用。`,
+      })
+    }
+
+    for (const [index, label] of referenceEntries) {
+      const matched = imageBindings.some((binding) => assetReferenceLabelMatches(label, binding.name))
+      if (!matched) {
+        issues.push({
+          level: 'error',
+          message: `@图片${index}（${label}）没有匹配到卡槽图片，请先加入对应资产或删除该引用。`,
+        })
+      }
+    }
+  }
+
+  const referencedAssetBindings = referencedImageBindingsByPrompt(normalizedPrompt, imageBindings)
+  const hasLocalReference = card.local_references.some((reference) => promptMentionsNamedReference(normalizedPrompt, reference.name))
+  const hasContinuityReference = card.continuity_references.some((reference, index) => normalizedPrompt.includes(continuityAliasForPreflight(reference.mode, index)))
+  if (!referencedAssetBindings.length && !hasLocalReference && !hasContinuityReference) {
+    issues.push({
+      level: 'error',
+      message: '没有检测到可上传的参考图，请在卡槽加入图片资产，或在提示词里 @ 图片/参考帧后再生成。',
+    })
+  }
+
+  return issues
+}
+
 function normalizeCueText(value: string | undefined) {
   return (value ?? '')
     .toLowerCase()
@@ -333,11 +440,20 @@ function extractSpeaker(line: string) {
   return {
     name: match[1],
     mode: note.includes('OS') ? 'os' as const : note.includes('VO') ? 'vo' as const : 'dialogue' as const,
+    note: note.replace(/(?:OS|VO)/giu, '').trim(),
   }
 }
 
 function addCue(cues: ScriptCue[], cue: Omit<ScriptCue, 'id'>) {
-  const text = cue.text
+  const trailingDirections: string[] = []
+  let sourceText = cue.text.trim()
+  while (/[（(][^）)]+[）)]\s*$/u.test(sourceText)) {
+    const match = sourceText.match(/[（(]([^）)]+)[）)]\s*$/u)
+    if (!match) break
+    trailingDirections.unshift(match[1].trim())
+    sourceText = sourceText.slice(0, match.index).trim()
+  }
+  const text = sourceText
     .replace(/^（?OS）?/i, '')
     .replace(/^（?VO）?/i, '')
     .replace(/^（[^）]+）/, '')
@@ -345,7 +461,12 @@ function addCue(cues: ScriptCue[], cue: Omit<ScriptCue, 'id'>) {
     .trim()
   if (!text || normalizeCueText(text).length < 2) return
   if (cues.some((item) => normalizeCueText(item.text) === normalizeCueText(text) && item.speaker === cue.speaker)) return
-  cues.push({ ...cue, text, id: `cue_${cues.length + 1}` })
+  cues.push({
+    ...cue,
+    text,
+    stage_directions: [...(cue.stage_directions ?? []), ...trailingDirections].filter(Boolean),
+    id: `cue_${cues.length + 1}`,
+  })
 }
 
 function extractMessageCue(line: string) {
@@ -366,7 +487,7 @@ export function extractScriptCues(script: string): ScriptCue[] {
   const cues: ScriptCue[] = []
   const lines = script.split(/\r?\n/)
   let offset = 0
-  let currentSpeaker: { name: string; mode: ScriptCue['type'] } | undefined
+  let currentSpeaker: { name: string; mode: ScriptCue['type']; note?: string } | undefined
   for (const rawLine of lines) {
     const line = rawLine.trim()
     const index = offset
@@ -404,7 +525,13 @@ export function extractScriptCues(script: string): ScriptCue[] {
     if (inlineSpeaker?.[3] && actionLineDialogue && !/^(人物|地点|时间|场景|精灵图鉴)$/u.test(speakerName)) {
       const note = inlineSpeaker[2] ?? ''
       const type = note.includes('OS') ? 'os' : note.includes('VO') ? 'vo' : 'dialogue'
-      addCue(cues, { type, speaker: speakerName, text: inlineSpeaker[3], index })
+      addCue(cues, {
+        type,
+        speaker: speakerName,
+        text: inlineSpeaker[3],
+        index,
+        speaker_note: note.replace(/(?:OS|VO)/giu, '').trim(),
+      })
       currentSpeaker = undefined
       continue
     }
@@ -416,7 +543,13 @@ export function extractScriptCues(script: string): ScriptCue[] {
     if (line.startsWith('△')) continue
     if (!currentSpeaker) continue
     if (/^（[^）]+）$/.test(line)) continue
-    addCue(cues, { type: currentSpeaker.mode, speaker: currentSpeaker.name, text: line, index })
+    addCue(cues, {
+      type: currentSpeaker.mode,
+      speaker: currentSpeaker.name,
+      text: line,
+      index,
+      speaker_note: currentSpeaker.note,
+    })
   }
   return cues
 }
@@ -542,6 +675,62 @@ function nearbyActionText(sectionText: string, cue: ScriptCue, sectionStart = 0)
   return line?.replace(/^△/u, '').trim() || ''
 }
 
+interface CueFactAnchor {
+  visible_characters: string[]
+  voice_only_speakers: string[]
+  required_actions: string[]
+  source_action: string
+}
+
+function sectionDeclaredCharacters(sectionText: string) {
+  const declared = sectionText.match(/人物\s*[:：]\s*([^\n]+)/u)?.[1] ?? ''
+  return Array.from(new Set([
+    ...declared.split(/[、，,和及\s]+/u),
+    ...(sectionText.match(/[\p{L}\p{N}·]+精灵/gu) ?? []),
+  ].map((name) => name.trim()).filter(Boolean)))
+}
+
+function canonicalSectionRole(name: string | undefined, declaredCharacters: string[]) {
+  const normalized = normalizeRoleName(name)
+  if (!normalized) return ''
+  return declaredCharacters.find((candidate) => normalizeRoleName(candidate) === normalized) || name?.trim() || ''
+}
+
+function rolesMentionedInText(text: string, declaredCharacters: string[]) {
+  const normalizedText = normalizeName(text)
+  return declaredCharacters.filter((name) => {
+    const full = normalizeName(name)
+    const role = normalizeRoleName(name)
+    return (full && normalizedText.includes(full)) || (role.length >= 2 && normalizedText.includes(role))
+  })
+}
+
+function cueFactAnchor(sectionText: string, group: ScriptCue[], sectionStart = 0, isSpecial = false): CueFactAnchor {
+  const declaredCharacters = sectionDeclaredCharacters(sectionText)
+  const sourceActions = group.map((cue) => nearbyActionText(sectionText, cue, sectionStart)).filter(Boolean)
+  const requiredActions = group.flatMap(requiredCueActions)
+  const factText = [...sourceActions, ...requiredActions].join('\n')
+  const voiceOnlySpeakers = group
+    .filter((cue) => cue.type !== 'dialogue')
+    .map((cue) => canonicalSectionRole(cue.speaker, declaredCharacters))
+    .filter(Boolean)
+  const visibleSpeakers = group
+    .filter((cue) => cue.type === 'dialogue')
+    .map((cue) => canonicalSectionRole(cue.speaker, declaredCharacters))
+    .filter(Boolean)
+  const visibleCharacters = Array.from(new Set([
+    ...visibleSpeakers,
+    ...rolesMentionedInText(factText, declaredCharacters),
+    ...(isSpecial ? rolesMentionedInText(sectionText.split(/\r?\n/).filter((line) => line.trim().startsWith('△')).join('\n'), declaredCharacters) : []),
+  ])).filter((name) => !voiceOnlySpeakers.some((speaker) => normalizeRoleName(speaker) === normalizeRoleName(name)))
+  return {
+    visible_characters: visibleCharacters,
+    voice_only_speakers: Array.from(new Set(voiceOnlySpeakers)),
+    required_actions: Array.from(new Set(requiredActions)),
+    source_action: sourceActions[0] || '',
+  }
+}
+
 function deterministicSeedanceAnalysis(script: string): { analysis: SeedanceAnalysis; workflow: SeedanceWorkflowResult } {
   const cues = extractScriptCues(script)
   const sections = splitScriptPlanningSections(script)
@@ -560,11 +749,12 @@ function deterministicSeedanceAnalysis(script: string): { analysis: SeedanceAnal
       const cue = group[0]
       const id = `SEQ${String(cards.length + 1).padStart(2, '0')}`
       const action = cue ? nearbyActionText(section.text, cue, section.start) : (actionLines[0]?.replace(/^△/u, '').trim() || section.title)
+      const factAnchor = cueFactAnchor(section.text, group, section.start, isSpecial)
       const localSceneName = inferSectionSceneName(section.title, [action, cue?.text].filter(Boolean).join('\n'))
       const duration = Math.min(15, Math.max(5, Math.ceil((group.reduce((sum, item) => sum + cueMinimumDurationSeconds(item), 0) || 4) + 2)))
       const speaker = cue?.speaker ?? ''
       const speakers = Array.from(new Set(group.map((item) => item.speaker).filter(Boolean))) as string[]
-      const characters = Array.from(new Set([...speakers, ...((section.text.match(/[\p{L}\p{N}]+精灵/gu) ?? []) as string[])].filter(Boolean)))
+      const characters = factAnchor.visible_characters
       const dialogueLines = group.map(cueAudioLine)
       const prompt = cleanSeedanceVisiblePrompt([
         '【视觉风格】',
@@ -576,6 +766,7 @@ function deterministicSeedanceAnalysis(script: string): { analysis: SeedanceAnal
         '',
         '【连续性承接】',
         `本段发生在${localSceneName}。${action || '承接剧本当前段落的表演状态。'}`,
+        factAnchor.required_actions.length ? `原文规定动作：${factAnchor.required_actions.join('；')}。` : '',
         '',
         `【镜头列表】（共 2 个镜头，总时长 ${duration} 秒）`,
         `镜头1（0-${Math.max(2, Math.floor(duration / 2))}秒） 中景 平视·轻微推进 — 在${localSceneName}建立当前表演关系。${action || '角色按剧本行动，表情和身体节奏清楚。'}`,
@@ -618,7 +809,16 @@ function deterministicSeedanceAnalysis(script: string): { analysis: SeedanceAnal
   const workflow: SeedanceWorkflowResult = {
     sequences,
     sequence_count: sequences.length,
-    source_cues: cues.map((cue, index) => ({ cue_id: cue.id, speaker: cue.speaker, type: cue.type, text: cue.text, source_order: index + 1, source_index: cue.index })),
+    source_cues: cues.map((cue, index) => ({
+      cue_id: cue.id,
+      speaker: cue.speaker,
+      type: cue.type,
+      text: cue.text,
+      speaker_note: cue.speaker_note,
+      stage_directions: cue.stage_directions,
+      source_order: index + 1,
+      source_index: cue.index,
+    })),
     estimated_total_duration_seconds: cards.reduce((sum, card) => sum + card.duration, 0),
     duration_style: 'deterministic_planning',
     duration_reason: '由本地剧本解析器按对白自然时长、场次和图鉴段落确定性拆分。',
@@ -1086,6 +1286,8 @@ function expandLongCueSkeleton(skeleton: { analysis: SeedanceAnalysis; workflow:
             ...cue,
             id: `${cue.id}_part${chunkIndex + 1}`,
             text: chunk,
+            speaker_note: chunkIndex === 0 ? cue.speaker_note : undefined,
+            stage_directions: chunkIndex === chunks.length - 1 ? cue.stage_directions : [],
           }
           const duration = Math.min(15, Math.max(5, Math.ceil(cueMinimumDurationSeconds(partCue) + 2)))
           expandedCues.push(partCue)
@@ -1122,6 +1324,8 @@ function expandLongCueSkeleton(skeleton: { analysis: SeedanceAnalysis; workflow:
         speaker: cue.speaker,
         type: cue.type,
         text: cue.text,
+        speaker_note: cue.speaker_note,
+        stage_directions: cue.stage_directions,
         source_order: index + 1,
         source_index: cue.index,
       })),
@@ -1239,6 +1443,81 @@ function cleanGeneratedCardAssetNames(card: SeedanceAnalysisCard): SeedanceAnaly
   }
 }
 
+function promptVisualBody(prompt: string) {
+  return shotListSection(prompt)
+    .split(/\r?\n/)
+    .filter((line) => !/角色对白|旁白OS|画外音VO|通讯消息旁白OS/u.test(line))
+    .join('\n')
+}
+
+function cardFactIssues(card: SeedanceAnalysisCard, cues: ScriptCue[], expectedCharacters: string[]) {
+  const issues: string[] = []
+  const visualBody = promptVisualBody(card.prompt)
+  const normalizedVisual = normalizeCueText(visualBody)
+  for (const character of expectedCharacters) {
+    if (!generatedPromptMentionsName(visualBody, character)) issues.push(`缺少原文可见角色“${character}”`)
+  }
+  for (const cue of cues.filter((item) => item.type !== 'dialogue' && item.speaker)) {
+    const speaker = String(cue.speaker)
+    if (generatedPromptMentionsName(visualBody, speaker)) issues.push(`仅声音角色“${speaker}”被错误实体化`)
+  }
+  for (const action of cues.flatMap(requiredCueActions)) {
+    const normalizedAction = normalizeCueText(action)
+    if (normalizedAction && !normalizedVisual.includes(normalizedAction)) issues.push(`缺少原文规定动作“${action}”`)
+    const spokenLines = card.prompt.split(/\r?\n/).filter((line) => /角色对白|旁白OS|画外音VO/u.test(line)).join('\n')
+    if (normalizedAction && normalizeCueText(spokenLines).includes(normalizedAction)) issues.push(`原文动作“${action}”被错误写入声音内容`)
+  }
+  return Array.from(new Set(issues))
+}
+
+async function repairCardPromptFacts(input: {
+  card: SeedanceAnalysisCard
+  cues: ScriptCue[]
+  expectedCharacters: string[]
+  issues: string[]
+}) {
+  const response = await client.chat.completions.create({
+    model: config.llm.seedanceModel,
+    messages: [
+      {
+        role: 'system',
+        content: [
+          '你是动画分镜事实校对员。只修正输入提示词与剧本事实冲突的部分，不重新拆卡，不增加剧情。',
+          '人物、动作对象、道具归属、声音来源优先级高于镜头美化。',
+          '只返回 JSON：{"prompt":"修正后的完整六模块提示词"}。',
+        ].join('\n'),
+      },
+      {
+        role: 'user',
+        content: [
+          '【发现的问题】',
+          ...input.issues.map((issue) => `- ${issue}`),
+          '',
+          `【必须可见角色】${input.expectedCharacters.join('、') || '无'}`,
+          '【原文声音与动作事实】',
+          JSON.stringify(input.cues.map((cue) => ({
+            speaker: cue.speaker,
+            type: cue.type,
+            spoken_text: cue.text,
+            speaker_note: cue.speaker_note,
+            stage_directions: cue.stage_directions ?? [],
+          })), null, 2),
+          '',
+          '【待修正提示词】',
+          input.card.prompt,
+          '',
+          '修正规则：原文动作必须出现在画面描述中，不能进入引号或口型同步对白；VO/OS 说话人默认不实体出镜；保留原台词、时长、六模块和已有正确镜头内容。',
+        ].join('\n'),
+      },
+    ],
+    temperature: 0.1,
+    max_tokens: 5000,
+    thinking: { type: 'disabled' },
+  } as any) as Awaited<ReturnType<typeof client.chat.completions.create>> & { choices: Array<{ message?: { content?: string | null } }> }
+  const parsed = await parseSeedanceStepJson('Card fact repair', response.choices[0]?.message?.content ?? '') as Record<string, unknown>
+  return typeof parsed.prompt === 'string' ? cleanSeedanceVisiblePrompt(parsed.prompt) : input.card.prompt
+}
+
 async function requestSegmentCardsWithLlm(input: {
   script: string
   sectionId: string
@@ -1276,6 +1555,9 @@ async function requestSegmentCardsWithLlm(input: {
             speaker: cue.speaker,
             type: cue.type,
             text: cue.text,
+            speaker_note: cue.speaker_note,
+            stage_directions: cue.stage_directions ?? [],
+            visibility: cue.type === 'dialogue' ? '说话人可见或按原文动作安排' : '仅声音，除非原文动作明确要求出镜，否则不得实体化',
           })), null, 2),
           '',
           '【程序拆好的卡片骨架】',
@@ -1298,6 +1580,8 @@ async function requestSegmentCardsWithLlm(input: {
           '2. 每张卡 prompt 必须包含六模块：【视觉风格】【资产引用】【连续性承接】【镜头列表】【声音总设计】【禁止项】【强制声明】；至少包含前面六类核心信息。',
           '3. 【镜头列表】必须写清镜头1、镜头2，并带 0-? 秒时间码，总时长不得超过本卡 duration，duration 不得超过 15 秒。',
           '4. 每张卡必须保留对应 source_cues 的原文台词/OS/VO，不得改写、漏写或概括。',
+          '4a. speaker_note 和 stage_directions 是原文硬事实，必须转成镜头中的画面动作，禁止删除、转移给别人或写进口型同步对白。',
+          '4b. 输入卡片的 character_names 是程序根据原文确定的可见角色集合。不得用相似角色替换；VO/OS/message 的说话人默认只提供声音，不得因为其说话而实体出镜。',
           '5. 精灵角色默认悬浮、漂浮、滑行、绕飞，身体外轮廓有自然克制的轻微灵力边缘发光。',
           '6. 画面风格是国产少儿 3D 动画、电影级渲染、柔和全局光照、明亮梦幻，不要写实摄影。',
           '7. 资产引用只写本卡实际需要的角色/场景/道具名称，不要编造 @图片 编号；程序会自动绑定真实资产。',
@@ -1320,6 +1604,7 @@ async function analyzeSeedanceScriptSegmentedLlm(
   const cues = workflowCueRecords(skeleton.workflow) as ScriptCue[]
   const cueMap = new Map(cues.map((cue) => [cue.id, cue]))
   const cards = skeleton.analysis.cards.map((card) => ({ ...card }))
+  const expectedCharactersByCard = skeleton.analysis.cards.map((card) => [...(card.character_names ?? [])])
   const sequences = (skeleton.workflow.sequences ?? []).map((sequence) => ({ ...sequence }))
   const sectionIds = Array.from(new Set(sequences.map((sequence) => String(sequence.scene_id ?? 'S1'))))
 
@@ -1356,7 +1641,8 @@ async function analyzeSeedanceScriptSegmentedLlm(
         description: cardValueString(raw, ['description', 'sequence_function']) || cards[cardIndex].description,
         prompt: nextPrompt,
         duration: Math.min(15, Math.max(4, skeletonDuration, Number.isFinite(modelDuration) ? modelDuration : skeletonDuration)),
-        character_names: cardValueStringArray(raw, ['character_names', 'characters'], cards[cardIndex].character_names ?? []),
+        // 原文可见角色由确定性骨架负责，模型只能润色镜头，不能改演员表。
+        character_names: expectedCharactersByCard[cardIndex],
         scene_names: cardValueStringArray(raw, ['scene_names', 'scenes'], cards[cardIndex].scene_names ?? []),
         prop_names: cardValueStringArray(raw, ['prop_names', 'props'], cards[cardIndex].prop_names ?? []),
       })
@@ -1367,6 +1653,23 @@ async function analyzeSeedanceScriptSegmentedLlm(
         seedance_prompt: nextPrompt,
       }
     }
+  }
+
+  const qualityWarnings: string[] = []
+  for (const [index, card] of cards.entries()) {
+    const sequenceCues = sequenceCuesFromIds(sequences[index], cueMap)
+    const expectedCharacters = expectedCharactersByCard[index]
+    const initialIssues = cardFactIssues(card, sequenceCues, expectedCharacters)
+    if (!initialIssues.length) continue
+    try {
+      const repairedPrompt = await repairCardPromptFacts({ card, cues: sequenceCues, expectedCharacters, issues: initialIssues })
+      cards[index] = cleanGeneratedCardAssetNames({ ...card, prompt: appendMandatoryCueLines(repairedPrompt, sequenceCues), character_names: expectedCharacters })
+      sequences[index] = { ...sequences[index], seedance_prompt: cards[index].prompt }
+    } catch (error) {
+      qualityWarnings.push(`${card.title} 自动纠正失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const remainingIssues = cardFactIssues(cards[index], sequenceCues, expectedCharacters)
+    qualityWarnings.push(...remainingIssues.map((issue) => `${card.title} 需要检查：${issue}`))
   }
 
   stretchSegmentDurationsToTarget(cards, sequences, deterministicScriptDuration(script, cues))
@@ -1381,6 +1684,7 @@ async function analyzeSeedanceScriptSegmentedLlm(
     ),
     duration_style: `${config.llm.seedanceModel} segmented_prompt_polish`,
     duration_reason: '程序先按剧本原文稳定拆出 cue 和卡片骨架，再由模型按分段做导演级提示词分析，避免一次性长 JSON 卡死。',
+    quality_warnings: qualityWarnings,
   }
   const issues = validateWorkflowStructure(workflow)
   if (issues.length) {
@@ -1503,7 +1807,7 @@ export function inferSeedanceCardAssetRequirements(card: Pick<SeedanceCard, 'pro
 
 export function buildSeedanceReferencePrompt(card: SeedanceCard) {
   if (!card.asset_bindings.length) return strengthenSeedancePrompt(card.prompt)
-  const normalizedAssetPrompt = normalizeSequencePromptAssets(card.prompt).prompt
+  const normalizedAssetPrompt = normalizePromptPreservingLocalReferences(card)
   const imageBindings = referencedImageBindingsByPrompt(
     normalizedAssetPrompt,
     card.asset_bindings.filter((binding) => binding.type !== 'audio')
@@ -1773,6 +2077,9 @@ function workflowCueRecords(workflow: SeedanceWorkflowResult) {
     speaker: item.speaker ? String(item.speaker) : undefined,
     type: String(item.type ?? 'dialogue') as ScriptCue['type'],
     text: String(item.text ?? '').trim(),
+    speaker_note: item.speaker_note ? String(item.speaker_note) : undefined,
+    stage_directions: Array.isArray(item.stage_directions) ? item.stage_directions.map(String).filter(Boolean) : [],
+    index: Number(item.source_index ?? index),
   })).filter((item) => item.text)
 }
 
@@ -1793,6 +2100,9 @@ function sequenceResolvedCues(sequence: SeedanceWorkflowSequence, cueMap: Map<st
         speaker: raw.speaker ? String(raw.speaker) : undefined,
         type: String(raw.type ?? 'dialogue') as ScriptCue['type'],
         text: String(raw.text),
+        speaker_note: raw.speaker_note ? String(raw.speaker_note) : undefined,
+        stage_directions: Array.isArray(raw.stage_directions) ? raw.stage_directions.map(String).filter(Boolean) : [],
+        index: Number(raw.source_index ?? resolved.length),
       })
     }
   }
@@ -1810,11 +2120,12 @@ export function validateWorkflowStructure(workflow: SeedanceWorkflowResult, know
   if (!sequences.length) issues.push('缺少最终 sequences 数组')
   if (missingModules.length) issues.push(`${missingModules.length} 条 seedance_prompt 缺少六模块格式`)
   if (missingShotList.length) issues.push(`${missingShotList.length} 条 seedance_prompt 缺少带时间码的镜头列表`)
-  if (estimatedTotal > 0 && sequenceCount > 0 && sequenceCount * 14 < estimatedTotal) {
+  // 15 秒是 Seedance 单条硬上限；14 秒只用于给模型留剪辑余量，不能作为阻断保存的容量门槛。
+  if (estimatedTotal > 0 && sequenceCount > 0 && sequenceCount * 15 < estimatedTotal) {
     issues.push(
-      `Sequence 段数不足：${sequenceCount} 段 × 14s/段 = ${sequenceCount * 14}s，无法覆盖预估总时长 ${estimatedTotal}s。` +
-      `至少需要 ${Math.ceil(estimatedTotal / 14)} 段（按平均 14s/段计算，仍保留 15s 单条上限）。` +
-      `请回到第 8 步拆分长 Sequence，确保段数底线满足：sequence_count × 14 ≥ estimated_total_duration_seconds。`
+      `Sequence 段数不足：${sequenceCount} 段 × 15s/段 = ${sequenceCount * 15}s，无法覆盖预估总时长 ${estimatedTotal}s。` +
+      `至少需要 ${Math.ceil(estimatedTotal / 15)} 段（15s 为平台单条硬上限；正常规划仍建议平均约 14s/段）。` +
+      `请回到第 8 步拆分长 Sequence，确保硬容量满足：sequence_count × 15 ≥ estimated_total_duration_seconds。`
     )
   }
   const sequenceDurationTotal = sequences.reduce((sum, sequence) => sum + Number(sequence.duration_seconds ?? extractDeclaredDuration(String(sequence.seedance_prompt ?? '')) ?? 0), 0)
@@ -2863,7 +3174,7 @@ export async function analyzeSeedanceScript(
           '基于上一步的导演节拍表和镜头表，执行原 Skill 第 8 步。',
           '',
           '【段数硬约束】',
-          '1. 段数底线：sequence_count × 14 ≥ estimated_total_duration_seconds。不满足则优先拆分超过 14s 的长 Sequence。',
+          '1. 硬容量底线：sequence_count × 15 ≥ estimated_total_duration_seconds。不满足才必须拆分；14s 仅作为推荐平均时长，用于保留剪辑余量。',
           '2. 每条 Sequence ≤ 15s（Seedance 2.0 硬上限）。普通 8-15s；强情绪/闪回/图鉴卡独立 5-8s；连续动作链 12-15s。',
           '3. 需要 > 15s 的内容必须拆成 2 段。',
           '4. 不为凑时长把无关镜头硬塞进同一 Sequence。',
@@ -2874,7 +3185,7 @@ export async function analyzeSeedanceScript(
           '',
           CROSS_SEQUENCE_CONTINUITY_RULES,
           '',
-          'duration_check_result 必须验证：① sequence_count × 14 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。',
+          'duration_check_result 必须验证：① sequence_count × 15 ≥ estimated_total_duration_seconds；② 每条 ≤ 15s。正常情况下仍尽量把平均时长控制在约 14s。',
         ].join('\n'),
         { script, previous_result: step1 }
       )
@@ -2894,13 +3205,15 @@ export async function analyzeSeedanceScript(
           '基于前两步结果，执行原 Skill 第 9 步和第 10 步。',
           '',
           '【镜头改写规则】',
-          '每个镜头用导演叙述式段落写（≥3 句话），涵盖：表情与微表情的具体变化、身体语言的细节动作、情绪外化的环境反应、光影与氛围的互动变化、动作链的连续推进。精灵角色默认悬浮/漂浮/绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
-          '镜头景别必须根据情绪和动作自然变化：建立空间可用全景/远景，动作推进可用中景/中近景，犹豫、紧张、震惊、下定决心、难过等情绪节点优先考虑近景、脸部特写、眼睛大特写、嘴角/指尖/呼吸细节特写；不要机械平均，不要所有镜头都是中景、平视、固定、中心构图。',
+          '每个镜头用导演叙述式段落写，先判断景别、画面可见范围和角色形态，再选择表演细节。脸部特写重点写眼神、眉眼、嘴角、呼吸和停顿；中近景可写肩膀、手势、上身重心和道具互动；全身/动作镜头写姿态、运动方向、动作节奏和剪影；远景/大全景只写角色位置、移动趋势、群体关系和整体氛围。不要机械套用“面部、手部、身体、视线”四项，不要在画面看不到的地方补动作。精灵角色默认悬浮/漂浮/绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
+          '镜头景别必须根据情绪和动作自然变化：建立空间可用全景/远景，动作推进可用中景/中近景，犹豫、紧张、震惊、下定决心、难过等情绪节点优先考虑近景、脸部特写、眼睛大特写、嘴角/指尖/呼吸细节特写；不要机械平均，不要所有镜头都是中景、平视、固定、中心构图，也不要为了表演丰富而把不可见细节塞进当前镜头。',
           CINEMATIC_EMOTION_SHOT_RULES,
           '涉及精灵通讯卡时，通讯卡必须悬浮在角色单手前方约 10-20cm，保持精灵单只手掌大小，同一角色前后比例一致；角色只能用指尖闪电状灵力连接悬浮通讯卡输入或发送信息，手掌和手指不得接触卡片。禁止写“拿着、捧着、托住、贴在胸前、触摸屏幕、点按、滑动、按键、按钮输入、屏幕显示文字、输入框、对话框、字幕、消息泡泡、文字清晰可读”；消息内容只通过阅读者面部表情表演和旁白 OS 表达。',
           '同一 Sequence 内场景背景必须稳定，沿用场景资产的空间布局、光源方向和主要陈设；不要让背景变老、漂移、换地点或变成无关空间。',
           '【资产引用重建规则】每条 Sequence 的 reference_pack 必须按本条实际使用的真实图片资产从 @图片1 连续编号；禁止继承全片固定编号，禁止跳号，禁止为缺失资产、抽象冰霜特效、UI 设想创建 @图片。物理场景 Sequence 必须把当前场景资产写入 reference_pack、【资产引用】和镜头正文。',
           '【声音和信息保留规则】剧本中的每一句角色对白、OS、VO、屏幕/输入栏/收到消息文字都必须进入对应镜头，不能漏句、合并丢信息或只写成动作。角色真正开口说的话写“角色对白（口型同步）”；OS、VO、通讯卡消息、屏幕文字转述写“旁白OS/画外音VO（不要求角色张嘴）”；现场可见角色说话不能写成通讯消息旁白。',
+          '【原文事实锁定规则】逐镜保持角色主体、动作对象、道具来源、持有/佩戴/递交关系和场景不变。不得把相似角色互换，不得把角色身上的道具改成橱窗或摊位商品，不得因缺少资产而用其他人物或道具顶替。括号动作和舞台说明只写入画面动作，绝不能标成角色对白、OS 或 VO。',
+          '【表演克制规则】每个镜头选择一个主表演信息，必要时最多增加一个辅助反应；不得为了丰富而同时堆叠眼神、眉毛、嘴角、呼吸、肩膀、手指、悬浮高度和外轮廓光。不得写剧本、上下文或人物设定没有依据的心理动机；证据不足时使用中性可见动作。',
           '每条 seedance_prompt 必须包含 cue_coverage 字段或等效说明，列出本 Sequence 覆盖了哪些 cue_id；如果通讯卡画面不能显示文字，必须把该文字完整放入旁白OS。',
           '',
           CROSS_SEQUENCE_CONTINUITY_RULES,
@@ -2933,7 +3246,10 @@ export async function analyzeSeedanceScript(
           '9. 剧本中的每一句对白、OS、VO、通讯消息和输入内容是否都保留？OS/VO 是否错误写成口型同步？如有错误必须修正。',
           '10. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
           '11. 跨 Sequence 角色在场、姿态、位置、朝向和道具是否承接？是否出现未离场角色在中景/全景无故消失，或无过渡的坐→站、躺→悬浮、位置瞬移、道具消失？有问题必须修正 continuity_state、reference_pack、【连续性承接】和镜头正文。',
-          '12. 所有"不要XX"改为正向描述。表演细节 ≥3 句，包含微表情、身体语言、环境反应、光影变化。',
+          '12. 所有"不要XX"改为正向描述。表演细节必须具体，但要符合景别和画面可见范围：特写写微表情和呼吸，中近景写身体语言或道具互动，远景写位置、运动趋势和氛围反应；不得机械凑满固定公式，不得原句照搬表演示例。',
+          '12a. 逐镜回对剧本事实链：人物、动作对象、道具来源、持有/佩戴/递交关系和场景是否完全一致？是否因资产缺失或画面美化而发生替换？如有必须恢复原文。',
+          '12b. 是否把括号动作、展示伤疤、哭笑、停顿或舞台说明写成了口型同步对白/OS/VO？是否加入了没有原文依据的犹豫、坚定、骄傲、痛苦等心理结论？如有必须改为画面动作或中性可见反应。',
+          '12c. 每镜是否只保留一个主表演信息和最多一个辅助反应？是否重复堆叠眼神、嘴角、肩膀、呼吸、悬浮高度和外轮廓光？如有必须删减。',
           '13. 发现问题 → 直接给出修正后的 prompt，不只提意见。',
           '14. 【强制】opening_props / closing_props 必须是 JSON 字符串数组，例 ["手机"]、["笔","作业"]、[]；禁止写成单个字符串（如 "手机"）、空串、null 或数字；多道具用逗号/顿号分隔的字符串同样非法，必须展开为数组。',
           '',
@@ -2993,7 +3309,7 @@ export async function analyzeSeedanceScript(
         retry += 1
         const estimatedTotal = Number(workflowResult.estimated_total_duration_seconds ?? 0)
         const currentCount = Number(workflowResult.sequence_count ?? 0)
-        const minRequired = Math.ceil(estimatedTotal / 14)
+        const minRequired = Math.ceil(estimatedTotal / 15)
         const over15sCount = issues.filter((i) => i.includes('超过 Seedance 2.0 的 15s 硬上限')).length
         console.error(`Seedance 结构校验失败，自动重试 (${retry}/2)：${issues.join('；')}`)
         onProgress?.(40, `结构校验未通过，自动修正重试 (${retry}/2)`)
@@ -3003,7 +3319,7 @@ export async function analyzeSeedanceScript(
             `上一次问题：${issues.join('；')}`,
             '',
             '重新执行分组，必须满足：',
-            `1. Sequence 总数 ≥ ${minRequired} 段（${estimatedTotal}s ÷ 14s/段）`,
+            `1. Sequence 总数 ≥ ${minRequired} 段（${estimatedTotal}s ÷ 15s/段，按平台硬上限计算；平均时长仍建议约 14s）`,
             '2. 每条 Sequence ≤ 15s。超过则拆成 2 段。',
             '3. 强情绪/闪回/图鉴卡独立 5-8s；不合并不同场景的镜头。',
             '4. 每个 source_cues 的 cue_id 必须分配到某个 Sequence，不允许遗漏；如果一条 Sequence 信息太拥挤，继续拆分。',
@@ -3026,13 +3342,15 @@ export async function analyzeSeedanceScript(
             '基于新的分组结果，重新生成所有 Sequence Prompt。',
             '',
             '【镜头改写规则】',
-            '每个镜头用导演叙述式段落写（≥3 句话），涵盖：表情与微表情的具体变化、身体语言的细节动作、情绪外化的环境反应、光影与氛围的互动变化、动作链的连续推进。精灵角色默认悬浮/漂浮/绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
-            '镜头景别必须根据情绪和动作自然变化：建立空间可用全景/远景，动作推进可用中景/中近景，犹豫、紧张、震惊、下定决心、难过等情绪节点优先考虑近景、脸部特写、眼睛大特写、嘴角/指尖/呼吸细节特写；不要机械平均，不要所有镜头都是中景、平视、固定、中心构图。',
+            '每个镜头用导演叙述式段落写，先判断景别、画面可见范围和角色形态，再选择表演细节。脸部特写重点写眼神、眉眼、嘴角、呼吸和停顿；中近景可写肩膀、手势、上身重心和道具互动；全身/动作镜头写姿态、运动方向、动作节奏和剪影；远景/大全景只写角色位置、移动趋势、群体关系和整体氛围。不要机械套用“面部、手部、身体、视线”四项，不要在画面看不到的地方补动作。精灵角色默认悬浮/漂浮/绕飞，身体外轮廓带自然克制的轻微灵力外发光。',
+            '镜头景别必须根据情绪和动作自然变化：建立空间可用全景/远景，动作推进可用中景/中近景，犹豫、紧张、震惊、下定决心、难过等情绪节点优先考虑近景、脸部特写、眼睛大特写、嘴角/指尖/呼吸细节特写；不要机械平均，不要所有镜头都是中景、平视、固定、中心构图，也不要为了表演丰富而把不可见细节塞进当前镜头。',
             CINEMATIC_EMOTION_SHOT_RULES,
             '涉及精灵通讯卡时，通讯卡必须悬浮在角色单手前方约 10-20cm，保持精灵单只手掌大小，同一角色前后比例一致；角色只能用指尖闪电状灵力连接悬浮通讯卡输入或发送信息，手掌和手指不得接触卡片。禁止写“拿着、捧着、托住、贴在胸前、触摸屏幕、点按、滑动、按键、按钮输入、屏幕显示文字、输入框、对话框、字幕、消息泡泡、文字清晰可读”；消息内容只通过阅读者面部表情表演和旁白 OS 表达。',
             '同一 Sequence 内场景背景必须稳定，沿用场景资产的空间布局、光源方向和主要陈设；不要让背景变老、漂移、换地点或变成无关空间。',
             '【资产引用重建规则】每条 Sequence 的 reference_pack 必须按本条实际使用的真实图片资产从 @图片1 连续编号；禁止继承全片固定编号，禁止跳号，禁止为缺失资产、抽象冰霜特效、UI 设想创建 @图片。物理场景 Sequence 必须把当前场景资产写入 reference_pack、【资产引用】和镜头正文。',
             '【声音和信息保留规则】剧本中的每一句角色对白、OS、VO、屏幕/输入栏/收到消息文字都必须进入对应镜头，不能漏句、合并丢信息或只写成动作。角色真正开口说的话写“角色对白（口型同步）”；OS、VO、通讯卡消息、屏幕文字转述写“旁白OS/画外音VO（不要求角色张嘴）”；现场可见角色说话不能写成通讯消息旁白。',
+            '【原文事实锁定规则】逐镜保持角色主体、动作对象、道具来源、持有/佩戴/递交关系和场景不变。不得把相似角色互换，不得把角色身上的道具改成橱窗或摊位商品，不得因缺少资产而用其他人物或道具顶替。括号动作和舞台说明只写入画面动作，绝不能标成角色对白、OS 或 VO。',
+            '【表演克制规则】每个镜头选择一个主表演信息，必要时最多增加一个辅助反应；不得堆叠固定微表情组合，不得写原文没有依据的心理动机。证据不足时使用中性可见动作，灵力光效只在剧情确实需要时变化。',
             '每条 seedance_prompt 必须包含 cue_coverage 字段或等效说明，列出本 Sequence 覆盖了哪些 cue_id；如果通讯卡画面不能显示文字，必须把该文字完整放入旁白OS。',
             '',
             CROSS_SEQUENCE_CONTINUITY_RULES,
@@ -3063,8 +3381,10 @@ export async function analyzeSeedanceScript(
             '8. 剧本中的每一句对白、OS、VO、通讯消息和输入内容是否都保留？OS/VO 是否错误写成口型同步？如有错误必须修正。',
             '9. source_cues 里的 cue_id 是否全部被最终 sequences 覆盖？如果没有，必须把缺失 cue 补入最合适的 Sequence，必要时拆分 Sequence。',
             '10. 跨 Sequence 角色在场、姿态、位置、朝向和道具是否承接？修正未离场角色消失、坐站躺跳变、位置瞬移和道具凭空消失，同步更新 continuity_state、reference_pack、【连续性承接】和镜头正文。',
-            '11. 否定句改正向描述。表演细节 ≥3 句。',
-            `12. 验证 sequence_count × 14 ≥ ${estimatedTotal} 是否仍成立。不成立则进一步拆分。`,
+            '11. 否定句改正向描述。表演细节必须具体，并符合景别和画面可见范围，不得机械凑固定公式，不得原句照搬表演示例。',
+            '11a. 回对原文事实链，修正任何人物互换、道具来源转移、持有/佩戴/递交关系变化和资产缺失导致的替换。',
+            '11b. 修正任何把括号动作或舞台说明写成对白/OS/VO的情况；删除没有剧本依据的心理结论，并把每镜表演收敛到一个主信息和最多一个辅助反应。',
+            `12. 验证 sequence_count × 15 ≥ ${estimatedTotal} 是否成立。不成立才进一步拆分；14s 仅为推荐平均值。`,
             '13. 发现问题 → 直接给出修正后的 prompt。',
             '14. 【强制】每条 Sequence 的最终输出必须保留 retryStep2/retryStep3 传入的 continuity_state 字段（characters_present、characters_enter、characters_exit、characters_offscreen、character_states、transition_from_previous），这是质量门之前的必填项，缺一即失败。',
             '15. 【强制】opening_props / closing_props 必须是 JSON 字符串数组，例 ["手机"]、["笔","作业"]、[]；禁止写成单个字符串（如 "手机"）、空串、null 或数字；多道具用逗号/顿号分隔的字符串同样非法，必须展开为数组。这是数据格式硬规则，不允许任何例外。',
@@ -3127,6 +3447,9 @@ export async function analyzeSeedanceScript(
   const now = new Date().toISOString()
   const cards = (analysis.cards ?? []).map((rawItem, index) => {
     const item = cleanGeneratedCardAssetNames(rawItem)
+    const cardWarnings = (workflowResult?.quality_warnings ?? [])
+      .filter((warning) => warning.startsWith(`${item.title} `))
+      .map((warning) => warning.replace(`${item.title} `, '').trim())
     const card: SeedanceCard = {
       id: `seedance_${nanoid(10)}`,
       index: index + 1,
@@ -3143,6 +3466,7 @@ export async function analyzeSeedanceScript(
       asset_catalog_excluded_file_ids: [],
       asset_bindings: [],
       status: 'draft',
+      quality_warnings: cardWarnings,
       preview_versions: [],
       video_versions: [],
       reference_frames: [],

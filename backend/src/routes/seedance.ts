@@ -1,13 +1,15 @@
 import fs from 'fs/promises'
 import path from 'path'
+import sharp from 'sharp'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { config } from '../config.js'
 import { enqueueTask } from '../queue/queue.js'
 import { requireAuthUser } from '../services/authRequest.js'
 import type { AuthUser } from '../services/authDb.js'
+import { getAssetFile } from '../services/assetCatalogDb.js'
 import { readProject, writeProject } from '../services/fileSystem.js'
 import { buildSeedanceEditingPackage } from '../services/seedanceEditingPackage.js'
-import { bindSeedanceCardAssets, inferSeedanceCardAssetRequirements } from '../services/seedanceParser.js'
+import { bindSeedanceCardAssets, inferSeedanceCardAssetRequirements, validateSeedanceGenerationPreflight } from '../services/seedanceParser.js'
 import {
   addSeedanceContinuityReference,
   createSeedanceCard,
@@ -131,6 +133,52 @@ function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
 function normalizeContinuityMode(value: unknown): SeedanceContinuityReferenceMode {
   if (value === 'composition' || value === 'first_frame' || value === 'custom') return value
   return 'lighting'
+}
+
+function normalizeCropNumber(value: unknown) {
+  const numberValue = Number(value)
+  return Number.isFinite(numberValue) ? numberValue : NaN
+}
+
+async function cropAssetImageToBuffer(fileId: string, crop: { x?: unknown; y?: unknown; width?: unknown; height?: unknown }) {
+  const file = getAssetFile(fileId)
+  if (!file) throw new Error('ASSET_FILE_NOT_FOUND')
+  if (file.file_type !== 'image' && file.file_type !== 'reference') throw new Error('ASSET_FILE_NOT_IMAGE')
+  const rawBuffer = await fs.readFile(file.file_path)
+  const image = sharp(rawBuffer).rotate()
+  const metadata = await image.metadata()
+  const sourceWidth = metadata.width ?? 0
+  const sourceHeight = metadata.height ?? 0
+  if (!sourceWidth || !sourceHeight) throw new Error('INVALID_ASSET_IMAGE')
+
+  const x = normalizeCropNumber(crop.x)
+  const y = normalizeCropNumber(crop.y)
+  const width = normalizeCropNumber(crop.width)
+  const height = normalizeCropNumber(crop.height)
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+    throw new Error('INVALID_CROP_RECT')
+  }
+
+  // 中文说明：前端传 0-1 的比例坐标，后端按真实图片尺寸裁切，避免显示尺寸影响最终上传给模型的图片。
+  const left = Math.max(0, Math.min(sourceWidth - 1, Math.floor(x * sourceWidth)))
+  const top = Math.max(0, Math.min(sourceHeight - 1, Math.floor(y * sourceHeight)))
+  const extractWidth = Math.max(1, Math.min(sourceWidth - left, Math.round(width * sourceWidth)))
+  const extractHeight = Math.max(1, Math.min(sourceHeight - top, Math.round(height * sourceHeight)))
+  if (extractWidth < 8 || extractHeight < 8) throw new Error('CROP_RECT_TOO_SMALL')
+
+  const buffer = await sharp(rawBuffer)
+    .rotate()
+    .extract({ left, top, width: extractWidth, height: extractHeight })
+    .png()
+    .toBuffer()
+  return {
+    buffer,
+    mime: 'image/png',
+    originalName: file.display_name || file.original_name,
+    sourceName: file.display_name || file.original_name,
+    width: extractWidth,
+    height: extractHeight,
+  }
 }
 
 export async function seedanceRoutes(fastify: FastifyInstance) {
@@ -309,6 +357,73 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
     }
   )
 
+  fastify.post<{
+    Params: { id: string; cardId: string }
+    Body: {
+      file_id?: string
+      name?: string
+      crop?: {
+        x?: number
+        y?: number
+        width?: number
+        height?: number
+      }
+    }
+  }>(
+    '/projects/:id/seedance/cards/:cardId/local-references/crop-asset',
+    async (request, reply) => {
+      const user = requireSeedanceOperator(request, reply)
+      if (!user) return reply
+      await readProject(request.params.id)
+      const fileId = request.body?.file_id
+      if (!fileId) return reply.code(400).send({ error: 'ASSET_FILE_REQUIRED', message: '请选择要裁切的资产图' })
+      if (!request.body?.crop) return reply.code(400).send({ error: 'CROP_REQUIRED', message: '请先框选要裁切的区域' })
+      try {
+        const cropped = await cropAssetImageToBuffer(fileId, request.body.crop)
+        const result = await saveSeedanceLocalReference(request.params.id, request.params.cardId, {
+          buffer: cropped.buffer,
+          mime: cropped.mime,
+          originalName: cropped.originalName,
+          name: request.body.name || `${cropped.sourceName}_裁切`,
+        })
+        broadcast('seedance:updated', { project_id: request.params.id, card_id: request.params.cardId })
+        recordSystemLog({
+          request,
+          user,
+          level: 'info',
+          category: 'system',
+          action: 'crop_seedance_asset_reference',
+          result: 'success',
+          project_id: request.params.id,
+          message: '裁切 Seedance 卡片资产图',
+          cn_message: `${user.name} 给 Seedance 卡片裁切了一张当前卡片专用资产图。`,
+          detail: {
+            card_id: request.params.cardId,
+            source_file_id: fileId,
+            reference_id: result.reference.id,
+            name: result.reference.name,
+            width: cropped.width,
+            height: cropped.height,
+          },
+        })
+        return reply.code(201).send(result)
+      } catch (reason) {
+        const code = reason instanceof Error ? reason.message : 'CROP_ASSET_FAILED'
+        if (code === 'ASSET_FILE_NOT_FOUND') {
+          return reply.code(404).send({ error: code, message: '未找到资产图' })
+        }
+        if (code === 'ASSET_FILE_NOT_IMAGE') {
+          return reply.code(400).send({ error: code, message: '该资产不是图片，不能裁切' })
+        }
+        if (code === 'INVALID_CROP_RECT' || code === 'CROP_RECT_TOO_SMALL') {
+          return reply.code(400).send({ error: code, message: '裁切区域太小或无效，请重新框选' })
+        }
+        request.log.error({ err: reason }, 'crop seedance asset reference failed')
+        return reply.code(500).send({ error: 'CROP_ASSET_FAILED', message: '裁切资产图失败' })
+      }
+    }
+  )
+
   fastify.delete<{ Params: { id: string; cardId: string; referenceId: string } }>(
     '/projects/:id/seedance/cards/:cardId/local-references/:referenceId',
     async (request, reply) => {
@@ -462,6 +577,21 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
       const board = await readSeedanceBoard(request.params.id)
       const card = board.cards.find((candidate) => candidate.id === request.params.cardId)
       if (!card) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
+      const requirements = inferSeedanceCardAssetRequirements(card)
+      const freshCard = {
+        ...card,
+        ...requirements,
+        ...bindSeedanceCardAssets({ ...card, ...requirements }),
+      }
+      const preflightIssues = validateSeedanceGenerationPreflight(freshCard)
+      const blockingIssues = preflightIssues.filter((issue) => issue.level === 'error')
+      if (blockingIssues.length) {
+        return reply.code(400).send({
+          error: 'SEEDANCE_PREFLIGHT_FAILED',
+          message: blockingIssues.slice(0, 3).map((issue) => issue.message).join('\n'),
+          issues: blockingIssues,
+        })
+      }
       const task = await enqueueTask({
         type: 'seedance.video.generate',
         projectId: request.params.id,

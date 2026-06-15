@@ -83,6 +83,14 @@ export const seedanceApi = {
       .then((response) => response.data.card)
   },
 
+  cropAssetReference: (projectId: string, cardId: string, body: {
+    file_id: string
+    name?: string
+    crop: { x: number; y: number; width: number; height: number }
+  }) =>
+    client.post<{ card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/local-references/crop-asset`, body)
+      .then((response) => response.data.card),
+
   removeLocalReference: (projectId: string, cardId: string, referenceId: string) =>
     client.delete<{ ok: boolean; card: SeedanceCard }>(`/projects/${projectId}/seedance/cards/${cardId}/local-references/${referenceId}`)
       .then((response) => response.data.card),
