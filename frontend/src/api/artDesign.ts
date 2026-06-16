@@ -1,5 +1,5 @@
 import client from './client'
-import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity } from '@/types'
+import type { ArtDesignBoard, ArtDesignItem, ArtDesignReferenceMode, ArtDesignType, AssetCatalogEntity } from '@/types'
 
 type GenerateOptions = {
   model?: string
@@ -47,6 +47,24 @@ export const artDesignApi = {
 
   publish: (projectId: string, itemId: string) =>
     client.post<{ entity?: AssetCatalogEntity; item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/publish`).then((response) => response.data),
+
+  uploadReferences: (projectId: string, itemId: string, files: File[], mode?: ArtDesignReferenceMode, note?: string) => {
+    const form = new FormData()
+    files.forEach((file) => form.append('files', file))
+    if (mode) form.append('mode', mode)
+    if (note?.trim()) form.append('note', note.trim())
+    return client.post<{ item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/references`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then((response) => response.data.item)
+  },
+
+  updateReference: (projectId: string, itemId: string, referenceId: string, patch: { mode?: ArtDesignReferenceMode; note?: string }) =>
+    client.patch<{ item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/references/${referenceId}`, patch)
+      .then((response) => response.data.item),
+
+  removeReference: (projectId: string, itemId: string, referenceId: string) =>
+    client.delete<{ ok: boolean; item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/references/${referenceId}`)
+      .then((response) => response.data.item),
 
   submitReview: (projectId: string, itemId: string) =>
     client.post<{ item: ArtDesignItem }>(`/projects/${projectId}/art-design/items/${itemId}/submit-review`).then((response) => response.data),

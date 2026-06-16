@@ -169,6 +169,75 @@
 
             <p class="px-4 pt-3 text-xs text-ink-muted truncate">{{ item.description || '暂无描述' }}</p>
 
+            <div
+              v-if="canOperateArt || item.reference_images?.length"
+              class="mx-4 mt-3 rounded-xl border border-dashed p-3 transition-colors"
+              :class="referenceDragIds.has(item.id) ? 'border-brand-500 bg-brand-50/40' : 'border-line bg-bg-elevated/40'"
+              @dragenter.prevent="onReferenceDragEnter(item)"
+              @dragover.prevent="onReferenceDragEnter(item)"
+              @dragleave="onReferenceDragLeave(item, $event)"
+              @drop.prevent="onReferenceDrop(item, $event)"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <p class="text-xs font-medium text-ink-primary">风格 / 构图参考图</p>
+                  <p class="mt-0.5 text-[11px] text-ink-muted">可一次拖入多张图，生成时会按用途写入提示词并传给模型。</p>
+                </div>
+                <label
+                  v-if="canOperateArt && item.status !== 'submitted'"
+                  class="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1 text-xs text-ink-secondary transition-colors hover:border-brand-500/50 hover:text-brand-400"
+                >
+                  {{ referenceUploadingIds.has(item.id) ? '上传中...' : '添加' }}
+                  <input class="hidden" type="file" accept="image/*" multiple :disabled="referenceUploadingIds.has(item.id)" @change="onReferenceInputChange(item, $event)" />
+                </label>
+              </div>
+              <div v-if="item.reference_images?.length" class="mt-3 flex gap-2 overflow-x-auto pb-1">
+                <div
+                  v-for="reference in item.reference_images"
+                  :key="reference.id"
+                  class="group/reference relative w-24 shrink-0 overflow-hidden rounded-lg border border-line bg-bg-panel"
+                >
+                  <img :src="reference.public_url" class="h-14 w-full object-cover" :alt="reference.original_name || reference.id" />
+                  <select
+                    v-if="canOperateArt && item.status !== 'submitted'"
+                    class="w-full border-t border-line bg-bg-elevated px-1 py-1 text-[11px] text-ink-primary outline-none"
+                    :value="reference.mode"
+                    @change="updateReferenceMode(item, reference.id, ($event.target as HTMLSelectElement).value as ArtDesignReferenceMode)"
+                  >
+                    <option value="style">风格</option>
+                    <option value="composition">构图</option>
+                    <option value="general">通用</option>
+                  </select>
+                  <div v-else class="border-t border-line px-1 py-1 text-center text-[11px] text-ink-muted">
+                    {{ referenceModeLabel(reference.mode) }}
+                  </div>
+                  <button
+                    v-if="canOperateArt && item.status !== 'submitted'"
+                    type="button"
+                    class="absolute right-1 top-1 hidden h-5 w-5 items-center justify-center rounded-full bg-black/65 text-xs text-white group-hover/reference:flex"
+                    title="删除参考图"
+                    aria-label="删除参考图"
+                    @click="removeReference(item, reference.id)"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+              <div v-if="item.reference_images?.length" class="mt-3 rounded-lg border border-brand-500/15 bg-brand-50/20 px-3 py-2 text-[11px] leading-5 text-ink-secondary">
+                <p class="font-medium text-ink-primary">生成时会自动追加到提示词：</p>
+                <p
+                  v-for="(reference, referenceIndex) in item.reference_images"
+                  :key="`${reference.id}-instruction`"
+                  class="mt-1"
+                >
+                  参考图{{ referenceIndex + 1 }}（{{ reference.original_name || `图片${referenceIndex + 1}` }}）作为{{ referenceModeFullLabel(reference.mode) }}，{{ referenceModeInstruction(reference.mode) }}
+                </p>
+              </div>
+              <div v-else class="mt-3 rounded-lg border border-line/70 bg-bg-panel/45 px-3 py-2 text-center text-[11px] text-ink-muted">
+                拖入图片后，第一张默认风格参考，第二张默认构图参考。
+              </div>
+            </div>
+
             <div v-if="canOperateArt" class="p-4 flex gap-2">
               <button class="btn-secondary text-sm flex-1" :disabled="generatingIds.has(item.id) || !canGenerate(item)" @click="testGenerate(item)">
                 {{ generatingIds.has(item.id) ? '生成中...' : item.versions.length ? '重新生成' : '生成图片' }}
@@ -422,7 +491,7 @@ import { assetCatalogApi } from '@/api/assetCatalog'
 import { projectsApi } from '@/api/projects'
 import { tasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/authStore'
-import type { ArtDesignBoard, ArtDesignItem, ArtDesignType, AssetCatalogEntity, Project } from '@/types'
+import type { ArtDesignBoard, ArtDesignItem, ArtDesignReferenceMode, ArtDesignType, AssetCatalogEntity, Project, TaskEventPayload } from '@/types'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -438,6 +507,8 @@ const selectedIds = ref(new Set<string>())
 const savingIds = ref(new Set<string>())
 const generatingIds = ref(new Set<string>())
 const publishingIds = ref(new Set<string>())
+const referenceUploadingIds = ref(new Set<string>())
+const referenceDragIds = ref(new Set<string>())
 const trackedTasks = ref(new Map<string, string>())
 const message = ref('')
 const error = ref('')
@@ -454,7 +525,12 @@ const createItemForm = reactive({
   description: '',
   insertAfterItemId: '',
 })
-let pollTimer: ReturnType<typeof setInterval> | null = null
+let fallbackSyncTimer: ReturnType<typeof setInterval> | null = null
+let events: EventSource | null = null
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+let boardRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+const FALLBACK_TASK_SYNC_MS = 30000
 
 const FILTER_TYPES: Array<{ value: '' | ArtDesignType; label: string }> = [
   { value: '', label: '全部' },
@@ -479,6 +555,7 @@ const ART_IMAGE_MODELS = [
   { value: 'rh-image-pro-official', label: 'RH PRO 官方', desc: '图生图模型，需要参考图。' },
 ]
 const RESOLUTION_MODEL_VALUES = new Set(['nano-banana', 'rh-image-v2-official', 'rh-image-pro-official', 'rh-image-g-2'])
+const MAX_ART_REFERENCE_IMAGES = 6
 
 const items = computed(() => board.value?.items ?? [])
 const canOperateArt = computed(() => auth.canAccessArtWorkflow)
@@ -501,6 +578,111 @@ const scriptSourceLabel = computed(() => {
 
 function typeLabel(type: ArtDesignType) {
   return type === 'character' ? '人物' : type === 'scene' ? '场景' : '道具'
+}
+
+function referenceModeLabel(mode: ArtDesignReferenceMode) {
+  if (mode === 'style') return '风格'
+  if (mode === 'composition') return '构图'
+  return '通用'
+}
+
+function referenceModeFullLabel(mode: ArtDesignReferenceMode) {
+  if (mode === 'style') return '风格参考'
+  if (mode === 'composition') return '构图参考'
+  return '通用参考'
+}
+
+function referenceModeInstruction(mode: ArtDesignReferenceMode) {
+  if (mode === 'style') return '参考色彩、材质、光影和整体3D动画美术气质，不复制具体角色或场景。'
+  if (mode === 'composition') return '参考主体位置、镜头角度、前中后景关系和画面比例，不改变当前资产设定。'
+  return '辅助统一美术感觉和设计方向，当前资产名称、类型和描述优先。'
+}
+
+function defaultReferenceModeByIndex(index: number): ArtDesignReferenceMode {
+  if (index === 0) return 'style'
+  if (index === 1) return 'composition'
+  return 'general'
+}
+
+function pickImageFiles(fileList: FileList | null | undefined) {
+  return Array.from(fileList ?? []).filter((file) => file.type.startsWith('image/'))
+}
+
+async function uploadReferenceFiles(item: ArtDesignItem, files: File[]) {
+  if (!canOperateArt.value || item.status === 'submitted' || referenceUploadingIds.value.has(item.id)) return
+  const currentCount = item.reference_images?.length ?? 0
+  const remaining = MAX_ART_REFERENCE_IMAGES - currentCount
+  if (remaining <= 0) {
+    error.value = `每张美术卡片最多支持 ${MAX_ART_REFERENCE_IMAGES} 张参考图`
+    return
+  }
+  const targets = files.slice(0, remaining)
+  if (!targets.length) {
+    error.value = '请拖入图片文件'
+    return
+  }
+  referenceUploadingIds.value.add(item.id)
+  error.value = ''
+  try {
+    for (let index = 0; index < targets.length; index += 1) {
+      const updated = await artDesignApi.uploadReferences(
+        projectId.value,
+        item.id,
+        [targets[index]],
+        defaultReferenceModeByIndex(currentCount + index)
+      )
+      replaceItem(updated)
+    }
+    if (files.length > targets.length) {
+      message.value = `已上传 ${targets.length} 张参考图，超过上限的图片已自动忽略。`
+    }
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '上传参考图失败'
+  } finally {
+    referenceUploadingIds.value.delete(item.id)
+    referenceDragIds.value.delete(item.id)
+  }
+}
+
+function onReferenceDragEnter(item: ArtDesignItem) {
+  if (!canOperateArt.value || item.status === 'submitted') return
+  referenceDragIds.value.add(item.id)
+}
+
+function onReferenceDragLeave(item: ArtDesignItem, event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (current && related && current.contains(related)) return
+  referenceDragIds.value.delete(item.id)
+}
+
+async function onReferenceDrop(item: ArtDesignItem, event: DragEvent) {
+  referenceDragIds.value.delete(item.id)
+  await uploadReferenceFiles(item, pickImageFiles(event.dataTransfer?.files))
+}
+
+async function onReferenceInputChange(item: ArtDesignItem, event: Event) {
+  const input = event.target as HTMLInputElement
+  await uploadReferenceFiles(item, pickImageFiles(input.files))
+  input.value = ''
+}
+
+async function updateReferenceMode(item: ArtDesignItem, referenceId: string, mode: ArtDesignReferenceMode) {
+  try {
+    const updated = await artDesignApi.updateReference(projectId.value, item.id, referenceId, { mode })
+    replaceItem(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '更新参考图用途失败'
+  }
+}
+
+async function removeReference(item: ArtDesignItem, referenceId: string) {
+  try {
+    const updated = await artDesignApi.removeReference(projectId.value, item.id, referenceId)
+    replaceItem(updated)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '删除参考图失败'
+  }
 }
 
 function countWorkType(type: '' | ArtDesignType) {
@@ -793,6 +975,101 @@ async function restoreIgnored(item: ArtDesignItem) {
   message.value = `${item.name} 已恢复并选中，可参与批量生成。`
 }
 
+function buildEventsUrl() {
+  const url = new URL('/api/events', window.location.origin)
+  url.searchParams.set('project', projectId.value)
+  return url.toString()
+}
+
+function scheduleBoardRefresh() {
+  if (boardRefreshTimer) clearTimeout(boardRefreshTimer)
+  boardRefreshTimer = setTimeout(async () => {
+    boardRefreshTimer = null
+    try {
+      board.value = await artDesignApi.getBoard(projectId.value)
+    } catch {
+      // 下一次任务事件或兜底同步会继续刷新，避免临时网络错误打断页面操作。
+    }
+  }, 500)
+}
+
+function applyTrackedTaskUpdate(taskId: string, itemId: string, task: {
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+  error?: string
+}) {
+  if (task.status === 'done') {
+    trackedTasks.value.delete(taskId)
+    generatingIds.value.delete(itemId)
+    scheduleBoardRefresh()
+  } else if (task.status === 'failed' || task.status === 'cancelled') {
+    trackedTasks.value.delete(taskId)
+    generatingIds.value.delete(itemId)
+    error.value = `图片生成失败：${task.error || '请检查模型配置和余额。'}`
+  }
+}
+
+function handleTaskEvent(event: MessageEvent) {
+  const payload = JSON.parse(event.data) as TaskEventPayload
+  if (payload.project_id !== projectId.value || payload.type !== 'art.image.generate') return
+  const itemId = trackedTasks.value.get(payload.task_id)
+  if (!itemId) return
+  applyTrackedTaskUpdate(payload.task_id, itemId, {
+    status: payload.status,
+    error: payload.error,
+  })
+}
+
+function connectTaskEvents() {
+  events?.close()
+  events = new EventSource(buildEventsUrl())
+  events.addEventListener('task:queued', handleTaskEvent)
+  events.addEventListener('task:running', handleTaskEvent)
+  events.addEventListener('task:progress', handleTaskEvent)
+  events.addEventListener('task:done', handleTaskEvent)
+  events.addEventListener('task:failed', handleTaskEvent)
+  events.addEventListener('task:cancelled', handleTaskEvent)
+  events.onerror = () => {
+    events?.close()
+    void syncTrackedTasks()
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = setTimeout(connectTaskEvents, 3000)
+  }
+}
+
+async function syncTrackedTasks() {
+  if (!trackedTasks.value.size) return
+  try {
+    const tasks = await tasksApi.list({ projectId: projectId.value })
+    const byId = new Map(tasks.map((task) => [task.id, task]))
+    for (const [taskId, itemId] of [...trackedTasks.value.entries()]) {
+      const task = byId.get(taskId)
+      if (!task) {
+        trackedTasks.value.delete(taskId)
+        generatingIds.value.delete(itemId)
+        continue
+      }
+      applyTrackedTaskUpdate(taskId, itemId, task)
+    }
+  } catch {
+    // 兜底同步失败不阻塞页面，SSE 仍会继续接收任务状态。
+  }
+}
+
+async function recoverRunningTasks() {
+  try {
+    const tasks = await tasksApi.list({ projectId: projectId.value })
+    for (const task of tasks) {
+      if (task.type !== 'art.image.generate' || (task.status !== 'pending' && task.status !== 'running')) continue
+      const payload = task.payload as { itemId?: string } | undefined
+      if (!payload?.itemId) continue
+      trackedTasks.value.set(task.id, payload.itemId)
+      generatingIds.value.add(payload.itemId)
+    }
+  } catch {
+    // 只影响刷新后恢复生成中标记，不阻塞页面读取。
+  }
+}
+
 async function pollGeneratingTasks() {
   if (!trackedTasks.value.size) return
   for (const [taskId, itemId] of [...trackedTasks.value.entries()]) {
@@ -816,11 +1093,16 @@ async function pollGeneratingTasks() {
 
 onMounted(async () => {
   await loadData()
-  pollTimer = setInterval(pollGeneratingTasks, 1800)
+  await recoverRunningTasks()
+  connectTaskEvents()
+  fallbackSyncTimer = setInterval(syncTrackedTasks, FALLBACK_TASK_SYNC_MS)
 })
 
 onBeforeUnmount(() => {
-  if (pollTimer) clearInterval(pollTimer)
+  if (fallbackSyncTimer) clearInterval(fallbackSyncTimer)
+  if (reconnectTimer) clearTimeout(reconnectTimer)
+  if (boardRefreshTimer) clearTimeout(boardRefreshTimer)
+  events?.close()
 })
 </script>
 

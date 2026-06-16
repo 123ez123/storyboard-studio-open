@@ -6,6 +6,8 @@ import type {
   ArtDesignBoard,
   ArtDesignDecision,
   ArtDesignItem,
+  ArtDesignReferenceImage,
+  ArtDesignReferenceMode,
   ArtDesignStatus,
   ArtDesignType,
   ArtDesignVersion,
@@ -164,11 +166,15 @@ function normalizeArtDesignBoard(board: ArtDesignBoard): ArtDesignBoard {
   return {
     ...board,
     items: board.items.map((item) => {
-      if (item.type !== 'scene') return item
-      const prompt = normalizeScenePromptForEmptyStage(item.prompt)
-      const description = normalizeScenePromptForEmptyStage(item.description)
-      if (prompt === item.prompt && description === item.description) return item
-      return { ...item, prompt, description }
+      const normalizedItem: ArtDesignItem = {
+        ...item,
+        reference_images: Array.isArray(item.reference_images) ? item.reference_images : [],
+      }
+      if (normalizedItem.type !== 'scene') return normalizedItem
+      const prompt = normalizeScenePromptForEmptyStage(normalizedItem.prompt)
+      const description = normalizeScenePromptForEmptyStage(normalizedItem.description)
+      if (prompt === normalizedItem.prompt && description === normalizedItem.description) return normalizedItem
+      return { ...normalizedItem, prompt, description }
     }),
   }
 }
@@ -252,6 +258,7 @@ export function buildExtractedArtItems(input: {
       prompt: assetPrompt(type, name.trim(), enrichedDescription?.trim() ?? ''),
       decision: 'pending',
       status: 'pending_review',
+      reference_images: [],
       versions: [],
       created_at: timestamp,
       updated_at: timestamp,
@@ -306,6 +313,7 @@ export async function createArtDesignItem(projectId: string, input: {
       prompt: assetPrompt(input.type, name, description),
       decision: 'new_asset',
       status: 'ready_to_generate',
+      reference_images: [],
       versions: [],
       created_at: timestamp,
       updated_at: timestamp,
@@ -353,6 +361,118 @@ function detectImageExtension(buffer: Buffer) {
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpg'
   if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp'
   return 'png'
+}
+
+function referenceMimeByFilename(filename: string) {
+  const lower = filename.toLowerCase()
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  return 'image/png'
+}
+
+function normalizeReferenceMode(value: unknown): ArtDesignReferenceMode {
+  return value === 'composition' || value === 'general' ? value : 'style'
+}
+
+function referenceBaseName(value: string, fallback = 'reference') {
+  const withoutExtension = value.replace(/\.[a-zA-Z0-9]{1,8}$/, '')
+  const cleaned = withoutExtension
+    .replace(/[@#]/g, '')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 36)
+  return cleaned || fallback
+}
+
+export async function saveArtDesignReferenceImage(projectId: string, itemId: string, input: {
+  buffer: Buffer
+  mime: string
+  originalName?: string
+  mode?: ArtDesignReferenceMode
+  note?: string
+}) {
+  if (!input.mime.startsWith('image/')) throw new Error('INVALID_ART_REFERENCE_IMAGE')
+  const ext = detectImageExtension(input.buffer)
+  return mutateArtDesignBoard(projectId, async (board) => {
+    const index = board.items.findIndex((candidate) => candidate.id === itemId)
+    const item = board.items[index]
+    if (!item) throw new Error('ART_ITEM_NOT_FOUND')
+    if (item.status === 'submitted') throw new Error('ART_ITEM_ALREADY_PUBLISHED')
+    const referenceId = `art_ref_${nanoid(10)}`
+    const filename = `references/${referenceId}.${ext}`
+    await ensureDir(path.join(itemDir(projectId, itemId), 'references'))
+    await fs.writeFile(path.join(itemDir(projectId, itemId), filename), input.buffer)
+    const reference: ArtDesignReferenceImage = {
+      id: referenceId,
+      mode: normalizeReferenceMode(input.mode),
+      filename,
+      original_name: referenceBaseName(input.originalName || referenceId),
+      public_url: `/images/${projectId}/_art_design/${itemId}/${filename}`,
+      note: input.note?.trim() || undefined,
+      uploaded_at: new Date().toISOString(),
+    }
+    item.reference_images = [...(item.reference_images ?? []), reference]
+    item.updated_at = new Date().toISOString()
+    return { reference, item }
+  })
+}
+
+export async function updateArtDesignReferenceImage(projectId: string, itemId: string, referenceId: string, patch: {
+  mode?: ArtDesignReferenceMode
+  note?: string
+}) {
+  return mutateArtDesignBoard(projectId, (board) => {
+    const item = board.items.find((candidate) => candidate.id === itemId)
+    if (!item) throw new Error('ART_ITEM_NOT_FOUND')
+    if (item.status === 'submitted') throw new Error('ART_ITEM_ALREADY_PUBLISHED')
+    const index = (item.reference_images ?? []).findIndex((reference) => reference.id === referenceId)
+    if (index < 0) throw new Error('ART_REFERENCE_NOT_FOUND')
+    item.reference_images[index] = {
+      ...item.reference_images[index],
+      mode: patch.mode ? normalizeReferenceMode(patch.mode) : item.reference_images[index].mode,
+      note: patch.note === undefined ? item.reference_images[index].note : patch.note.trim() || undefined,
+    }
+    item.updated_at = new Date().toISOString()
+    return item
+  })
+}
+
+export async function removeArtDesignReferenceImage(projectId: string, itemId: string, referenceId: string) {
+  return mutateArtDesignBoard(projectId, async (board) => {
+    const item = board.items.find((candidate) => candidate.id === itemId)
+    if (!item) throw new Error('ART_ITEM_NOT_FOUND')
+    if (item.status === 'submitted') throw new Error('ART_ITEM_ALREADY_PUBLISHED')
+    const reference = (item.reference_images ?? []).find((candidate) => candidate.id === referenceId)
+    if (!reference) throw new Error('ART_REFERENCE_NOT_FOUND')
+    const baseDir = path.resolve(itemDir(projectId, itemId))
+    const filePath = path.resolve(path.join(baseDir, reference.filename))
+    const relative = path.relative(baseDir, filePath)
+    if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+      await fs.rm(filePath, { force: true })
+    }
+    item.reference_images = (item.reference_images ?? []).filter((candidate) => candidate.id !== referenceId)
+    item.updated_at = new Date().toISOString()
+    return item
+  })
+}
+
+export async function loadArtDesignReferenceImages(projectId: string, item: ArtDesignItem) {
+  const loaded = []
+  for (const reference of item.reference_images ?? []) {
+    const filePath = path.join(itemDir(projectId, item.id), reference.filename)
+    const buffer = await fs.readFile(filePath)
+    loaded.push({
+      id: reference.id,
+      name: reference.original_name || reference.id,
+      mode: reference.mode,
+      mime: referenceMimeByFilename(reference.filename),
+      filename: path.basename(reference.filename),
+      buffer,
+      note: reference.note,
+    })
+  }
+  return loaded
 }
 
 export async function saveArtDesignVersion(projectId: string, itemId: string, image: Buffer, meta: {

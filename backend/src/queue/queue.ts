@@ -12,6 +12,9 @@ export interface TaskEvents {
 const taskEvents = new EventEmitter()
 let tasksCache: TaskRecord[] = []
 let loaded = false
+let deferredPersistTimer: ReturnType<typeof setTimeout> | null = null
+
+const DEFERRED_PROGRESS_PERSIST_MS = 3000
 
 function sortTasks(tasks: TaskRecord[]) {
   tasks.sort((a, b) => a.createdAt - b.createdAt)
@@ -34,8 +37,21 @@ function toTaskBroadcastPayload(task: TaskRecord) {
 }
 
 async function persist() {
+  if (deferredPersistTimer) {
+    clearTimeout(deferredPersistTimer)
+    deferredPersistTimer = null
+  }
   sortTasks(tasksCache)
   await writeTasks(tasksCache)
+}
+
+function persistDeferred() {
+  if (deferredPersistTimer) return
+  deferredPersistTimer = setTimeout(() => {
+    deferredPersistTimer = null
+    sortTasks(tasksCache)
+    void writeTasks(tasksCache).catch(() => undefined)
+  }, DEFERRED_PROGRESS_PERSIST_MS)
 }
 
 async function ensureLoaded() {
@@ -117,7 +133,11 @@ export async function enqueueTask(input: EnqueueTaskInput) {
   return task
 }
 
-export async function updateTask(taskId: string, patch: Partial<TaskRecord>) {
+export async function updateTask(
+  taskId: string,
+  patch: Partial<TaskRecord>,
+  options: { persist?: 'immediate' | 'deferred' } = {}
+) {
   await ensureLoaded()
   const index = tasksCache.findIndex((task) => task.id === taskId)
   if (index < 0) return null
@@ -127,7 +147,11 @@ export async function updateTask(taskId: string, patch: Partial<TaskRecord>) {
     id: tasksCache[index].id,
   }
   tasksCache[index] = updated
-  await persist()
+  if (options.persist === 'deferred') {
+    persistDeferred()
+  } else {
+    await persist()
+  }
   emitChanged(updated)
   return updated
 }

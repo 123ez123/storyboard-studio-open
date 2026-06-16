@@ -9,7 +9,13 @@ import type { AuthUser } from '../services/authDb.js'
 import { getAssetFile } from '../services/assetCatalogDb.js'
 import { readProject, writeProject } from '../services/fileSystem.js'
 import { buildSeedanceEditingPackage } from '../services/seedanceEditingPackage.js'
-import { bindSeedanceCardAssets, inferSeedanceCardAssetRequirements, validateSeedanceGenerationPreflight } from '../services/seedanceParser.js'
+import { bindSeedanceCardAssets, inferSeedanceCardAssetRequirements, seedanceCardWithSelectedSlotBindings, validateSeedanceGenerationPreflight } from '../services/seedanceParser.js'
+import {
+  appendSeedancePromptChatMessage,
+  clearSeedancePromptChat,
+  readSeedancePromptChat,
+  type SeedancePromptChatCardContext,
+} from '../services/seedancePromptChat.js'
 import {
   addSeedanceContinuityReference,
   createSeedanceCard,
@@ -130,6 +136,17 @@ function cardPatch(body: Partial<SeedanceCard>): Partial<SeedanceCard> {
   ) as Partial<SeedanceCard>
 }
 
+function seedancePreflightFailure(card: SeedanceCard, options: { requireReferenceImage?: boolean } = {}) {
+  const issues = validateSeedanceGenerationPreflight(seedanceCardWithSelectedSlotBindings(card), options)
+  const blockingIssues = issues.filter((issue) => issue.level === 'error')
+  if (!blockingIssues.length) return null
+  return {
+    error: 'SEEDANCE_PREFLIGHT_FAILED',
+    message: blockingIssues.slice(0, 3).map((issue) => issue.message).join('\n'),
+    issues: blockingIssues,
+  }
+}
+
 function normalizeContinuityMode(value: unknown): SeedanceContinuityReferenceMode {
   if (value === 'composition' || value === 'first_frame' || value === 'custom') return value
   return 'lighting'
@@ -187,6 +204,72 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
     try {
       await readProject(request.params.id)
       return readBoardWithFreshBindings(request.params.id)
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
+    }
+  })
+
+  fastify.get<{ Params: { id: string } }>('/projects/:id/seedance/prompt-chat', async (request, reply) => {
+    if (!requireAuthUser(request, reply)) return reply
+    try {
+      await readProject(request.params.id)
+      return readSeedancePromptChat(request.params.id)
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
+    }
+  })
+
+  fastify.post<{
+    Params: { id: string }
+    Body: { content?: string; card_context?: SeedancePromptChatCardContext }
+  }>('/projects/:id/seedance/prompt-chat/messages', async (request, reply) => {
+    const user = requireSeedanceOperator(request, reply)
+    if (!user) return reply
+    try {
+      await readProject(request.params.id)
+      const result = await appendSeedancePromptChatMessage(
+        request.params.id,
+        request.body?.content ?? '',
+        request.body?.card_context
+      )
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'generation',
+        action: 'seedance_prompt_chat',
+        result: 'success',
+        project_id: request.params.id,
+        message: 'Seedance prompt chat completed',
+        cn_message: `${user.name} 使用 DeepSeek 优化 Seedance 提示词。`,
+        detail: { card_id: request.body?.card_context?.card_id },
+      })
+      return result
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'DeepSeek 提示词助手请求失败'
+      const status = message === 'MESSAGE_REQUIRED' ? 400 : 500
+      return reply.code(status).send({ error: 'SEEDANCE_PROMPT_CHAT_FAILED', message })
+    }
+  })
+
+  fastify.delete<{ Params: { id: string } }>('/projects/:id/seedance/prompt-chat', async (request, reply) => {
+    const user = requireSeedanceOperator(request, reply)
+    if (!user) return reply
+    try {
+      await readProject(request.params.id)
+      const chat = await clearSeedancePromptChat(request.params.id)
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'system',
+        action: 'clear_seedance_prompt_chat',
+        result: 'success',
+        project_id: request.params.id,
+        message: 'Seedance prompt chat cleared',
+        cn_message: `${user.name} 清空了当前项目的 Seedance DeepSeek 对话。`,
+      })
+      return chat
     } catch {
       return reply.code(404).send({ error: 'NOT_FOUND', message: '项目不存在' })
     }
@@ -521,6 +604,8 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
       const board = await readSeedanceBoard(request.params.id)
       const card = board.cards.find((candidate) => candidate.id === request.params.cardId)
       if (!card) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
+      const preflightFailure = seedancePreflightFailure(card, { requireReferenceImage: false })
+      if (preflightFailure) return reply.code(400).send(preflightFailure)
       const task = await enqueueTask({
         type: 'seedance.preview.generate',
         projectId: request.params.id,
@@ -543,6 +628,16 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
         : board.cards.map((card) => card.id)
       const targets = board.cards.filter((card) => ids.includes(card.id))
       if (!targets.length) return reply.code(400).send({ error: 'NO_CARDS', message: '请先生成视频卡片' })
+      const preflightFailures = targets
+        .map((card) => ({ card, failure: seedancePreflightFailure(card, { requireReferenceImage: false }) }))
+        .filter((item): item is { card: SeedanceCard; failure: NonNullable<ReturnType<typeof seedancePreflightFailure>> } => Boolean(item.failure))
+      if (preflightFailures.length) {
+        return reply.code(400).send({
+          error: 'SEEDANCE_PREFLIGHT_FAILED',
+          message: preflightFailures.slice(0, 3).map(({ card, failure }) => `${card.title}：${failure.message}`).join('\n'),
+          issues: preflightFailures.flatMap(({ card, failure }) => failure.issues.map((issue) => ({ ...issue, card_id: card.id, card_title: card.title }))),
+        })
+      }
       const tasks = []
       for (const card of targets) {
         const task = await enqueueTask({
@@ -577,21 +672,8 @@ export async function seedanceRoutes(fastify: FastifyInstance) {
       const board = await readSeedanceBoard(request.params.id)
       const card = board.cards.find((candidate) => candidate.id === request.params.cardId)
       if (!card) return reply.code(404).send({ error: 'SEEDANCE_CARD_NOT_FOUND', message: '视频卡片不存在' })
-      const requirements = inferSeedanceCardAssetRequirements(card)
-      const freshCard = {
-        ...card,
-        ...requirements,
-        ...bindSeedanceCardAssets({ ...card, ...requirements }),
-      }
-      const preflightIssues = validateSeedanceGenerationPreflight(freshCard)
-      const blockingIssues = preflightIssues.filter((issue) => issue.level === 'error')
-      if (blockingIssues.length) {
-        return reply.code(400).send({
-          error: 'SEEDANCE_PREFLIGHT_FAILED',
-          message: blockingIssues.slice(0, 3).map((issue) => issue.message).join('\n'),
-          issues: blockingIssues,
-        })
-      }
+      const preflightFailure = seedancePreflightFailure(card)
+      if (preflightFailure) return reply.code(400).send(preflightFailure)
       const task = await enqueueTask({
         type: 'seedance.video.generate',
         projectId: request.params.id,

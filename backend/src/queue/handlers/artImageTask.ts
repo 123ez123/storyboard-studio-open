@@ -3,7 +3,7 @@ import fs from 'fs/promises'
 import sharp from 'sharp'
 import { generateImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
 import { readProject } from '../../services/fileSystem.js'
-import { readArtDesignBoard, saveArtDesignVersion } from '../../services/artDesignStore.js'
+import { loadArtDesignReferenceImages, readArtDesignBoard, saveArtDesignVersion } from '../../services/artDesignStore.js'
 import { getAssetEntity } from '../../services/assetCatalogDb.js'
 import type { GenerateImageBody } from '../../types/index.js'
 import type { TaskWorkerHandler } from '../worker.js'
@@ -68,6 +68,36 @@ function appendViewLabelInstruction(prompt: string, type: string) {
   ].join('\n')
 }
 
+function artReferenceModeLabel(mode: string) {
+  if (mode === 'style') return '风格参考'
+  if (mode === 'composition') return '构图参考'
+  return '通用参考'
+}
+
+function artReferenceModeInstruction(mode: string) {
+  if (mode === 'style') {
+    return '参考色彩、材质、光影、整体3D动画美术气质和画面质感，不复制其中的具体角色、场景或道具。'
+  }
+  if (mode === 'composition') {
+    return '参考主体位置、镜头角度、画面比例、前中后景关系和空间层次，不改变当前资产设定。'
+  }
+  return '只作为辅助参考，帮助统一美术感觉和设计方向，当前资产名称、类型和描述优先级最高。'
+}
+
+function appendArtReferenceInstruction(prompt: string, references: Array<{ name: string; mode: string; note?: string }>) {
+  if (!references.length) return prompt
+  return [
+    prompt,
+    '',
+    '【美术参考图使用说明】',
+    ...references.map((reference, index) => {
+      const note = reference.note?.trim() ? `补充说明：${reference.note.trim()}` : ''
+      return `参考图${index + 1}（${artReferenceModeLabel(reference.mode)}，${reference.name}）：${artReferenceModeInstruction(reference.mode)}${note}`
+    }),
+    '所有参考图只服务当前美术资产卡片，不能新增无关角色、剧情动作、文字、水印或Logo。',
+  ].join('\n')
+}
+
 export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, reportProgress, signal }) => {
   const payload = task.payload as ArtImageTaskPayload
   if (!payload?.projectId || !payload?.itemId) throw new Error('无效的美术生成任务参数')
@@ -76,9 +106,20 @@ export const handleArtImageGenerateTask: TaskWorkerHandler = async ({ task, repo
   const item = board.items.find((candidate) => candidate.id === payload.itemId)
   if (!item) throw new Error('美术卡片不存在')
   const project = await readProject(payload.projectId)
-  const prompt = appendViewLabelInstruction(payload.body.prompt?.trim() || item.prompt, item.type)
+  let prompt = appendViewLabelInstruction(payload.body.prompt?.trim() || item.prompt, item.type)
   if (!prompt) throw new Error('美术提示词不能为空')
   const references: GenerateReferenceImage[] = []
+  const artReferences = await loadArtDesignReferenceImages(payload.projectId, item)
+  references.push(...artReferences.map((reference) => ({
+    id: reference.id,
+    name: reference.name,
+    type: item.type,
+    mime: reference.mime,
+    filename: reference.filename,
+    buffer: reference.buffer,
+    data_url: `data:${reference.mime};base64,${reference.buffer.toString('base64')}`,
+  })))
+  prompt = appendArtReferenceInstruction(prompt, artReferences)
   if (item.decision === 'new_variant' && item.existing_entity_id) {
     const existing = getAssetEntity(item.existing_entity_id)
     // 中文说明：美术选了具体旧变体时，优先用该变体的图作为身份参考；没有选择时再回退到默认图片。

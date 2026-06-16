@@ -123,6 +123,8 @@ async function runTask(task: TaskRecord) {
         const updated = await updateTask(task.id, {
           progress,
           result: partialResult ?? latest.result,
+        }, {
+          persist: 'deferred',
         })
         if (updated) {
           broadcastTask('task:progress', toTaskBroadcastPayload(updated))

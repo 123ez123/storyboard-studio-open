@@ -6,6 +6,32 @@ type GenerateImageOptions = {
   imageSize?: string
 }
 
+export type SeedancePromptChatMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+  card_id?: string
+}
+
+export type SeedancePromptChat = {
+  project_id: string
+  messages: SeedancePromptChatMessage[]
+  updated_at: string
+}
+
+export type SeedancePromptChatCardContext = {
+  card_id?: string
+  title?: string
+  description?: string
+  prompt?: string
+  duration?: number
+  character_names?: string[]
+  scene_names?: string[]
+  prop_names?: string[]
+  asset_bindings?: Array<{ name?: string; type?: string; file_id?: string; alias?: string }>
+}
+
 function downloadBlob(blob: Blob, fileName: string) {
   const url = window.URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -27,6 +53,18 @@ function filenameFromDisposition(value: string | undefined, fallback: string) {
 export const seedanceApi = {
   getBoard: (projectId: string) =>
     client.get<SeedanceBoard>(`/projects/${projectId}/seedance`).then((response) => response.data),
+
+  getPromptChat: (projectId: string) =>
+    client.get<SeedancePromptChat>(`/projects/${projectId}/seedance/prompt-chat`).then((response) => response.data),
+
+  sendPromptChatMessage: (projectId: string, body: { content: string; card_context?: SeedancePromptChatCardContext }) =>
+    client.post<{ chat: SeedancePromptChat; message: SeedancePromptChatMessage }>(
+      `/projects/${projectId}/seedance/prompt-chat/messages`,
+      body
+    ).then((response) => response.data),
+
+  clearPromptChat: (projectId: string) =>
+    client.delete<SeedancePromptChat>(`/projects/${projectId}/seedance/prompt-chat`).then((response) => response.data),
 
   extract: (projectId: string, script?: string) =>
     client.post<{ taskId: string; status: string }>(`/projects/${projectId}/seedance/extract`, { script }).then((response) => response.data),

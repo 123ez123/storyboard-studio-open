@@ -364,8 +364,9 @@ export interface SeedanceGenerationPreflightIssue {
   message: string
 }
 
-export function validateSeedanceGenerationPreflight(card: SeedanceCard): SeedanceGenerationPreflightIssue[] {
+export function validateSeedanceGenerationPreflight(card: SeedanceCard, options: { requireReferenceImage?: boolean } = {}): SeedanceGenerationPreflightIssue[] {
   const issues: SeedanceGenerationPreflightIssue[] = []
+  const requireReferenceImage = options.requireReferenceImage ?? true
   const normalizedPrompt = normalizePromptPreservingLocalReferences(card)
   const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
   const referenceEntries = promptImageReferenceEntries(normalizedPrompt)
@@ -395,8 +396,9 @@ export function validateSeedanceGenerationPreflight(card: SeedanceCard): Seedanc
       if (!matched) {
         issues.push({
           level: 'error',
-          message: `@图片${index}（${label}）没有匹配到卡槽图片，请先加入对应资产或删除该引用。`,
+          message: `提示词引用了 @图片${index}（${label}），但这个资产没有勾选在当前卡槽。请勾选该资产，或删除这条引用。`,
         })
+        continue
       }
     }
   }
@@ -404,7 +406,7 @@ export function validateSeedanceGenerationPreflight(card: SeedanceCard): Seedanc
   const referencedAssetBindings = referencedImageBindingsByPrompt(normalizedPrompt, imageBindings)
   const hasLocalReference = card.local_references.some((reference) => promptMentionsNamedReference(normalizedPrompt, reference.name))
   const hasContinuityReference = card.continuity_references.some((reference, index) => normalizedPrompt.includes(continuityAliasForPreflight(reference.mode, index)))
-  if (!referencedAssetBindings.length && !hasLocalReference && !hasContinuityReference) {
+  if (requireReferenceImage && !referencedAssetBindings.length && !hasLocalReference && !hasContinuityReference) {
     issues.push({
       level: 'error',
       message: '没有检测到可上传的参考图，请在卡槽加入图片资产，或在提示词里 @ 图片/参考帧后再生成。',
@@ -1768,6 +1770,49 @@ export function bindSeedanceCardAssets(card: SeedanceCard): Pick<SeedanceCard, '
 
   return {
     asset_catalog_file_ids: Array.from(existingIds),
+    asset_bindings: bindings,
+  }
+}
+
+export function seedanceCardWithSelectedSlotBindings(card: SeedanceCard): SeedanceCard {
+  const catalog = listAssetEntities({ includeArchived: false })
+  const excludedFileIds = new Set(card.asset_catalog_excluded_file_ids ?? [])
+  const selectedIds = card.asset_catalog_file_ids
+    .filter((fileId) => fileId && !excludedFileIds.has(fileId))
+    .filter((fileId, index, source) => source.indexOf(fileId) === index)
+  const bindings: SeedanceAssetBinding[] = []
+
+  for (const fileId of selectedIds) {
+    const entity = catalog.find((candidate) => candidate.files.some((file) => file.id === fileId))
+    const file = entity?.files.find((candidate) => candidate.id === fileId)
+    if (!entity || !file || !file.public_url) continue
+    if (entity.type === 'audio') {
+      if (file.file_type !== 'audio') continue
+      bindings.push({
+        file_id: file.id,
+        entity_id: entity.id,
+        name: entity.display_name,
+        type: 'audio',
+        public_url: file.public_url,
+      })
+      continue
+    }
+    if (!['character', 'scene', 'prop', 'reference'].includes(entity.type)) continue
+    if (file.file_type !== 'image' && file.file_type !== 'reference') continue
+    bindings.push({
+      file_id: file.id,
+      entity_id: entity.id,
+      name: entity.display_name,
+      type: entity.type === 'reference' || file.file_type === 'reference'
+        ? 'reference'
+        : entity.type as SeedanceAssetBinding['type'],
+      public_url: file.public_url,
+    })
+  }
+
+  return {
+    ...card,
+    asset_catalog_file_ids: selectedIds,
     asset_bindings: bindings,
   }
 }

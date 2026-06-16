@@ -158,6 +158,18 @@ export interface ArtDesignVersion {
   height?: number
 }
 
+export type ArtDesignReferenceMode = 'style' | 'composition' | 'general'
+
+export interface ArtDesignReferenceImage {
+  id: string
+  mode: ArtDesignReferenceMode
+  filename: string
+  original_name?: string
+  public_url: string
+  note?: string
+  uploaded_at: string
+}
+
 export interface ArtDesignItem {
   id: string
   source?: 'script' | 'manual'
@@ -178,6 +190,7 @@ export interface ArtDesignItem {
   reviewer_name?: string
   review_note?: string
   reviewed_at?: string
+  reference_images: ArtDesignReferenceImage[]
   versions: ArtDesignVersion[]
   created_at: string
   updated_at: string

@@ -11,7 +11,10 @@ import {
   isGeneratableDecision,
   mergeExtractedArtItems,
   readArtDesignBoard,
+  removeArtDesignReferenceImage,
   resolveArtDesignVersionPath,
+  saveArtDesignReferenceImage,
+  updateArtDesignReferenceImage,
   updateArtDesignItem,
   writeArtDesignBoard,
 } from '../services/artDesignStore.js'
@@ -26,7 +29,7 @@ import {
 import { managedAssetPublicRoot } from './assetCatalog.js'
 import { requireAuthUser } from '../services/authRequest.js'
 import type { AuthUser } from '../services/authDb.js'
-import type { ArtDesignDecision, ArtDesignStatus, ArtDesignType, GenerateImageBody } from '../types/index.js'
+import type { ArtDesignDecision, ArtDesignReferenceMode, ArtDesignStatus, ArtDesignType, GenerateImageBody } from '../types/index.js'
 import { enqueueTask } from '../queue/queue.js'
 import { recordSystemLog } from '../services/systemLog.js'
 import { broadcast } from '../services/sse.js'
@@ -76,6 +79,10 @@ function status(value: unknown): ArtDesignStatus | undefined {
     value === 'submitted' || value === 'removed'
     ? value
     : undefined
+}
+
+function referenceMode(value: unknown): ArtDesignReferenceMode | undefined {
+  return value === 'style' || value === 'composition' || value === 'general' ? value : undefined
 }
 
 async function seedanceRowsForArtContext(projectId: string) {
@@ -403,6 +410,111 @@ export async function artDesignRoutes(fastify: FastifyInstance) {
     broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
     return { item }
   })
+
+  fastify.post<{ Params: { id: string; itemId: string } }>(
+    '/projects/:id/art-design/items/:itemId/references',
+    async (request, reply) => {
+      const user = requireArtOperator(request, reply)
+      if (!user) return reply
+      const current = (await readArtDesignBoard(request.params.id)).items.find((item) => item.id === request.params.itemId)
+      if (!current) return reply.code(404).send({ error: 'NOT_FOUND', message: '美术卡片不存在' })
+      if (current.status === 'submitted') {
+        return reply.code(409).send({ error: 'ART_ITEM_ALREADY_PUBLISHED', message: '该卡片已加入资产库，不能继续修改参考图' })
+      }
+
+      const parts = request.parts()
+      const fields: Record<string, string> = {}
+      const files: Array<{ buffer: Buffer; mime: string; originalName: string }> = []
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          if (!part.mimetype?.startsWith('image/')) {
+            return reply.code(400).send({ error: 'INVALID_IMAGE', message: '只支持上传图片文件' })
+          }
+          const chunks: Buffer[] = []
+          for await (const chunk of part.file) chunks.push(chunk)
+          files.push({
+            buffer: Buffer.concat(chunks),
+            mime: part.mimetype,
+            originalName: part.filename || 'reference.png',
+          })
+        } else {
+          fields[part.fieldname] = String(part.value ?? '')
+        }
+      }
+      if (!files.length) return reply.code(400).send({ error: 'IMAGE_REQUIRED', message: '请先拖入至少一张图片' })
+      const mode = referenceMode(fields.mode) ?? 'general'
+      const saved = []
+      for (const file of files) {
+        saved.push(await saveArtDesignReferenceImage(request.params.id, request.params.itemId, {
+          buffer: file.buffer,
+          mime: file.mime,
+          originalName: file.originalName,
+          mode,
+          note: fields.note,
+        }))
+      }
+      const latest = saved[saved.length - 1]
+      broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
+      recordSystemLog({
+        request,
+        user,
+        level: 'info',
+        category: 'asset',
+        action: 'upload_art_reference_images',
+        result: 'success',
+        project_id: request.params.id,
+        message: '上传美术资产参考图',
+        cn_message: `${user.name} 给美术资产 ${current.name} 上传了 ${saved.length} 张参考图。`,
+        detail: { item_id: request.params.itemId, count: saved.length },
+      })
+      return reply.code(201).send({
+        references: saved.map((item) => item.reference),
+        item: latest.item,
+      })
+    }
+  )
+
+  fastify.patch<{
+    Params: { id: string; itemId: string; referenceId: string }
+    Body: { mode?: string; note?: string }
+  }>(
+    '/projects/:id/art-design/items/:itemId/references/:referenceId',
+    async (request, reply) => {
+      if (!requireArtOperator(request, reply)) return reply
+      const mode = request.body.mode === undefined ? undefined : referenceMode(request.body.mode)
+      if (request.body.mode !== undefined && !mode) {
+        return reply.code(400).send({ error: 'INVALID_REFERENCE_MODE', message: '参考图用途不正确' })
+      }
+      try {
+        const item = await updateArtDesignReferenceImage(request.params.id, request.params.itemId, request.params.referenceId, {
+          mode,
+          note: request.body.note,
+        })
+        broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
+        return { item }
+      } catch (reason) {
+        const code = reason instanceof Error ? reason.message : 'UPDATE_REFERENCE_FAILED'
+        const statusCode = code === 'ART_REFERENCE_NOT_FOUND' || code === 'ART_ITEM_NOT_FOUND' ? 404 : 400
+        return reply.code(statusCode).send({ error: code, message: code === 'ART_ITEM_ALREADY_PUBLISHED' ? '该卡片已加入资产库，不能继续修改参考图' : '更新参考图失败' })
+      }
+    }
+  )
+
+  fastify.delete<{ Params: { id: string; itemId: string; referenceId: string } }>(
+    '/projects/:id/art-design/items/:itemId/references/:referenceId',
+    async (request, reply) => {
+      if (!requireArtOperator(request, reply)) return reply
+      try {
+        const item = await removeArtDesignReferenceImage(request.params.id, request.params.itemId, request.params.referenceId)
+        broadcast('art-design:updated', { project_id: request.params.id, item_id: request.params.itemId })
+        return { ok: true, item }
+      } catch (reason) {
+        const code = reason instanceof Error ? reason.message : 'REMOVE_REFERENCE_FAILED'
+        const statusCode = code === 'ART_REFERENCE_NOT_FOUND' || code === 'ART_ITEM_NOT_FOUND' ? 404 : 400
+        return reply.code(statusCode).send({ error: code, message: code === 'ART_ITEM_ALREADY_PUBLISHED' ? '该卡片已加入资产库，不能继续修改参考图' : '删除参考图失败' })
+      }
+    }
+  )
 
   fastify.post<{ Params: { id: string; itemId: string }; Body: GenerateImageBody }>(
     '/projects/:id/art-design/items/:itemId/generate',

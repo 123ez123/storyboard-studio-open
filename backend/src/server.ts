@@ -81,24 +81,36 @@ const fastify = Fastify({
     : true,
 })
 
+function shouldBroadcastRequestLog(url: string) {
+  // 静态媒体请求数量很大，前端日志面板只保留业务接口，避免图片/视频加载刷屏拖慢页面。
+  return !(
+    url.startsWith('/images/')
+    || url.startsWith('/managed-assets/')
+  )
+}
+
 // 拦截 Fastify 请求/响应日志，推送到 SSE 日志流
 fastify.addHook('onRequest', (request, _reply, done) => {
-  broadcastLog({
-    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-    level: 'info',
-    message: `${request.method} ${request.url}`,
-  })
+  if (shouldBroadcastRequestLog(request.url)) {
+    broadcastLog({
+      time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      level: 'info',
+      message: `${request.method} ${request.url}`,
+    })
+  }
   done()
 })
 
 fastify.addHook('onResponse', (request, reply, done) => {
   const elapsed = Math.round(reply.elapsedTime)
-  broadcastLog({
-    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-    level: reply.statusCode >= 400 ? 'error' : 'info',
-    message: `${reply.statusCode} ${request.method} ${request.url}`,
-    detail: `${elapsed}ms`,
-  })
+  if (reply.statusCode >= 400 || shouldBroadcastRequestLog(request.url)) {
+    broadcastLog({
+      time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      level: reply.statusCode >= 400 ? 'error' : 'info',
+      message: `${reply.statusCode} ${request.method} ${request.url}`,
+      detail: `${elapsed}ms`,
+    })
+  }
   done()
 })
 

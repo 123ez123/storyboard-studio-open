@@ -5,7 +5,7 @@ import { config } from '../../config.js'
 import { generateImage, type GenerateReferenceImage } from '../../services/imageGenerator.js'
 import { getAssetFile } from '../../services/assetCatalogDb.js'
 import { readProject } from '../../services/fileSystem.js'
-import { analyzeSeedanceScript, bindSeedanceCardAssets, buildSeedanceReferencePrompt, normalizeSeedancePromptAssetReferences, referencedImageBindingsByPrompt } from '../../services/seedanceParser.js'
+import { analyzeSeedanceScript, buildSeedanceReferencePrompt, normalizeSeedancePromptAssetReferences, referencedImageBindingsByPrompt, seedanceCardWithSelectedSlotBindings, validateSeedanceGenerationPreflight } from '../../services/seedanceParser.js'
 import {
   readSeedanceBoard,
   loadSeedanceContinuityReferenceImages,
@@ -184,7 +184,8 @@ async function loadAssetAudio(fileId: string) {
 }
 
 function selectedImageFileIds(card: SeedanceCard) {
-  const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio')
+  const selectedIds = new Set((card.asset_catalog_file_ids ?? []).filter((fileId) => !(card.asset_catalog_excluded_file_ids ?? []).includes(fileId)))
+  const imageBindings = card.asset_bindings.filter((binding) => binding.type !== 'audio' && selectedIds.has(binding.file_id))
   const sourceBindings = imageBindings.length
     ? imageBindings
     : card.asset_catalog_file_ids.map((fileId) => ({ file_id: fileId, entity_id: '', name: '', type: 'character' as const, public_url: '' }))
@@ -201,8 +202,9 @@ function selectedImageFileIds(card: SeedanceCard) {
 }
 
 function selectedAudioFileIds(card: SeedanceCard) {
+  const selectedIds = new Set((card.asset_catalog_file_ids ?? []).filter((fileId) => !(card.asset_catalog_excluded_file_ids ?? []).includes(fileId)))
   return card.asset_bindings
-    .filter((binding) => binding.type === 'audio')
+    .filter((binding) => binding.type === 'audio' && selectedIds.has(binding.file_id))
     .map((binding) => binding.file_id)
     .filter((fileId) => getAssetFile(fileId)?.file_type === 'audio')
     .filter((fileId, index, source) => source.indexOf(fileId) === index)
@@ -214,11 +216,6 @@ async function selectedCard(projectId: string, cardId: string) {
   const card = board.cards.find((candidate) => candidate.id === cardId)
   if (!card) throw new Error('SEEDANCE_CARD_NOT_FOUND')
   return card
-}
-
-async function refreshCardBindings(projectId: string, card: SeedanceCard) {
-  const binding = bindSeedanceCardAssets(card)
-  return updateSeedanceCard(projectId, card.id, binding)
 }
 
 function buildPreviewPrompt(card: SeedanceCard) {
@@ -501,8 +498,10 @@ export const handleSeedancePreviewTask: TaskWorkerHandler = async ({ task, repor
   const payload = task.payload as SeedancePreviewPayload
   if (!payload?.projectId || !payload?.cardId) throw new Error('无效的 Seedance 预览任务参数')
   try {
-    let card = await selectedCard(payload.projectId, payload.cardId)
-    card = await refreshCardBindings(payload.projectId, card) ?? card
+    const card = seedanceCardWithSelectedSlotBindings(await selectedCard(payload.projectId, payload.cardId))
+    const preflightIssues = validateSeedanceGenerationPreflight(card, { requireReferenceImage: false })
+    const blockingIssues = preflightIssues.filter((issue) => issue.level === 'error')
+    if (blockingIssues.length) throw new Error(blockingIssues.slice(0, 3).map((issue) => issue.message).join('\n'))
     const visiblePrompt = buildSeedanceReferencePrompt(card)
     const assetReferences = await Promise.all(selectedImageFileIds(card).map(loadAssetImage))
     const localReferences = await loadLocalReferenceImages(payload.projectId, card, visiblePrompt)
@@ -541,8 +540,10 @@ export const handleSeedanceVideoTask: TaskWorkerHandler = async ({ task, reportP
   const payload = task.payload as SeedanceVideoPayload
   if (!payload?.projectId || !payload?.cardId) throw new Error('无效的 Seedance 视频任务参数')
   try {
-    let card = await selectedCard(payload.projectId, payload.cardId)
-    card = await refreshCardBindings(payload.projectId, card) ?? card
+    const card = seedanceCardWithSelectedSlotBindings(await selectedCard(payload.projectId, payload.cardId))
+    const preflightIssues = validateSeedanceGenerationPreflight(card)
+    const blockingIssues = preflightIssues.filter((issue) => issue.level === 'error')
+    if (blockingIssues.length) throw new Error(blockingIssues.slice(0, 3).map((issue) => issue.message).join('\n'))
     const assetReferences = await Promise.all(selectedImageFileIds(card).map(loadAssetImage))
     const visiblePrompt = buildSeedanceReferencePrompt(card)
     const localReferences = await loadLocalReferenceImages(payload.projectId, card, visiblePrompt)

@@ -126,6 +126,7 @@
           <article
             class="card-hover overflow-hidden"
             :class="immersiveMode ? 'bg-black border-line/70' : ''"
+            @pointerdown.capture="selectPromptChatCard(card.id)"
             @pointerenter="playCardVideo(card.id)"
             @mouseenter="playCardVideo(card.id)"
             @mouseleave="pauseCardVideo(card.id)"
@@ -157,6 +158,8 @@
                   class="h-full w-full object-cover"
                   :src="visiblePreview(card)?.public_url"
                   :alt="card.title"
+                  loading="lazy"
+                  decoding="async"
                 />
                 <span class="absolute bottom-2 right-2 rounded-full bg-black/55 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
                   放大查看
@@ -244,6 +247,8 @@
                     :src="asset.public_url"
                     :title="`@${asset.name}`"
                     :alt="asset.name"
+                    loading="lazy"
+                    decoding="async"
                   />
                 </div>
                 <span
@@ -339,6 +344,8 @@
                           :src="selectedPreview(card)?.public_url"
                           :alt="card.title"
                           draggable="false"
+                          loading="lazy"
+                          decoding="async"
                         />
                       </button>
                       <div v-else class="flex min-h-[18rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-muted">
@@ -381,7 +388,7 @@
                   v-model="card.prompt"
                   class="input min-h-[360px] pr-12 text-sm leading-relaxed"
                   placeholder="Seedance2.0 提示词。输入 @ 选择资产图片或已引用参考帧。"
-                  @input="handlePromptInput(card)"
+                  @input="handlePromptInput($event, card)"
                   @keydown="handlePromptKeydown($event, card)"
                   @blur="handlePromptBlur"
                 />
@@ -448,9 +455,9 @@
                     type="button"
                     class="rounded-full border border-brand-500/20 bg-brand-50 px-2 py-1 text-xs text-brand-300"
                     :title="`查看 ${binding.name}`"
-                    @click="openAssetBindingPreview(binding, index)"
+                    @click="openAssetBindingPreview(binding, seedanceBindingAlias(card, binding, index))"
                   >
-                    @图片{{ index + 1 }} = {{ binding.name }}
+                    {{ seedanceBindingAlias(card, binding, index) }} = {{ binding.name }}
                   </button>
                   <button
                     v-for="(binding, index) in visualAssetBindings(card)"
@@ -460,7 +467,7 @@
                     :title="`裁切 ${binding.name}`"
                     @click="openAssetBindingCropper(card, binding)"
                   >
-                    裁切@图片{{ index + 1 }}
+                    裁切{{ seedanceBindingAlias(card, binding, index) }}
                   </button>
                   <button
                     v-for="(reference, index) in card.continuity_references"
@@ -523,8 +530,14 @@
                       </span>
                     </button>
                   </div>
+                  <input
+                    v-model="slotSearch"
+                    type="search"
+                    class="mt-2 w-full rounded-lg border border-line bg-bg-elevated/55 px-3 py-2 text-xs text-ink-primary outline-none transition-colors placeholder:text-ink-muted focus:border-brand-500/50"
+                    :placeholder="`搜索${activeSlotGroup.label}资产`"
+                  />
                   <div class="mt-2 max-h-44 overflow-y-auto rounded-lg border border-line/70 bg-bg-elevated/35 p-2">
-                    <div v-if="activeSlotGroup.assets.length" class="grid gap-2 sm:grid-cols-2">
+                    <div v-if="filteredActiveSlotAssets.length" class="grid gap-2 sm:grid-cols-2">
                     <label
                       v-for="asset in visibleActiveSlotAssets"
                       :key="asset.file.id"
@@ -562,14 +575,17 @@
                       </button>
                     </label>
                     <button
-                      v-if="activeSlotGroup.assets.length > slotVisibleLimit"
+                      v-if="filteredActiveSlotAssets.length > slotVisibleLimit"
                       type="button"
                       class="sm:col-span-2 rounded border border-line bg-bg-panel px-2 py-1.5 text-xs text-ink-secondary hover:border-brand-500/40 hover:text-brand-400"
                       @click="slotVisibleLimit += SLOT_PAGE_SIZE"
                     >
-                      加载更多（{{ Math.min(SLOT_PAGE_SIZE, activeSlotGroup.assets.length - slotVisibleLimit) }}）
+                      加载更多（{{ Math.min(SLOT_PAGE_SIZE, filteredActiveSlotAssets.length - slotVisibleLimit) }}）
                     </button>
                     </div>
+                    <p v-else-if="activeSlotGroup.assets.length" class="text-[11px] text-ink-muted">
+                      没有找到匹配的资产，换个关键词试试。
+                    </p>
                     <p v-else class="text-[11px] text-ink-muted">
                       {{ activeSlotGroup.emptyText }}
                     </p>
@@ -772,6 +788,12 @@
         </div>
       </section>
     </main>
+    <SeedancePromptChat
+      v-if="canOperateSeedance"
+      :project-id="projectId"
+      :current-card="promptChatCard"
+      @apply-prompt="applyPromptChatSuggestion"
+    />
     <ImagePreviewModal
       v-if="previewModal.url"
       :image-url="previewModal.url"
@@ -908,7 +930,7 @@
                 v-model="promptFullscreenCard.prompt"
                 class="input min-h-0 flex-1 resize-none text-sm leading-7"
                 placeholder="Seedance2.0 提示词。输入 @ 选择当前卡槽里已勾选的资产图片或已引用参考帧。"
-                @input="handlePromptInput(promptFullscreenCard)"
+                @input="handlePromptInput($event, promptFullscreenCard)"
                 @keydown="handlePromptKeydown($event, promptFullscreenCard)"
                 @blur="handlePromptBlur"
                 @wheel.stop
@@ -1025,6 +1047,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import ImagePreviewModal from '@/components/common/ImagePreviewModal.vue'
+import SeedancePromptChat from '@/components/seedance/SeedancePromptChat.vue'
 import { assetCatalogApi } from '@/api/assetCatalog'
 import { projectsApi } from '@/api/projects'
 import { seedanceApi } from '@/api/seedance'
@@ -1039,6 +1062,7 @@ import type {
   SeedanceCard,
   SeedanceContinuityReferenceMode,
   SeedanceVideoVersion,
+  TaskEventPayload,
 } from '@/types'
 
 const route = useRoute()
@@ -1063,6 +1087,7 @@ const trackedTasks = ref(new Map<string, string>())
 const dirtyCardIds = ref(new Set<string>())
 const autoSaveStatusByCard = reactive<Record<string, 'dirty' | 'saving' | 'saved' | 'error'>>({})
 const editingCardId = ref('')
+const promptChatCardId = ref('')
 const message = ref('')
 const error = ref('')
 const extractError = ref(false)
@@ -1078,11 +1103,13 @@ const localReferenceUploadingByCard = reactive<Record<string, boolean>>({})
 const cropImageRef = ref<HTMLImageElement | null>(null)
 const promptInputRefs = new Map<string, HTMLTextAreaElement>()
 const cardVideoRefs = new Map<string, HTMLVideoElement>()
+const activeInlineVideoIds = ref(new Set<string>())
 const brokenVideoKeys = ref(new Set<string>())
 const mediaModeByCard = reactive<Record<string, 'preview' | 'video'>>({})
 const fullscreenPromptRef = ref<HTMLTextAreaElement | null>(null)
 const viewerVideoRef = ref<HTMLVideoElement | null>(null)
 const viewerVideoPaused = ref(false)
+const slotSearch = ref('')
 const continuityModeByCard = reactive<Record<string, SeedanceContinuityReferenceMode>>({})
 const continuityNoteByCard = reactive<Record<string, string>>({})
 const mentionState = reactive({
@@ -1093,12 +1120,15 @@ const mentionState = reactive({
   left: 0,
   top: 0,
 })
-let pollTimer: ReturnType<typeof setInterval> | null = null
+let fallbackSyncTimer: ReturnType<typeof setInterval> | null = null
+let events: EventSource | null = null
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let pollingTasks = false
 let silentRefreshTimer: number | null = null
 const autoSaveTimers = new Map<string, number>()
 
 const AUTO_SAVE_DELAY_MS = 1200
+const FALLBACK_TASK_SYNC_MS = 30000
 
 const SEEDANCE_PREVIEW_OPTIONS = {
   model: 'rh-image-g-2',
@@ -1122,7 +1152,7 @@ const continuityModeOptions: Array<{ value: SeedanceContinuityReferenceMode; lab
   { value: 'first_frame', label: '首帧参考', note: '参考上一段选定帧：作为本段首帧构图参考，保持角色位置、镜头方向和光影连续。' },
   { value: 'custom', label: '自定义', note: '参考上一段选定帧：按导演补充说明保持视觉连续。' },
 ]
-const viewableCards = computed(() => cards.value.filter((card) => visibleVideo(card)?.public_url || visiblePreview(card)?.public_url))
+const viewableCards = computed(() => cards.value.filter((card) => selectedVideo(card)?.public_url || selectedPreview(card)?.public_url))
 const activeViewerIndex = computed(() => {
   if (!activeViewerCardId.value) return -1
   return viewableCards.value.findIndex((card) => card.id === activeViewerCardId.value)
@@ -1137,6 +1167,14 @@ const canViewerPrev = computed(() => activeViewerIndex.value > 0)
 const canViewerNext = computed(() => activeViewerIndex.value >= 0 && activeViewerIndex.value < viewableCards.value.length - 1)
 const promptFullscreenCard = computed(() => cards.value.find((card) => card.id === promptFullscreenCardId.value) ?? null)
 const promptFullscreenPreview = computed(() => promptFullscreenCard.value ? latestPreview(promptFullscreenCard.value) : undefined)
+const promptChatCard = computed(() => (
+  promptFullscreenCard.value
+  ?? cards.value.find((card) => card.id === editingCardId.value)
+  ?? activeViewerCard.value
+  ?? cards.value.find((card) => card.id === promptChatCardId.value)
+  ?? cards.value[0]
+  ?? null
+))
 const cropBoxStyle = computed(() => ({
   left: `${cropModal.crop.x * 100}%`,
   top: `${cropModal.crop.y * 100}%`,
@@ -1232,9 +1270,31 @@ const slotAssetGroups = computed(() => [
 const activeSlotGroup = computed(() => slotAssetGroups.value.find((group) => group.type === activeSlotType.value) ?? slotAssetGroups.value[0])
 const SLOT_PAGE_SIZE = 40
 const slotVisibleLimit = ref(SLOT_PAGE_SIZE)
-const visibleActiveSlotAssets = computed(() => activeSlotGroup.value.assets.slice(0, slotVisibleLimit.value))
+const filteredActiveSlotAssets = computed(() => {
+  const query = slotSearch.value.trim().toLowerCase()
+  if (!query) return activeSlotGroup.value.assets
+  return activeSlotGroup.value.assets.filter((asset) => {
+    const haystack = [
+      asset.entity.display_name,
+      asset.entity.description,
+      ...asset.entity.aliases.map((alias) => alias.alias),
+      asset.file.display_name,
+      asset.file.original_name,
+      asset.file.note,
+      typeLabel(asset.entity.type),
+      asset.file.file_type,
+    ].join(' ').toLowerCase()
+    return haystack.includes(query)
+  })
+})
+const visibleActiveSlotAssets = computed(() => filteredActiveSlotAssets.value.slice(0, slotVisibleLimit.value))
 
 watch(activeSlotType, () => {
+  slotSearch.value = ''
+  slotVisibleLimit.value = SLOT_PAGE_SIZE
+})
+
+watch(slotSearch, () => {
   slotVisibleLimit.value = SLOT_PAGE_SIZE
 })
 const mentionOptions = computed(() => {
@@ -1506,6 +1566,11 @@ function imageAliasesByFileId(card: SeedanceCard, bindings: SeedanceAssetBinding
   return aliases
 }
 
+function seedanceBindingAlias(card: SeedanceCard, binding: SeedanceAssetBinding, index: number) {
+  const aliases = imageAliasesByFileId(card, visualAssetBindings(card))
+  return aliases.get(binding.file_id) ?? `@${binding.name || assetNameByFileId(binding.file_id) || `图片${index + 1}`}`
+}
+
 function selectedAssetsByType(card: SeedanceCard, type: SeedanceSlotType) {
   return card.asset_catalog_file_ids
     .map((fileId) => seedanceSlotAssets.value.find((asset) => asset.file.id === fileId))
@@ -1555,6 +1620,7 @@ function getPromptInputElement(cardId: string) {
 }
 
 async function openPromptFullscreen(cardId: string) {
+  promptChatCardId.value = cardId
   promptFullscreenCardId.value = cardId
   mentionState.open = false
   await nextTick()
@@ -1632,14 +1698,21 @@ function cardMediaMode(card: SeedanceCard): 'preview' | 'video' {
 
 function setCardMediaMode(cardId: string, mode: 'preview' | 'video') {
   mediaModeByCard[cardId] = mode
+  if (mode === 'video') {
+    activeInlineVideoIds.value = new Set([...activeInlineVideoIds.value, cardId])
+  }
+}
+
+function shouldLoadCardVideo(cardId: string) {
+  return activeInlineVideoIds.value.has(cardId) || (viewerOpen.value && activeViewerCardId.value === cardId)
 }
 
 function visibleVideo(card: SeedanceCard) {
-  return cardMediaMode(card) === 'video' ? selectedVideo(card) : undefined
+  return cardMediaMode(card) === 'video' && shouldLoadCardVideo(card.id) ? selectedVideo(card) : undefined
 }
 
 function visiblePreview(card: SeedanceCard) {
-  return cardMediaMode(card) === 'preview' || !selectedVideo(card)?.public_url
+  return cardMediaMode(card) === 'preview' || !selectedVideo(card)?.public_url || !shouldLoadCardVideo(card.id)
     ? selectedPreview(card)
     : undefined
 }
@@ -1698,10 +1771,10 @@ function openLatestPreviewModal(card: SeedanceCard) {
   previewModal.title = `${card.title} · 最新图片预览 v${preview.version}`
 }
 
-function openAssetBindingPreview(binding: SeedanceAssetBinding, index: number) {
+function openAssetBindingPreview(binding: SeedanceAssetBinding, alias: string) {
   if (!binding.public_url) return
   previewModal.url = binding.public_url
-  previewModal.title = `@图片${index + 1} = ${binding.name}`
+  previewModal.title = `${alias} = ${binding.name}`
 }
 
 function openContinuityReferencePreview(card: SeedanceCard, referenceId: string, index: number) {
@@ -1719,6 +1792,7 @@ function openLocalReferencePreview(publicUrl: string, name: string) {
 
 function openViewer(cardId: string) {
   if (!viewableCards.value.some((card) => card.id === cardId)) return
+  promptChatCardId.value = cardId
   pauseCardVideo(cardId)
   activeViewerCardId.value = cardId
   viewerVideoPaused.value = false
@@ -1767,6 +1841,8 @@ function handleViewerKeydown(event: KeyboardEvent) {
 }
 
 async function playCardVideo(cardId: string) {
+  activeInlineVideoIds.value = new Set([...activeInlineVideoIds.value, cardId])
+  await nextTick()
   const el = cardVideoRefs.get(cardId)
   if (!el) return
   try {
@@ -1895,6 +1971,15 @@ function scheduleAutoSave(card: SeedanceCard) {
   autoSaveTimers.set(card.id, timer)
 }
 
+function applyPromptChatSuggestion(prompt: string) {
+  const card = promptChatCard.value
+  if (!card || !prompt.trim()) return
+  card.prompt = prompt.trim()
+  if (!editingCardId.value) editingCardId.value = card.id
+  scheduleAutoSave(card)
+  message.value = '已把 DeepSeek 优化版提示词写入当前卡片，正在自动保存。'
+}
+
 async function flushAutoSave(cardId: string) {
   const card = cards.value.find((item) => item.id === cardId)
   if (savingIds.value.has(cardId)) return
@@ -1911,6 +1996,7 @@ function autoSaveStatusText(cardId: string) {
 }
 
 async function toggleEdit(cardId: string) {
+  promptChatCardId.value = cardId
   if (editingCardId.value === cardId) {
     await flushAutoSave(cardId)
     editingCardId.value = ''
@@ -1919,16 +2005,27 @@ async function toggleEdit(cardId: string) {
   editingCardId.value = cardId
 }
 
-function updateMentionState(card: SeedanceCard) {
+function selectPromptChatCard(cardId: string) {
+  promptChatCardId.value = cardId
+}
+
+function updateMentionState(event: Event | undefined, card: SeedanceCard) {
   const el = getPromptInputElement(card.id)
   if (!el) {
     mentionState.open = false
     return
   }
+  const inputEvent = event instanceof InputEvent ? event : undefined
   const cursor = el.selectionStart ?? card.prompt.length
   const beforeCursor = card.prompt.slice(0, cursor)
   const atIndex = beforeCursor.lastIndexOf('@')
   if (atIndex < 0) {
+    mentionState.open = false
+    return
+  }
+  const shouldContinueMention = mentionState.open && mentionState.cardId === card.id && mentionState.start === atIndex
+  const shouldStartMention = (inputEvent?.data ?? '').includes('@') || beforeCursor.endsWith('@')
+  if (!shouldContinueMention && !shouldStartMention) {
     mentionState.open = false
     return
   }
@@ -1950,8 +2047,8 @@ function updateMentionState(card: SeedanceCard) {
   mentionState.open = true
 }
 
-function handlePromptInput(card: SeedanceCard) {
-  updateMentionState(card)
+function handlePromptInput(event: Event, card: SeedanceCard) {
+  updateMentionState(event, card)
   scheduleAutoSave(card)
 }
 
@@ -2079,6 +2176,90 @@ async function recoverRunningTasks() {
     }
   } catch {
     // 只影响任务状态恢复，不阻断页面读取。
+  }
+}
+
+function buildEventsUrl() {
+  const url = new URL('/api/events', window.location.origin)
+  url.searchParams.set('project', projectId.value)
+  return url.toString()
+}
+
+function applyTrackedTaskUpdate(taskId: string, target: string, task: {
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+  progress?: number
+  error?: string
+  result?: unknown
+}) {
+  if (target === 'extract') {
+    extractProgress.value = Math.max(extractProgress.value, Math.round(task.progress || 0))
+    const stage = (task.result as any)?.stage
+    if (stage) extractStage.value = stage
+  }
+
+  if (task.status === 'done') {
+    trackedTasks.value.delete(taskId)
+    if (target === 'extract') {
+      extracting.value = false
+      message.value = 'Seedance 视频卡片已生成，可以先批量生成图片预览。'
+    }
+    scheduleSilentBoardRefresh()
+  } else if (task.status === 'failed' || task.status === 'cancelled') {
+    trackedTasks.value.delete(taskId)
+    if (target === 'extract') {
+      extracting.value = false
+      extractError.value = true
+    }
+    error.value = task.error || '任务失败'
+    scheduleSilentBoardRefresh()
+  }
+}
+
+function handleTaskEvent(event: MessageEvent) {
+  const payload = JSON.parse(event.data) as TaskEventPayload
+  if (payload.project_id !== projectId.value || !payload.type.startsWith('seedance.')) return
+  const target = trackedTasks.value.get(payload.task_id)
+  if (!target && payload.type !== 'seedance.extract') return
+  applyTrackedTaskUpdate(payload.task_id, target ?? 'extract', {
+    status: payload.status,
+    progress: payload.progress,
+    error: payload.error,
+    result: payload.result,
+  })
+}
+
+function connectTaskEvents() {
+  events?.close()
+  events = new EventSource(buildEventsUrl())
+  events.addEventListener('task:queued', handleTaskEvent)
+  events.addEventListener('task:running', handleTaskEvent)
+  events.addEventListener('task:progress', handleTaskEvent)
+  events.addEventListener('task:done', handleTaskEvent)
+  events.addEventListener('task:failed', handleTaskEvent)
+  events.addEventListener('task:cancelled', handleTaskEvent)
+  events.onerror = () => {
+    events?.close()
+    void syncTrackedTasks()
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = setTimeout(connectTaskEvents, 3000)
+  }
+}
+
+async function syncTrackedTasks() {
+  if (!trackedTasks.value.size) return
+  try {
+    const tasks = await tasksApi.list({ projectId: projectId.value })
+    const byId = new Map(tasks.map((task) => [task.id, task]))
+    for (const [taskId, target] of [...trackedTasks.value.entries()]) {
+      const task = byId.get(taskId)
+      if (!task) {
+        trackedTasks.value.delete(taskId)
+        continue
+      }
+      applyTrackedTaskUpdate(taskId, target, task)
+    }
+  } catch {
+    // 兜底同步失败时保留 SSE 结果，下一轮再试，避免影响用户操作。
   }
 }
 
@@ -2517,11 +2698,14 @@ watch(viewableCards, (nextCards) => {
 onMounted(async () => {
   await loadData()
   await recoverRunningTasks()
-  pollTimer = setInterval(pollTasks, 1800)
+  connectTaskEvents()
+  fallbackSyncTimer = setInterval(syncTrackedTasks, FALLBACK_TASK_SYNC_MS)
 })
 
 onBeforeUnmount(() => {
-  if (pollTimer) clearInterval(pollTimer)
+  if (fallbackSyncTimer) clearInterval(fallbackSyncTimer)
+  if (reconnectTimer) clearTimeout(reconnectTimer)
+  events?.close()
   if (silentRefreshTimer) window.clearTimeout(silentRefreshTimer)
   autoSaveTimers.forEach((timer) => window.clearTimeout(timer))
   autoSaveTimers.clear()
